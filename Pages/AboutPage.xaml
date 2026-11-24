@@ -31,7 +31,7 @@
                                 <StackPanel Spacing="4" VerticalAlignment="Center">
                                     <StackPanel.Children>
                                         <TextBlock Text="BakaBox" FontSize="28" FontWeight="SemiBold" FontFamily="{ThemeResource ContentControlThemeFontFamily}" />
-                                        <TextBlock Text="v3.1.0" FontSize="13" Opacity="0.6" FontFamily="Cascadia Mono" />
+                                        <TextBlock Text="v10.6.3" FontSize="13" Opacity="0.6" FontFamily="Cascadia Mono" />
                                     </StackPanel.Children>
                                 </StackPanel>
                             </StackPanel.Children>

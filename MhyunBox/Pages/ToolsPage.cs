@@ -534,6 +534,8 @@ public sealed partial class ToolsPage : Page
 
 	private Button? _emergencyRestoreButton;
 
+	private Button? _threatRestoreButton;
+
 	private void AddEvolutionGuardButtons()
 	{
 		try
@@ -600,12 +602,22 @@ public sealed partial class ToolsPage : Page
 					HorizontalAlignment = HorizontalAlignment.Stretch,
 					MinHeight = 40
 				};
-				restoreBtn.Click += EmergencyRestore_Click;
-				_emergencyRestoreButton = restoreBtn;
-				panel.Children.Insert(index + 3, stopBtn);
-				panel.Children.Insert(index + 4, stdBtn);
-				panel.Children.Insert(index + 5, deepBtn);
-				panel.Children.Insert(index + 6, restoreBtn);
+			restoreBtn.Click += EmergencyRestore_Click;
+			_emergencyRestoreButton = restoreBtn;
+			// 威胁清理自身的还原入口：与「应急恢复」是两套状态，不能互相替代
+			Button threatRestoreBtn = new Button
+			{
+				Content = "威胁清理还原（回滚最近一次清理的备份）",
+				HorizontalAlignment = HorizontalAlignment.Stretch,
+				MinHeight = 40
+			};
+			threatRestoreBtn.Click += ThreatRestore_Click;
+			_threatRestoreButton = threatRestoreBtn;
+			panel.Children.Insert(index + 3, stopBtn);
+			panel.Children.Insert(index + 4, stdBtn);
+			panel.Children.Insert(index + 5, deepBtn);
+			panel.Children.Insert(index + 6, restoreBtn);
+			panel.Children.Insert(index + 7, threatRestoreBtn);
 			}
 		}
 		catch (Exception ex)
@@ -1107,6 +1119,26 @@ public sealed partial class ToolsPage : Page
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunEmergencyFlowAsync("restore", "应急恢复");
+		}
+	}
+
+	private async void ThreatRestore_Click(object sender, RoutedEventArgs e)
+	{
+		if (await new ContentDialog
+		{
+			Title = "威胁清理还原 (MhyUnBox)",
+			Content = "将从最近一次「威胁清理」的备份回滚：\n"
+				+ "1. 把被隔离的文件/目录搬回原位置，并恢复原 ACL\n"
+				+ "2. 还原注册表键值、服务启动类型、hosts、系统代理与端口转发\n"
+				+ "3. 恢复计划任务、WMI 订阅与 Defender 原始设置，移除本次新增的防火墙阻断规则\n\n"
+				+ "注意：这不会回滚「应急止血」的改动，也不会撤销用户之后手动做的修改。确定继续吗？",
+			PrimaryButtonText = "开始还原",
+			CloseButtonText = "取消",
+			XamlRoot = base.XamlRoot,
+			RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default
+		}.ShowAsync() == ContentDialogResult.Primary)
+		{
+			await RunSilverFoxAsync("restore");
 		}
 	}
 
@@ -1679,7 +1711,13 @@ public sealed partial class ToolsPage : Page
 		if (await new ContentDialog
 		{
 			Title = "确认执行威胁清理 (MhyUnBox)",
-			Content = "即将执行银狐木马综合威胁清理（需要管理员权限，将弹出 UAC 授权）：\n\n1. 清空被恶意启用的 WDAC 策略，解除杀毒软件禁用\n2. 删除旧版银狐驱动与 wow64log.dll\n3. 禁用根目录计划任务\n4. 劫持并终止隐藏进程\n5. 禁用可疑服务\n\n本工具会修改系统，请确认你的电脑感染了银狐木马。",
+			Content = "即将执行银狐木马综合威胁清理（需要管理员权限，将弹出 UAC 授权）：\n\n"
+				+ "1. 扫描并解除杀毒软件禁用、清理可疑启动项与计划任务\n"
+				+ "2. 终止命中的可疑进程（系统/安全软件关键进程已有白名单保护）\n"
+				+ "3. 可疑文件一律先移入隔离备份区，不再直接物理删除\n"
+				+ "4. 注册表/服务/hosts/代理变更逐项留底，可点「威胁清理还原」回滚\n\n"
+				+ "高风险不可逆操作（WDAC 策略、驱动服务键、WMI 订阅、端口转发清空）默认跳过，程序内不会自动执行。\n"
+				+ "本工具会修改系统，请确认你的电脑感染了银狐木马。",
 			PrimaryButtonText = "继续清理",
 			CloseButtonText = "取消",
 			XamlRoot = base.XamlRoot,
@@ -1704,7 +1742,12 @@ public sealed partial class ToolsPage : Page
 		_killBusy = true;
 		SetKillBusy(busy: true);
 		KillLogBox.Text = string.Empty;
-		AppendLog((mode == "kill") ? "== 开始银狐综合威胁清理 ==" : "== 开始扫描（仅检测，不修改系统）==");
+		AppendLog(mode switch
+		{
+			"kill" => "== 开始银狐综合威胁清理（文件进入隔离区，注册表/服务变更留底）==",
+			"restore" => "== 开始威胁清理还原（读取最近一次备份）==",
+			_ => "== 开始扫描（仅检测，不修改系统）=="
+		});
 		Action<string> onLine = delegate(string s)
 		{
 			base.DispatcherQueue.TryEnqueue(delegate
@@ -1717,6 +1760,10 @@ public sealed partial class ToolsPage : Page
 			if (mode == "kill")
 			{
 				await SilverFoxTool.RunKillAsync(onLine);
+			}
+			else if (mode == "restore")
+			{
+				await SilverFoxTool.RunThreatRestoreAsync(onLine);
 			}
 			else
 			{
@@ -1738,12 +1785,20 @@ public sealed partial class ToolsPage : Page
 		{
 			MainWindow.Instance?.ShowToast("威胁清理已结束，建议运行「一键杀毒扫描」复查系统。");
 		}
+		else if (mode == "restore")
+		{
+			MainWindow.Instance?.ShowToast("威胁清理还原已结束，请按日志提示确认各项恢复结果。");
+		}
 	}
 
 	private void SetKillBusy(bool busy)
 	{
 		SilverFoxKillButton.IsEnabled = !busy;
 		SilverFoxScanButton.IsEnabled = !busy;
+		if (_threatRestoreButton != null)
+		{
+			_threatRestoreButton.IsEnabled = !busy;
+		}
 		if (_antivirusScanButton != null)
 		{
 			_antivirusScanButton.IsEnabled = !busy;

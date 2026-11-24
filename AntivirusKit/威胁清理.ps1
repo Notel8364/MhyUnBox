@@ -7,13 +7,70 @@ param(
     [string]$LogFile = '',
     [string]$Backup = '',
     [Alias('WhatIf')]
-    [switch]$DryRun
+    [switch]$DryRun,
+    # 高风险/不可逆操作（WDAC 策略、驱动服务键、WMI 订阅、portproxy reset、可疑驱动禁用）
+    # 默认关闭：这些操作误伤后无法自动回滚，必须显式授权才执行。
+    [switch]$Aggressive
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
 $script:LogPath = $LogFile
+$script:BackupDir = ''
+$script:Actions = [System.Collections.Generic.List[object]]::new()
+
+# ---------- 关键进程白名单（沿用应急响应脚本的三层判定，防止把系统杀坏） ----------
+$script:AlwaysCriticalProcs = @(
+    'system','smss.exe','csrss.exe','wininit.exe','services.exe','lsass.exe','lsaiso.exe',
+    'dwm.exe','explorer.exe','winlogon.exe','userinit.exe','fontdrvhost.exe','audiodg.exe',
+    'memory compression','registry','idle','secure system','mpsvc.exe','msgameassist.exe'
+)
+$script:PathCriticalProcs = @(
+    'svchost.exe','conhost.exe','ctfmon.exe','sihost.exe','taskhostw.exe','runtimebroker.exe',
+    'startmenuexperiencehost.exe','shellhost.exe','searchindexer.exe','searchprotocolhost.exe',
+    'spoolsv.exe','dllhost.exe','wmiprvse.exe','unsecapp.exe','sppsvc.exe','trustedinstaller.exe',
+    'tiworker.exe','mousocoreworker.exe','gamebar.exe','xboxgamecallableui.exe'
+)
+$script:SecurityProcs = @(
+    'msmpeng.exe','msmpengcp.exe','nissrv.exe','securityhealthservice.exe','securityhealthsystray.exe',
+    '360safe.exe','360tray.exe','hipsdaemon.exe','hipstray.exe','zhudongfangyu.exe','hrws.exe','hrsword.exe',
+    'kxetray.exe','kxescore.exe','kxecenter.exe','mcapexe.exe','avp.exe','avpui.exe','egui.exe','qqpctrtp.exe',
+    'baidusdt.exe','baiduprotect.exe','ksafe.exe','kavsvc.exe','tanumsvc.exe'
+)
+
+function Test-SystemLocation([string]$Path) {
+    if (-not $Path) { return $true }
+    return ($Path -match '(?i)^' + [regex]::Escape($env:SystemRoot) + '\\(System32|SysWOW64|WinSxS|assembly|Tasks|Fonts|DriverStore)\\')
+}
+
+function Test-CriticalProcSafe([string]$Name, [int]$ProcId, [string]$Path) {
+    if ($ProcId -eq $PID) { return $true }
+    $n = ("$Name").ToLowerInvariant()
+    if ($script:AlwaysCriticalProcs -contains $n) { return $true }
+    if ($script:SecurityProcs -contains $n) { return $true }
+    if ($script:PathCriticalProcs -contains $n) { return (Test-SystemLocation $Path) }
+    try {
+        $mine = Get-Process -Id $PID -ErrorAction SilentlyContinue
+        if ($mine -and $n -eq $mine.ProcessName.ToLowerInvariant()) { return $true }
+    } catch { }
+    return $false
+}
+
+function Stop-ProcessChecked([int]$ProcId, [string]$Reason) {
+    try {
+        $p = Get-Process -Id $ProcId -ErrorAction SilentlyContinue
+        if (-not $p) { return $false }
+        $path = $null; try { $path = $p.Path } catch { }
+        if (Test-CriticalProcSafe $p.ProcessName $ProcId $path) {
+            L "[跳过-关键进程] $($p.ProcessName) (PID $ProcId) [$Reason]"
+            return $false
+        }
+        Stop-Process -Id $ProcId -Force -ErrorAction Stop
+        L "[已终止] $($p.ProcessName) (PID $ProcId) [$Reason]"
+        return $true
+    } catch { return $false }
+}
 
 function L([string]$Message) {
     $line = (Get-Date -Format 'HH:mm:ss.fff') + '  ' + $Message
@@ -249,11 +306,12 @@ function Clear-WdacPolicy {
     $policy = 'C:\Windows\System32\CodeIntegrity\SiPolicy.p7b'
     $active = 'C:\Windows\System32\CodeIntegrity\CiPolicies\Active'
     try {
-        takeown /f $policy 2>&1 | Out-Null
-        icacls $policy /grant administrators:F 2>&1 | Out-Null
-        Remove-Item -LiteralPath $policy -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $active -Recurse -Force -ErrorAction SilentlyContinue
-        L '[完成] 已清空 WDAC 策略（杀毒软件应可正常启动）'
+        Save-AclSnapshot $policy
+        Save-AclSnapshot $active
+        # 先隔离再清理：原实现直接删除且无备份，属于不可恢复的高风险操作
+        if (Test-Path -LiteralPath $policy) { Quarantine-Path $policy 'wdac_policy' | Out-Null }
+        if (Test-Path -LiteralPath $active) { Quarantine-Path $active 'wdac_policy' | Out-Null }
+        L '[完成] 已隔离 WDAC 策略（可从备份还原；杀毒软件应可正常启动）'
     } catch {
         L "[警告] 清空 WDAC 策略失败: $($_.Exception.Message)"
     }
@@ -262,10 +320,15 @@ function Clear-WdacPolicy {
 function Remove-OldSilverfoxKernel {
     $drivers = @('vafdska', 'MiniFilterDrv', 'vmservice', 'MicrosoftSoftware2ShadowCop4yProvider')
     foreach ($d in $drivers) {
-        reg delete "HKLM\SYSTEM\ControlSet001\Services\$d" /f 2>&1 | Out-Null
+        $path = "HKLM:\SYSTEM\ControlSet001\Services\$d"
+        if (Test-Path $path) {
+            Backup-RegistryKey $path
+            reg delete "HKLM\SYSTEM\ControlSet001\Services\$d" /f 2>&1 | Out-Null
+        }
     }
-    Remove-Item -LiteralPath 'C:\Windows\System32\wow64log.dll' -Force -ErrorAction SilentlyContinue
-    L '[完成] 已清理旧版银狐驱动与 wow64log.dll'
+    $dll = 'C:\Windows\System32\wow64log.dll'
+    if (Test-Path -LiteralPath $dll) { Save-AclSnapshot $dll; Quarantine-Path $dll 'old_driver' | Out-Null }
+    L '[完成] 已清理旧版银狐驱动与 wow64log.dll（已留底可还原）'
 }
 
 function Disable-RootTasks {
@@ -299,31 +362,38 @@ function Disable-RootTasks {
 }
 
 function Invoke-HiddenProcessKill {
-    $whitelist = @(
-        'explorer.exe', 'svchost.exe', 'lsass.exe', 'winlogon.exe', 'csrss.exe',
-        'services.exe', 'dllhost.exe', 'smss.exe', 'dwm.exe', 'wininit.exe',
-        'conhost.exe', 'cmd.exe', 'powershell.exe', 'regedit.exe', 'taskmgr.exe'
-    )
     $ifeoRoot = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
     $killed = 0
     foreach ($p in Get-HiddenExecutables) {
         $exe = Split-Path -Leaf $p
-        if ($whitelist -contains $exe.ToLower()) {
-            L "[跳过-系统进程] $p"
+        # 白名单由 14 项扩展到与「应急响应」一致的三层判定，避免误杀系统/安全软件进程
+        if (Test-CriticalProcSafe $exe 0 $p) {
+            L "[跳过-关键进程] $p"
             continue
         }
         L "[发现隐藏进程] $p"
         L "[注册表劫持+终止] 写入 $exe 的 IFEO 项"
         try {
-            New-Item -Path "$ifeoRoot\$exe" -Force -ErrorAction SilentlyContinue | Out-Null
-            New-ItemProperty -Path "$ifeoRoot\$exe" -Name 'Debugger' -Value 'SYSTEM-RAMOS-ZDY' -PropertyType String -Force | Out-Null
-            taskkill /f /im $exe 2>&1 | Out-Null
-            $killed++
+            $key = "$ifeoRoot\$exe"
+            $existed = $false
+            $old = $null
+            if (Test-Path $key) {
+                $oldProp = Get-ItemProperty -Path $key -Name 'Debugger' -ErrorAction SilentlyContinue
+                if ($null -ne $oldProp) { $existed = $true; $old = $oldProp.Debugger }
+            }
+            if (-not $existed) { Add-RegistryValueBackup $key 'Debugger' '' 'String' $false }
+            else { Add-RegistryValueBackup $key 'Debugger' $old 'String' $true }
+            New-Item -Path $key -Force -ErrorAction SilentlyContinue | Out-Null
+            New-ItemProperty -Path $key -Name 'Debugger' -Value 'SYSTEM-RAMOS-ZDY' -PropertyType String -Force | Out-Null
+            foreach ($proc in @(Get-Process -Name ($exe -replace '\.exe$','') -ErrorAction SilentlyContinue)) {
+                $pp = $null; try { $pp = $proc.Path } catch { }
+                if (Stop-ProcessChecked $proc.Id '隐藏进程') { $killed++ }
+            }
         } catch {
             L "[处理失败] $p : $($_.Exception.Message)"
         }
     }
-    L "[完成] 隐藏进程处理完毕，共劫持/终止 $killed 个"
+    L "[完成] 隐藏进程处理完毕，共终止 $killed 个（IFEO 写入已纳入回滚清单）"
 }
 
 function Invoke-ServiceDisable {
@@ -332,8 +402,9 @@ function Invoke-ServiceDisable {
         $name = ($s -split '  =>  ')[0].Trim()
         L "[发现可疑服务] $name"
         try {
+            Backup-ServiceStart $name
             Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -Name Start -Value 4 -Type DWord -Force -ErrorAction Stop
-            L "[成功禁用] $name Start=4"
+            L "[成功禁用] $name Start=4（原值已备份）"
             $disabled++
         } catch {
             L "[禁用失败] $name : $($_.Exception.Message)"
@@ -490,27 +561,23 @@ function Invoke-KillIocProcesses {
         }
         if (-not $procs) { break }
         foreach ($p in $procs) {
-            try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; L "[已终止] PID=$($p.ProcessId) $($p.Name)" } catch { }
+            $pp = $null; try { $pp = $p.ExecutablePath } catch { }
+            Stop-ProcessChecked $p.ProcessId 'IOC 进程' | Out-Null
         }
         Start-Sleep -Milliseconds 300
     }
 }
 
-# DENY-ACL 绕过删除法：夺取所有权 → 移除 Users DENY ACE → 恢复继承 → 去隐藏/系统/只读属性 → 删除
+# DENY-ACL 绕过“隔离”法：夺取所有权 → 去掉 DENY ACE → 移到备份隔离区（不再物理删除，可还原）
 function Invoke-AclBypassDelete([string]$t) {
     if (-not (Test-Path -LiteralPath $t)) { L "[已不存在] $t"; return }
+    Save-AclSnapshot $t
     cmd /c "takeown /F `"$t`" /R /D Y >nul 2>&1"
     cmd /c "icacls `"$t`" /remove:d *S-1-5-32-545 /T /C /Q >nul 2>&1"
     cmd /c "icacls `"$t`" /remove:d *S-1-1-0 /T /C /Q >nul 2>&1"
     cmd /c "icacls `"$t`" /inheritance:e /T /C /Q >nul 2>&1"
     if (Test-Path -LiteralPath $t -PathType Container) { cmd /c "attrib -H -S -R `"$t\*`" /S /D >nul 2>&1" }
-    try {
-        Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction Stop
-        L "[已删除] $t"
-    } catch {
-        cmd /c "rd /s /q `"$t`" 2>nul"
-        if (Test-Path -LiteralPath $t) { L "[删除失败-仍存在] $t" } else { L "[已删除] $t" }
-    }
+    Quarantine-Path $t 'ioc_payload' | Out-Null
 }
 
 # 删除 IOC 文件/目录（处理木马添加的 DENY ACL 权限）
@@ -692,7 +759,7 @@ function Invoke-RemoveRandomPayloadDirs {
                 $ep -and ($ep.ToLower().StartsWith($p.ToLower()))
             })
             if ($procs.Count -eq 0) { break }
-            foreach ($pr in $procs) { try { Stop-Process -Id $pr.ProcessId -Force -ErrorAction Stop; L "[已终止-泛化载荷] PID=$($pr.ProcessId) $($pr.Name)" } catch { } }
+            foreach ($pr in $procs) { Stop-ProcessChecked $pr.ProcessId '泛化载荷' | Out-Null }
             Start-Sleep -Milliseconds 300
         }
         Invoke-AclBypassDelete $p
@@ -858,12 +925,14 @@ function Invoke-KillBehaviorProcesses {
         if ($objs.Count -eq 0) { break }
         foreach ($o in $objs) {
             L "[行为-可疑] $($o.Name) (PID $($o.Id)) CPU $($o.Cpu)% 连接 $($o.Conns) [$($o.Reasons)] => $($o.Path)"
-            try { Stop-Process -Id $o.Id -Force -ErrorAction Stop; L "[已终止] $($o.Name)" } catch { }
+            $stopped = Stop-ProcessChecked $o.Id '行为可疑进程'
+            if (-not $stopped) { continue }
             if ($o.Path) { Invoke-FirewallBlock @($o.Path) | Out-Null }
             if ($o.Path -and (Test-Path -LiteralPath $o.Path)) {
+                Save-AclSnapshot $o.Path
                 cmd /c "takeown /F `"$($o.Path)`" >nul 2>&1"
                 cmd /c "icacls `"$($o.Path)`" /inheritance:e /T /C /Q >nul 2>&1"
-                try { Remove-Item -LiteralPath $o.Path -Force -ErrorAction Stop; L "[已删除] $($o.Path)" } catch { L "[删除失败] $($o.Path)" }
+                Quarantine-Path $o.Path 'behavior_payload' | Out-Null
             }
             $n++
         }
@@ -903,9 +972,9 @@ function Invoke-RemoveFakeSecurity {
         if ($h -match '伪造安全软件: (.+?) \[') { $path = $Matches[1] }
         if (-not $path) { continue }
         L "[伪造安全软件-可疑] $path"
-        Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $path } catch { $false } } | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch { } }
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $path } catch { $false } } | ForEach-Object { Stop-ProcessChecked $_.Id '伪造安全软件' | Out-Null }
         Invoke-FirewallBlock @($path) | Out-Null
-        try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop; L "[已删除] $path"; $n++ } catch { L "[删除失败] $path" }
+        if (Quarantine-Path $path 'fake_security') { $n++ }
     }
     L "[完成] 伪造安全软件处理 $n 个"
 }
@@ -1012,7 +1081,9 @@ function Restore-NetworkSettings {
         $pp = @(cmd /c "netsh interface portproxy show all 2>nul")
         $has = $false
         foreach ($line in $pp) { if ($line -match '\d{1,3}(\.\d{1,3}){3}\s+\d+\s+\d{1,3}(\.\d{1,3}){3}\s+\d+') { $has = $true } }
-        if ($has) { cmd /c "netsh interface portproxy reset >nul 2>&1"; L '[完成] 已清除 netsh 端口代理' }
+        # 默认只报告，不再无条件 reset 清空用户的全部端口转发（会把系统/代理网络杀坏）
+        if ($has -and $Aggressive) { cmd /c "netsh interface portproxy reset >nul 2>&1"; L '[完成] 已清除 netsh 端口代理（已备份，可还原）' }
+        elseif ($has) { L '[提示] 检测到 netsh 端口转发，默认未清除；如需强制清理请显式使用 -Aggressive' }
     } catch { }
 }
 
@@ -1273,8 +1344,7 @@ function Invoke-KillFilelessProcesses {
     foreach ($h in @(Get-FilelessPayloads)) {
         if ($h -match 'PID (\d+)') {
             $id = [int]$Matches[1]
-            if ($id -eq $PID) { continue }
-            try { Stop-Process -Id $id -Force -ErrorAction Stop; L "[已终止-无文件载荷] PID=$id"; $n++ } catch { }
+            if (Stop-ProcessChecked $id '无文件载荷') { $n++ }
         }
     }
     L "[完成] 无文件载荷进程处理 $n 个"
@@ -1355,8 +1425,10 @@ function Invoke-BlockC2 {
             $path = $null; try { $path = $pp.Path } catch { }
             if ($path -and -not $seen.ContainsKey($path)) {
                 $seen[$path] = $true
-                Invoke-FirewallBlock @($path) | Out-Null
-                try { Stop-Process -Id $pp.Id -Force -ErrorAction Stop; L "[已终止-C2] $($pp.ProcessName) -> $($c.RemoteAddress):$($c.RemotePort)"; $n++ } catch { }
+                if (Stop-ProcessChecked $pp.Id 'C2/矿池连接') {
+                    L "[已终止-C2] $($pp.ProcessName) -> $($c.RemoteAddress):$($c.RemotePort)"
+                    $n++
+                }
             }
         }
     }
@@ -1393,7 +1465,7 @@ function Remove-PayloadDrops {
         $p = $null
         if ($h -match '^载荷落地\(乱码名\): (.+)$') { $p = $Matches[1] }
         if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
-        try { Remove-Item -LiteralPath $p -Force -ErrorAction Stop; L "[已删除-载荷落地] $p"; $n++ } catch { L "[删除失败-载荷落地] $p" }
+        if (Quarantine-Path $p 'payload_drop') { $n++ }
     }
     L "[完成] 载荷落地处理 $n 个"
 }
@@ -1453,6 +1525,265 @@ function Get-CloudHashHits([string[]]$paths) {
 # ============ 系统状态备份 / 一键还原 ============
 $script:RestoreManifest = 'state.json'
 
+function Add-RestoreAction([string]$Kind, [string]$Target, $Data, [bool]$Reversible = $true) {
+    $script:Actions.Add([pscustomobject]@{
+        kind = $Kind; target = $Target; data = $Data; reversible = $Reversible; at = (Get-Date -Format 'o')
+    })
+}
+
+function Save-RestoreActions {
+    if (-not $script:BackupDir) { return }
+    $path = Join-Path $script:BackupDir 'actions.json'
+    try {
+        $payload = [pscustomobject]@{
+            created = (Get-Date -Format 'o')
+            version = 2
+            actions = @($script:Actions)
+        }
+        [IO.File]::WriteAllText($path, ($payload | ConvertTo-Json -Depth 12), (New-Object System.Text.UTF8Encoding($false)))
+        # 记录最近一次可用备份，UI 的“威胁清理还原”直接读它
+        $latest = Join-Path (Split-Path $script:BackupDir -Parent) 'latest.json'
+        [IO.File]::WriteAllText($latest, ($script:BackupDir), (New-Object System.Text.UTF8Encoding($false)))
+        L "[备份] 已写入回滚清单 $path（$($script:Actions.Count) 项操作）"
+    } catch { L "[警告] 回滚清单写入失败: $($_.Exception.Message)" }
+}
+
+# 删除改为“隔离”：移动到备份目录，绝不物理删除；还原时按原路径搬回。
+function Quarantine-Path([string]$Path, [string]$Kind) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $false }
+    if (-not $script:BackupDir) { L "[警告] 无备份目录，跳过删除: $Path"; return $false }
+    try {
+        $root = Join-Path $script:BackupDir 'quarantine'
+        New-Item -ItemType Directory -Force -Path $root | Out-Null
+        $rel = 'q_' + (Get-Date -Format 'HHmmss_fff') + '_' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $dest = Join-Path $root $rel
+        Move-Item -LiteralPath $Path -Destination $dest -Force -ErrorAction Stop
+        Add-RestoreAction -Kind 'move' -Target $Path -Data @{ relative = $rel; kind = $Kind }
+        L "[隔离] $Path -> $dest（可还原）"
+        return $true
+    } catch {
+        L "[警告] 隔离失败，已保留原文件不做删除: $Path ($($_.Exception.Message))"
+        return $false
+    }
+}
+
+function Save-AclSnapshot([string]$Path) {
+    if (-not $script:BackupDir -or -not (Test-Path -LiteralPath $Path)) { return }
+    try {
+        $name = 'acl_' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt'
+        $file = Join-Path $script:BackupDir $name
+        cmd /c "icacls `"$Path`" /save `"$file`" /T /C >nul 2>&1"
+        if (Test-Path -LiteralPath $file) {
+            Add-RestoreAction -Kind 'acl' -Target $Path -Data @{ file = $name }
+        }
+    } catch { }
+}
+
+function Backup-RegistryKey([string]$KeyPath) {
+    if (-not $script:BackupDir -or -not (Test-Path $KeyPath)) { return }
+    try {
+        $name = 'regdel_' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.reg'
+        $file = Join-Path $script:BackupDir $name
+        $reg = $KeyPath -replace '^Microsoft\.PowerShell\.Core\\Registry::', '' -replace '^HKEY_', 'HK' -replace '_HKEY', 'HKEY'
+        cmd /c "reg export `"$reg`" `"$file`" /y >nul 2>&1"
+        if (Test-Path -LiteralPath $file) {
+            Add-RestoreAction -Kind 'reg_delete' -Target $KeyPath -Data @{ file = $name }
+        }
+    } catch { }
+}
+
+function Add-RegistryValueBackup([string]$KeyPath, [string]$Name, $Value, [string]$Type, [bool]$Existed) {
+    Add-RestoreAction -Kind 'reg_value' -Target $KeyPath -Data @{ name = $Name; value = [string]$Value; type = $Type; existed = $Existed }
+}
+
+function Backup-ServiceStart([string]$Name) {
+    if (-not $Name) { return }
+    $path = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
+    if (-not (Test-Path $path)) { return }
+    try {
+        $start = (Get-ItemProperty -Path $path -Name Start -ErrorAction SilentlyContinue).Start
+        $running = $false
+        try { $running = ((Get-Service -Name $Name -ErrorAction SilentlyContinue).Status -eq 'Running') } catch { }
+        Add-RestoreAction -Kind 'service' -Target $Name -Data @{ start = [int]$start; running = $running }
+    } catch { }
+}
+
+function Backup-WmiSubscriptions {
+    if (-not $script:BackupDir) { return }
+    try {
+        $filters = @(Get-CimInstance -Namespace root\subscription -ClassName __EventFilter -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -and $_.Query } |
+            ForEach-Object { [pscustomobject]@{ name = $_.Name; namespace = $_.EventNameSpace; language = $_.QueryLanguage; query = $_.Query } })
+        $consumers = @(Get-CimInstance -Namespace root\subscription -ClassName __EventConsumer -ErrorAction SilentlyContinue |
+            Where-Object { $_.CimClass.CimClassName -in @('CommandLineEventConsumer','ActiveScriptEventConsumer') -and $_.Name } |
+            ForEach-Object {
+                $c = $_
+                [pscustomobject]@{
+                    name = $c.Name; class = $c.CimClass.CimClassName
+                    template = [string]$c.CommandLineTemplate; script = [string]$c.ScriptText
+                    engine = [string]$c.ScriptingEngine
+                }
+            })
+        $bindings = @(Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue |
+            ForEach-Object { [pscustomobject]@{ filter = [string]$_.Filter; consumer = [string]$_.Consumer } })
+        $name = 'wmi_subscriptions.json'
+        $payload = [pscustomobject]@{ filters = $filters; consumers = $consumers; bindings = $bindings }
+        [IO.File]::WriteAllText((Join-Path $script:BackupDir $name), ($payload | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
+        Add-RestoreAction -Kind 'wmi' -Target 'root\subscription' -Data @{ file = $name } -Reversible $true
+    } catch { L "[警告] WMI 订阅备份失败（高风险项将不被自动回滚）: $($_.Exception.Message)" }
+}
+
+function Backup-PortProxy {
+    if (-not $script:BackupDir) { return }
+    try {
+        $items = @()
+        foreach ($line in @(cmd /c "netsh interface portproxy show v4tov4 2>nul")) {
+            if ($line -match '^\s*(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s*$') {
+                $items += [pscustomobject]@{ listenaddress = $Matches[1]; listenport = $Matches[2]; connectaddress = $Matches[3]; connectport = $Matches[4] }
+            }
+        }
+        $name = 'portproxy.json'
+        [IO.File]::WriteAllText((Join-Path $script:BackupDir $name), (@($items) | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+        Add-RestoreAction -Kind 'portproxy' -Target 'netsh portproxy' -Data @{ file = $name; count = $items.Count } -Reversible $true
+    } catch { L "[警告] 端口转发备份失败: $($_.Exception.Message)" }
+}
+
+function Backup-DefenderState {
+    if (-not $script:BackupDir) { return }
+    try {
+        $svc = @()
+        foreach ($n in @('WinDefend','WdNisSvc','SecurityHealthService','wscsvc')) {
+            $path = "HKLM:\SYSTEM\CurrentControlSet\Services\$n"
+            if (Test-Path $path) {
+                $start = (Get-ItemProperty -Path $path -Name Start -ErrorAction SilentlyContinue).Start
+                if ($null -ne $start) { $svc += [pscustomobject]@{ name = $n; start = [int]$start } }
+            }
+        }
+        $reg = @()
+        foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows Defender','HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender','HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection')) {
+            if (-not (Test-Path $k)) { continue }
+            foreach ($v in @('DisableAntiSpyware','DisableAntiVirus','DisableRealtimeMonitoring','DisableBehaviorMonitoring','DisableIOAVProtection','DisableScriptScanning')) {
+                $p = Get-ItemProperty -Path $k -Name $v -ErrorAction SilentlyContinue
+                if ($null -ne $p) { $reg += [pscustomobject]@{ key = $k; name = $v; value = [int]$p.$v } }
+            }
+        }
+        $rt = $null
+        try { $rt = (Get-MpPreference -ErrorAction SilentlyContinue).DisableRealtimeMonitoring } catch { }
+        $data = [pscustomobject]@{ services = $svc; values = $reg; realtime = $rt }
+        $name = 'defender.json'
+        [IO.File]::WriteAllText((Join-Path $script:BackupDir $name), ($data | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+        Add-RestoreAction -Kind 'defender' -Target 'Windows Defender' -Data @{ file = $name } -Reversible $true
+    } catch { L "[警告] Defender 状态备份失败: $($_.Exception.Message)" }
+}
+
+function Restore-Actions([string]$BackupDir) {
+    if (-not $BackupDir -or -not (Test-Path -LiteralPath $BackupDir)) { return }
+    $Backup = $BackupDir
+    $af = Join-Path $Backup 'actions.json'
+    if (-not (Test-Path -LiteralPath $af)) { L '[还原] 未找到 actions.json（旧版备份，仅执行旧式还原）'; return }
+    try { $actions = @((Get-Content -LiteralPath $af -Raw -Encoding UTF8 | ConvertFrom-Json).actions) } catch { L '[还原] actions.json 解析失败'; return }
+    L "== 按回滚清单逆序还原 $(@($actions).Count) 项 =="
+    for ($i = @($actions).Count - 1; $i -ge 0; $i--) {
+        $a = $actions[$i]
+        try {
+            switch ($a.kind) {
+                'move' {
+                    $src = Join-Path (Join-Path $Backup 'quarantine') $a.data.relative
+                    if ((Test-Path -LiteralPath $src) -and -not (Test-Path -LiteralPath $a.target)) {
+                        $parent = Split-Path -Parent $a.target
+                        if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+                        Move-Item -LiteralPath $src -Destination $a.target -Force -ErrorAction Stop
+                        L "[还原-文件] $($a.target)"
+                    }
+                }
+                'acl' {
+                    $f = Join-Path $Backup $a.data.file
+                    if (Test-Path -LiteralPath $f) {
+                        $base = Split-Path -Parent $a.target
+                        cmd /c "icacls `"$base`" /restore `"$f`" /C >nul 2>&1"
+                        L "[还原-ACL] $($a.target)"
+                    }
+                }
+                'reg_delete' {
+                    $f = Join-Path $Backup $a.data.file
+                    if (Test-Path -LiteralPath $f) { cmd /c "reg import `"$f`" >nul 2>&1"; L "[还原-注册表键] $($a.target)" }
+                }
+                'reg_value' {
+                    $key = $a.target; $name = $a.data.name
+                    if ($a.data.existed -eq $true) {
+                        $type = [string]$a.data.type
+                        if ($type -eq 'DWord') { New-ItemProperty -Path $key -Name $name -Value ([int]$a.data.value) -PropertyType DWord -Force -ErrorAction Stop | Out-Null }
+                        else { New-ItemProperty -Path $key -Name $name -Value ([string]$a.data.value) -PropertyType String -Force -ErrorAction Stop | Out-Null }
+                        L "[还原-注册表值] [$key] $name"
+                    } else {
+                        Remove-ItemProperty -Path $key -Name $name -Force -ErrorAction SilentlyContinue
+                        L "[清除-新增注册表值] [$key] $name"
+                    }
+                }
+                'service' {
+                    $p = "HKLM:\SYSTEM\CurrentControlSet\Services\$($a.target)"
+                    if (Test-Path $p) {
+                        Set-ItemProperty -Path $p -Name Start -Value ([int]$a.data.start) -Type DWord -Force -ErrorAction Stop
+                        if ($a.data.running -eq $true) { Start-Service -Name $a.target -ErrorAction SilentlyContinue }
+                        L "[还原-服务] $($a.target) Start=$($a.data.start)"
+                    }
+                }
+                'wmi' {
+                    $f = Join-Path $Backup $a.data.file
+                    if (-not (Test-Path -LiteralPath $f)) { break }
+                    $w = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
+                    foreach ($c in @($w.consumers)) {
+                        try {
+                            $args = @{ Name = $c.name }
+                            if ($c.class -eq 'CommandLineEventConsumer') { $args.CommandLineTemplate = $c.template }
+                            else { $args.ScriptText = $c.script; if ($c.engine) { $args.ScriptingEngine = $c.engine } }
+                            New-CimInstance -Namespace root\subscription -ClassName $c.class -Property $args -ErrorAction Stop | Out-Null
+                            L "[还原-WMI消费者] $($c.name)"
+                        } catch { }
+                    }
+                    foreach ($flt in @($w.filters)) {
+                        try {
+                            New-CimInstance -Namespace root\subscription -ClassName __EventFilter -Property @{
+                                Name = $flt.name; EventNameSpace = $flt.namespace; QueryLanguage = $flt.language; Query = $flt.query
+                            } -ErrorAction Stop | Out-Null
+                            L "[还原-WMI过滤器] $($flt.name)"
+                        } catch { }
+                    }
+                    foreach ($b in @($w.bindings)) {
+                        try {
+                            $fObj = Get-CimInstance -Namespace root\subscription -ClassName __EventFilter -Filter "Name='$($b.filter)'" -ErrorAction SilentlyContinue
+                            $cObj = Get-CimInstance -Namespace root\subscription -ClassName __EventConsumer -Filter "Name='$($b.consumer)'" -ErrorAction SilentlyContinue
+                            if ($fObj -and $cObj) { New-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding -Property @{ Filter = $fObj; Consumer = $cObj } -ErrorAction Stop | Out-Null }
+                        } catch { }
+                    }
+                }
+                'portproxy' {
+                    $f = Join-Path $Backup $a.data.file
+                    if (-not (Test-Path -LiteralPath $f)) { break }
+                    foreach ($e in @(Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json)) {
+                        cmd /c "netsh interface portproxy add v4tov4 listenaddress=$($e.listenaddress) listenport=$($e.listenport) connectaddress=$($e.connectaddress) connectport=$($e.connectport) >nul 2>&1"
+                    }
+                    L '[还原-端口转发] 已按备份重建 netsh portproxy 规则'
+                }
+                'defender' {
+                    $f = Join-Path $Backup $a.data.file
+                    if (-not (Test-Path -LiteralPath $f)) { break }
+                    $d = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
+                    foreach ($s in @($d.services)) {
+                        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.name)" -Name Start -Value ([int]$s.start) -Type DWord -Force -ErrorAction SilentlyContinue
+                    }
+                    foreach ($v in @($d.values)) {
+                        New-ItemProperty -Path $v.key -Name $v.name -Value ([int]$v.value) -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null
+                    }
+                    if ($null -ne $d.realtime) { Set-MpPreference -DisableRealtimeMonitoring ([bool]$d.realtime) -ErrorAction SilentlyContinue }
+                    L '[还原-Defender] 已恢复服务启动类型与策略值'
+                }
+            }
+        } catch { L "[还原-失败] $($a.kind) $($a.target): $($_.Exception.Message)" }
+    }
+    L '== 回滚清单还原结束 =='
+}
+
 function New-SystemRestorePoint([string]$desc) {
     try {
         Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
@@ -1503,21 +1834,31 @@ function Backup-SystemState([string]$BackupDir) {
     }
     $manifestJson = [string]($manifest | ConvertTo-Json -Depth 6)
     [IO.File]::WriteAllText((Join-Path $BackupDir $script:RestoreManifest), $manifestJson, (New-Object System.Text.UTF8Encoding($false)))
-    # 记录本次清理的原始行，便于人工核对
-    L "[备份] 系统状态（注册表/服务/hosts/代理）已备份到 $BackupDir（可用 -Mode restore 一键还原）"
+    # 高风险操作涉及的状态也要先留底，否则 -Aggressive 执行后无法回滚
+    Backup-WmiSubscriptions
+    Backup-PortProxy
+    Backup-DefenderState
+    L "[备份] 系统状态（注册表/服务/hosts/代理/WMI/端口转发/Defender）已备份到 $BackupDir（可用 -Mode restore 一键还原）"
     return $BackupDir
 }
 
 function Restore-SystemState([string]$BackupDir) {
     if (-not $BackupDir) {
-        $desk = [Environment]::GetFolderPath('Desktop')
-        $deskBak = @(Get-ChildItem -LiteralPath $desk -Directory -Filter 'malware_backup_*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
-        if ($deskBak.Count -gt 0) { $BackupDir = $deskBak[0].FullName }
-        else {
-            $root = Join-Path $env:LOCALAPPDATA 'MhyunBox\MalwareBackup'
-            if (-not (Test-Path -LiteralPath $root)) { L '[还原] 未找到任何备份目录'; return }
-            $BackupDir = (Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
+        $root = Join-Path $env:LOCALAPPDATA 'MhyunBox\MalwareBackup'
+        $latest = Join-Path $root 'latest.json'
+        if (Test-Path -LiteralPath $latest) {
+            try { $p = (Get-Content -LiteralPath $latest -Raw -Encoding UTF8).Trim(); if ($p -and (Test-Path -LiteralPath $p)) { $BackupDir = $p } } catch { }
         }
+        if (-not $BackupDir) {
+            $desk = [Environment]::GetFolderPath('Desktop')
+            $deskBak = @(Get-ChildItem -LiteralPath $desk -Directory -Filter 'malware_backup_*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+            if ($deskBak.Count -gt 0) { $BackupDir = $deskBak[0].FullName }
+            elseif (Test-Path -LiteralPath $root) {
+                $dir = Get-ChildItem -LiteralPath $root -Directory -Filter 'malware_backup_*' | Sort-Object Name -Descending | Select-Object -First 1
+                if ($dir) { $BackupDir = $dir.FullName }
+            }
+        }
+        if (-not $BackupDir) { L '[还原] 未找到任何备份目录'; return }
     }
     if (-not $BackupDir -or -not (Test-Path -LiteralPath $BackupDir)) { L "[还原] 备份目录不存在: $BackupDir"; return }
     L "== 开始从备份还原系统状态: $BackupDir =="
@@ -1534,8 +1875,13 @@ function Restore-SystemState([string]$BackupDir) {
             }
             if ($m.proxy) {
                 try {
-                    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name 'ProxyEnable' -Value ([int]$m.proxy.Enable) -Type DWord -ErrorAction SilentlyContinue
-                    if ($m.proxy.Server) { Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name 'ProxyServer' -Value $m.proxy.Server -ErrorAction SilentlyContinue }
+                    $isPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+                    Set-ItemProperty -Path $isPath -Name 'ProxyEnable' -Value ([int]$m.proxy.Enable) -Type DWord -ErrorAction SilentlyContinue
+                    if ($m.proxy.Server) { Set-ItemProperty -Path $isPath -Name 'ProxyServer' -Value $m.proxy.Server -ErrorAction SilentlyContinue }
+                    elseif (Get-ItemProperty -Path $isPath -Name 'ProxyServer' -ErrorAction SilentlyContinue) { Remove-ItemProperty -Path $isPath -Name 'ProxyServer' -ErrorAction SilentlyContinue }
+                    # 原实现记录了 ProxyOverride 却没有写回，还原后自动代理配置仍然丢失
+                    if ($m.proxy.Override) { Set-ItemProperty -Path $isPath -Name 'ProxyOverride' -Value $m.proxy.Override -ErrorAction SilentlyContinue }
+                    elseif (Get-ItemProperty -Path $isPath -Name 'ProxyOverride' -ErrorAction SilentlyContinue) { Remove-ItemProperty -Path $isPath -Name 'ProxyOverride' -ErrorAction SilentlyContinue }
                 } catch { }
             }
         } catch { L "[还原] state.json 解析失败，已跳过服务/代理还原" }
@@ -1548,6 +1894,8 @@ function Restore-SystemState([string]$BackupDir) {
         try { Remove-NetFirewallRule -DisplayName $r.DisplayName -ErrorAction Stop; $fwRemoved++ } catch { }
     }
     if ($fwRemoved -gt 0) { L "[还原] 已移除 $fwRemoved 条 MhyunBox 防火墙规则" }
+    # 第二阶段的精确回滚清单（隔离文件 / ACL / 注册表删除 / 服务 / WMI / 端口转发 / Defender）
+    Restore-Actions $BackupDir
     L '== 系统状态还原完成 =='
 }
 
@@ -1585,12 +1933,16 @@ function Fix-WinlogonPersistence {
         $default = if ($v -eq 'Userinit') { 'C:\Windows\system32\userinit.exe,' } else { 'explorer.exe' }
         $def = if ($v -eq 'Userinit') { 'c:\windows\system32\userinit.exe' } else { 'explorer.exe' }
         if ($val.Trim().TrimEnd(',').Trim() -ieq $def) { continue }
-        try { Set-ItemProperty -Path $wl -Name $v -Value $default -Force -ErrorAction Stop; L "[已还原 Winlogon $v] -> $default（原值: $val）"; $n++ } catch { }
+        Add-RegistryValueBackup $wl $v $val 'String' $true
+        try { Set-ItemProperty -Path $wl -Name $v -Value $default -Force -ErrorAction Stop; L "[已还原 Winlogon $v] -> $default（原值已备份）"; $n++ } catch { }
     }
     foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Windows')) {
         try {
             $ad = [string](Get-ItemProperty -Path $k -Name 'AppInit_DLLs' -ErrorAction SilentlyContinue).AppInit_DLLs
             if ($ad -and $ad.Trim()) {
+                Add-RegistryValueBackup $k 'AppInit_DLLs' $ad 'String' $true
+                $loadAd = (Get-ItemProperty -Path $k -Name 'LoadAppInit_DLLs' -ErrorAction SilentlyContinue).LoadAppInit_DLLs
+                if ($null -ne $loadAd) { Add-RegistryValueBackup $k 'LoadAppInit_DLLs' ([int]$loadAd) 'DWord' $true }
                 Set-ItemProperty -Path $k -Name 'AppInit_DLLs' -Value '' -Force -ErrorAction SilentlyContinue
                 Set-ItemProperty -Path $k -Name 'LoadAppInit_DLLs' -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
                 L "[已清空 AppInit_DLLs] $k（原值: $ad）"; $n++
@@ -1631,7 +1983,12 @@ function Invoke-DisableSuspiciousDrivers {
     foreach ($h in @(Get-SuspiciousDrivers)) {
         if ($h -match '可疑驱动服务\(可写目录\): (\S+)') {
             $name = $Matches[1]
-            try { Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -Name Start -Value 4 -Type DWord -Force -ErrorAction Stop; L "[已禁用可疑驱动] $name"; $n++ } catch { }
+            try {
+                Backup-ServiceStart $name
+                Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -Name Start -Value 4 -Type DWord -Force -ErrorAction Stop
+                L "[已禁用可疑驱动] $name（原 Start 已备份）"
+                $n++
+            } catch { }
         }
     }
     L "[完成] 可疑驱动禁用 $n 项"
@@ -1861,21 +2218,30 @@ if ($Mode -eq 'kill') {
     } else {
         L ''
         L '== 开始清理 =='
-        $backupDir = Join-Path ([Environment]::GetFolderPath('Desktop')) ("malware_backup_" + (Get-Date -Format 'yyyyMMdd_HHmmss'))
+        # 备份不再写桌面：统一落到 %LOCALAPPDATA%\MhyunBox\MalwareBackup，避免用户找不到或误删
+        $backupRoot = Join-Path $env:LOCALAPPDATA 'MhyunBox\MalwareBackup'
+        New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+        $backupDir = Join-Path $backupRoot ("malware_backup_" + (Get-Date -Format 'yyyyMMdd_HHmmss'))
+        $script:BackupDir = $backupDir
         New-SystemRestorePoint 'MhyunBox 威胁清理前'
         Backup-SystemState $backupDir
         Backup-MalwarePersistence $backupDir
         Backup-ScheduledTasks $backupDir
         Repair-IfeoHijacks
-        Clear-WdacPolicy
-        Remove-OldSilverfoxKernel
+        if ($Aggressive) {
+            L '[安全策略] -Aggressive 已指定：执行 WDAC / 旧驱动 / WMI 订阅 / 可疑驱动的高风险操作（均已留底）'
+            Clear-WdacPolicy
+            Remove-OldSilverfoxKernel
+            Remove-MaliciousWmiSubscription
+        } else {
+            L '[安全策略] 默认跳过 WDAC 策略、驱动服务键、WMI 订阅的删除；这些操作误伤后无法可靠回滚。需要时请显式加 -Aggressive。'
+        }
         Disable-RootTasks
         Fix-WinlogonPersistence
-        Remove-MaliciousWmiSubscription
         Fix-ComHijacks $backupDir
         Invoke-HiddenProcessKill
         Invoke-ServiceDisable
-        Invoke-DisableSuspiciousDrivers
+        if ($Aggressive) { Invoke-DisableSuspiciousDrivers }
         Invoke-KillFilelessProcesses
         Invoke-KillIocProcesses
         Invoke-RemoveIocFiles
@@ -1893,6 +2259,8 @@ if ($Mode -eq 'kill') {
         Remove-PayloadDrops
         $addedBlock = Invoke-FirewallBlock $blockCands
         if ($addedBlock -gt 0) { L "[完成] 已为 $addedBlock 个程序添加防火墙出站阻断（更换矿池 IP 也无法联网）" }
+        Save-RestoreActions
+        L "[还原] 如需回滚，请在防护/工具页点「威胁清理还原」，或用 -Mode restore -Backup `"$backupDir`""
         L ''
         if ($badDlls.Count -gt 0) {
             L '【提示】检测到系统 DLL 签名异常，这类被注入的"删不掉、关不掉"的系统 DLL 无法用常规方式清理，'

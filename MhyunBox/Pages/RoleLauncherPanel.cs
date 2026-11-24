@@ -59,7 +59,7 @@ public sealed class RoleLauncherPanel
 	private readonly TextBox _clientBox = new TextBox
 	{
 		Width = 360.0,
-		PlaceholderText = "客户端 .minecraft 目录（留空自动查找）"
+		PlaceholderText = "客户端目录：.minecraft / versions / version / 任一版本目录（留空自动查找）"
 	};
 
 	/// <summary>版本目录（versions\&lt;name&gt;）；自动 = 由启动器挑最合适的版本。</summary>
@@ -115,6 +115,18 @@ public sealed class RoleLauncherPanel
 		Opacity = 0.8,
 		TextWrapping = TextWrapping.Wrap
 	};
+
+	/// <summary>启动结果提示保留期：2 秒一次的 Refresh 不能把失败原因立刻刷掉（否则用户以为点了没反应）。</summary>
+	private string _noticeText = "";
+
+	private DateTime _noticeUntil = DateTime.MinValue;
+
+	private void SetNotice(string text, int seconds = 12)
+	{
+		_noticeText = text ?? "";
+		_noticeUntil = DateTime.Now.AddSeconds(_noticeText.Length == 0 ? 0 : seconds);
+		_status.Text = _noticeText;
+	}
 
 	private readonly Button _launch = new Button
 	{
@@ -421,8 +433,8 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>该预设当前在跑的代理端口（0=没有）。</summary>
-	public static int ResolveProxyPort(string host)
+	/// <summary>该预设当前在跑的代理端口（0=没有）。布吉岛额外接管本程序的 A/B 会话共享代理端口。</summary>
+	public static int ResolveProxyPort(string host, bool includeBjdPort = false)
 	{
 		try
 		{
@@ -436,6 +448,12 @@ public sealed class RoleLauncherPanel
 		}
 		catch
 		{
+		}
+		// 布吉岛 A/B 会话共享代理由 BjdProxyService 单独维护，不写入 ProxyCaptureService.ActiveBindings；
+		// 之前只查通用绑定，导致代理明明已就绪却判定为“没有代理”，点击启动看似毫无反应。
+		if (includeBjdPort && BjdProxyService.IsActive && BjdProxyService.ActivePort > 0)
+		{
+			return BjdProxyService.ActivePort;
 		}
 		return 0;
 	}
@@ -558,6 +576,17 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
+	/// <summary>名称/目录里带「布吉岛」或 bjd 时，容错定位到按 GameId 注册的布吉岛预设。</summary>
+	private static ServerPreset? FindBjdPresetFromHint(string hint)
+	{
+		if (string.IsNullOrWhiteSpace(hint)) return null;
+		if (hint.IndexOf("布吉岛", StringComparison.Ordinal) < 0 && hint.IndexOf("bjd", StringComparison.OrdinalIgnoreCase) < 0)
+		{
+			return null;
+		}
+		return ServerPresets.All.FirstOrDefault((ServerPreset p) => BjdGate.IsBjd(p));
+	}
+
 	/// <summary>解析当前下拉项：预设项返回 preset；启动卡项返回 card（card.PresetName 可能为空）。</summary>
 	private bool TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card)
 	{
@@ -576,10 +605,14 @@ public sealed class RoleLauncherPanel
 			{
 				return false;
 			}
-			preset = ServerPresets.Find(card.PresetName ?? "");
+			preset = ServerPresets.Find(card.PresetName ?? "")
+				?? FindBjdPresetFromHint(card.PresetName ?? "")
+				?? FindBjdPresetFromHint(card.Name)
+				?? FindBjdPresetFromHint(card.ClientRoot ?? "");
 			return true;
 		}
-		preset = ServerPresets.Find(display);
+		preset = ServerPresets.Find(display)
+			?? FindBjdPresetFromHint(display);
 		return preset != null;
 	}
 
@@ -597,6 +630,12 @@ public sealed class RoleLauncherPanel
 
 	private void UpdateStatus(ServerPreset? preset, ClientLaunchCard? card)
 	{
+		if (_noticeText.Length > 0 && DateTime.Now < _noticeUntil)
+		{
+			_status.Text = _noticeText;
+			return;
+		}
+		_noticeText = "";
 		int running = OfficialClientLauncher.RunningCount;
 		if (running > 0)
 		{
@@ -612,13 +651,16 @@ public sealed class RoleLauncherPanel
 		if (IsBjd(preset))
 		{
 			int port = ResolveLoopbackPort((_directBox.Text ?? "").Trim());
+			bool bjdShared = false;
 			if (port == 0)
 			{
 				port = ResolveProxyPort(preset!.Host);
+				bjdShared = port > 0 && (BjdProxyService.IsActive && BjdProxyService.ActivePort == port)
+					&& ResolveProxyPort(preset!.Host, includeBjdPort: false) == 0;
 			}
 			_status.Text = (port > 0)
-				? ("「" + preset!.Name + "」代理 127.0.0.1:" + port + "，点「启动客户端」脱盒进服")
-				: ("「" + preset!.Name + "」暂无运行中的代理，请先启动该服务器代理");
+				? ("「" + preset!.Name + "」代理 127.0.0.1:" + port + (bjdShared ? "（布吉岛 A/B 会话共享）" : "") + "，点「启动客户端」脱盒进服")
+				: ("「" + preset!.Name + "」暂无运行中的代理：请先在「代理启动」页启动角色代理，或启动布吉岛 A/B 会话共享代理；也可在直连端口填 127.0.0.1:端口");
 			return;
 		}
 		string label = (card != null) ? ("启动卡「" + card.Name + "」") : ("「" + preset!.Name + "」");
@@ -804,36 +846,10 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>列出当前客户端目录下可启动的 versions\&lt;name&gt;。</summary>
+	/// <summary>列出当前客户端目录下可启动的版本目录（客户端目录可填 .minecraft / versions / version / 任意版本目录）。</summary>
 	private List<string> EnumerateVersionDirs()
 	{
-		var list = new List<string>();
-		try
-		{
-			string hint = (_clientBox.Text ?? "").Trim();
-			PclClientInfo? info = PclClientLauncher.Detect(hint);
-			if (info == null)
-			{
-				return list;
-			}
-			string versionsDir = Path.Combine(info.McRoot, "versions");
-			if (!Directory.Exists(versionsDir))
-			{
-				return list;
-			}
-			foreach (string dir in Directory.GetDirectories(versionsDir))
-			{
-				if (Directory.GetFiles(dir, "*.json").Length > 0 && Directory.GetFiles(dir, "*.jar").Length > 0)
-				{
-					list.Add(dir);
-				}
-			}
-			list.Sort(StringComparer.OrdinalIgnoreCase);
-		}
-		catch
-		{
-		}
-		return list;
+		return PclClientLauncher.EnumerateVersionDirectories((_clientBox.Text ?? "").Trim());
 	}
 
 	/// <summary>把「版本目录」换算成启动器要的 clientRoot（版本目录本身）。</summary>
@@ -846,29 +862,27 @@ public sealed class RoleLauncherPanel
 		try
 		{
 			string root = (clientRoot ?? "").Trim().TrimEnd('\\');
-			string mcRoot = "";
-			string? parent = Path.GetDirectoryName(root);
-			if (root.Length > 0 && !string.IsNullOrEmpty(parent)
-				&& string.Equals(Path.GetFileName(parent), "versions", StringComparison.OrdinalIgnoreCase))
+			string mcRoot = PclClientLauncher.ResolveMcRoot(root) ?? "";
+			if (mcRoot.Length > 0)
 			{
-				mcRoot = Path.GetDirectoryName(parent) ?? "";
+				foreach (string container in new[] { "versions", "version" })
+				{
+					string dir = Path.Combine(mcRoot, container, versionName);
+					if (Directory.Exists(dir))
+					{
+						return dir;
+					}
+				}
 			}
-			else if (root.Length > 0 && Directory.Exists(Path.Combine(root, "versions")))
+			// 目录已经被填成该版本本身时，直接沿用
+			if (string.Equals(Path.GetFileName(root), versionName, StringComparison.OrdinalIgnoreCase) && Directory.Exists(root))
 			{
-				mcRoot = root;
-			}
-			else
-			{
-				mcRoot = PclClientLauncher.Detect(root)?.McRoot ?? "";
-			}
-			string dir = Path.Combine(mcRoot, "versions", versionName);
-			if (mcRoot.Length > 0 && Directory.Exists(dir))
-			{
-				return dir;
+				return root;
 			}
 		}
-		catch
+		catch (Exception ex)
 		{
+			LogHelper.DebugError(ex, "[启动客户端] 换算版本目录失败：" + clientRoot + " / " + versionName);
 		}
 		return clientRoot;
 	}
@@ -1424,7 +1438,7 @@ public sealed class RoleLauncherPanel
 			TextBox rootBox = new TextBox
 			{
 				Width = 340.0,
-				PlaceholderText = "客户端 .minecraft 目录（留空自动查找）",
+				PlaceholderText = "客户端目录：.minecraft / versions / version / 任一版本目录（留空自动查找）",
 				Text = settings.OfficialClientRoot ?? ""
 			};
 			clientRow.Children.Add(rootBox);
@@ -1775,11 +1789,11 @@ public sealed class RoleLauncherPanel
 				int proxyPort = ResolveLoopbackPort(expandedDirect);
 				if (proxyPort == 0)
 				{
-					proxyPort = ResolveProxyPort(preset!.Host);
+					proxyPort = ResolveProxyPort(preset!.Host, includeBjdPort: true);
 				}
 				if (proxyPort == 0)
 				{
-					result.Message = "「" + preset!.Name + "」没有运行中的代理";
+					result.Message = "「" + preset!.Name + "」没有运行中的代理（通用角色代理与布吉岛 A/B 会话共享代理均未就绪）";
 					return result;
 				}
 				ResolveBindingRole(proxyPort, out string bindingRole, out long bindingUid, out int accountIndex);
@@ -1844,6 +1858,7 @@ public sealed class RoleLauncherPanel
 		{
 			if (_busy)
 			{
+				SetNotice("正在启动中，请稍候…", 3);
 				return;
 			}
 			_busy = true;
@@ -1885,18 +1900,24 @@ public sealed class RoleLauncherPanel
 				// 布吉岛：必须用假启动器 + 认证代理进服（多开时各自独立一套）。
 				// 直连地址写的是本机 127.0.0.1:端口时，用它指定走哪个代理端口（多角色多开就靠这个区分）。
 				int proxyPort = ResolveLoopbackPort(directText);
+				bool bjdShared = false;
 				if (proxyPort == 0)
 				{
-					proxyPort = ResolveProxyPort(preset!.Host);
+					proxyPort = ResolveProxyPort(preset!.Host, includeBjdPort: true);
+					bjdShared = proxyPort > 0 && ResolveProxyPort(preset!.Host, includeBjdPort: false) == 0;
 				}
 				if (proxyPort == 0)
 				{
-					_status.Text = "「" + preset!.Name + "」还没有运行中的代理，请先启动该服务器代理";
+					string noProxy = "「" + preset!.Name + "」还没有运行中的代理：请先在「代理启动」页启动角色代理，或启动布吉岛 A/B 会话共享代理；也可在直连端口填 127.0.0.1:端口";
+					SetNotice(noProxy, 20);
+					MainWindow.Instance?.ShowToast(noProxy, ok: false);
+					LogHelper.Log("[启动客户端] " + noProxy);
 					return;
 				}
 				ResolveBindingRole(proxyPort, out string roleName, out long uid, out int accountIndex);
 				FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", proxyPort, preset.Name);
-				_status.Text = "正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort + "）…";
+				SetNotice("正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort
+					+ (bjdShared ? " · 布吉岛 A/B 会话共享" : "") + "）…", 8);
 				OfficialClientLaunchResult r = await Task.Run(() => OfficialClientLauncher.Launch(
 					proxyPort,
 					(roleName.Length == 0) ? null : roleName,
@@ -1915,11 +1936,13 @@ public sealed class RoleLauncherPanel
 				if (!r.Ok)
 				{
 					FakeLauncherService.StopInstance(fake);
-					_status.Text = "启动失败：" + r.Message;
+					string failed = "启动失败：" + r.Message;
+					SetNotice(failed, 25);
+					MainWindow.Instance?.ShowToast(failed, ok: false);
 				}
 				else
 				{
-					_status.Text = "已启动（pid " + r.Pid + "）→ 代理 127.0.0.1:" + proxyPort;
+					SetNotice("已启动（pid " + r.Pid + "）→ 代理 127.0.0.1:" + proxyPort, 15);
 				}
 				return;
 			}
@@ -1941,15 +1964,15 @@ public sealed class RoleLauncherPanel
 					uid2 = bindingUid;
 				}
 			}
-			_status.Text = (directText.Length == 0)
+			SetNotice((directText.Length == 0)
 				? ("正在启动客户端「" + label + "」（未保存直连地址，将停在主菜单）…")
-				: ("正在启动客户端「" + label + "」（直连 " + directText + "）…");
+				: ("正在启动客户端「" + label + "」（直连 " + directText + "）…"), 8);
 			OfficialClientLaunchResult r2 = await Task.Run(() => OfficialClientLauncher.Launch(
 				0,
-				(role2.Length == 0) ? null : role2,
-				-1,
-				(clientRoot.Length == 0) ? null : clientRoot,
-				false,
+					(role2.Length == 0) ? null : role2,
+					-1,
+					(launchRoot.Length == 0) ? null : launchRoot,
+					false,
 				null,
 				1,
 				0,
@@ -1961,17 +1984,21 @@ public sealed class RoleLauncherPanel
 				extraJvm));
 			if (!r2.Ok)
 			{
-				_status.Text = "启动失败：" + r2.Message;
+				string failed = "启动失败：" + r2.Message;
+				SetNotice(failed, 25);
+				MainWindow.Instance?.ShowToast(failed, ok: false);
 			}
 			else
 			{
-				_status.Text = "已启动（pid " + r2.Pid + "）" + ((directText.Length == 0) ? "（未自动进服）" : ("→ 直连 " + directText));
+				SetNotice("已启动（pid " + r2.Pid + "）" + ((directText.Length == 0) ? "（未自动进服）" : ("→ 直连 " + directText)), 15);
 			}
 		}
 		catch (Exception ex)
 		{
 			LogHelper.LogError(ex, "[启动客户端] 启动失败");
-			_status.Text = "启动失败：" + ex.Message;
+			string failed = "启动失败：" + ex.Message;
+			SetNotice(failed, 25);
+			MainWindow.Instance?.ShowToast(failed, ok: false);
 		}
 		finally
 		{

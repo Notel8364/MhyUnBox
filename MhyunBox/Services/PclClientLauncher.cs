@@ -42,7 +42,131 @@ public static class PclClientLauncher
 		return text.IndexOf(' ') >= 0 ? "\"" + text + "\"" : text;
 	}
 
-	/// <summary>检测给定目录是否为可启动的 PCL / 通用 .minecraft 客户端。给定路径可以是 .minecraft 本身、PCL 根目录或 versions\&lt;name&gt; 版本目录。</summary>
+	/// <summary>PCL 版本容器目录名：兼容标准 versions 与用户实际的 version 单数写法。</summary>
+	public static bool IsVersionsContainer(string? name)
+	{
+		return string.Equals(name, "versions", StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(name, "version", StringComparison.OrdinalIgnoreCase);
+	}
+
+	/// <summary>目录自身或其下一级是否为版本容器。</summary>
+	private static bool HasVersionsContainer(string root)
+	{
+		return IsVersionsContainer(Path.GetFileName(root.TrimEnd('\\', '/')))
+			|| Directory.Exists(Path.Combine(root, "versions"))
+			|| Directory.Exists(Path.Combine(root, "version"));
+	}
+
+	/// <summary>
+	/// 把任意形态的客户端路径归一到 .minecraft 根目录：
+	/// 版本容器本身（versions / version）、容器内某个版本目录、.minecraft 本身、PCL 根目录、自包含官方客户端根。
+	/// </summary>
+	public static string? ResolveMcRoot(string? dir)
+	{
+		try
+		{
+			string path = (dir ?? "").Trim();
+			if (path.Length == 0 || !Directory.Exists(path))
+			{
+				return null;
+			}
+			path = Path.GetFullPath(path).TrimEnd('\\', '/');
+			string name = Path.GetFileName(path) ?? "";
+			DirectoryInfo? parent = Directory.GetParent(path);
+			// 用户直接选到版本容器（...\.minecraft\versions 或 ...\version）
+			if (IsVersionsContainer(name))
+			{
+				return parent?.FullName;
+			}
+			// 用户选到容器里的某个版本目录（旧行为，继续兼容）
+			if (parent != null && IsVersionsContainer(parent.Name))
+			{
+				return parent.Parent?.FullName;
+			}
+			if (HasVersionsContainer(path))
+			{
+				return path;
+			}
+			string inner = Path.Combine(path, ".minecraft");
+			if (HasVersionsContainer(inner))
+			{
+				return inner;
+			}
+			return null;
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[PCL客户端] 归一客户端目录失败：" + (dir ?? ""));
+			return null;
+		}
+	}
+
+	/// <summary>列出版本容器下所有可启动版本目录（容器名兼容 versions / version）。</summary>
+	public static List<string> EnumerateVersionDirectories(string? dir)
+	{
+		List<string> list = new List<string>();
+		try
+		{
+			string? mcRoot = ResolveMcRoot(dir);
+			if (mcRoot == null)
+			{
+				return list;
+			}
+			HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (string containerName in new[] { "versions", "version" })
+			{
+				string container = Path.Combine(mcRoot, containerName);
+				if (!Directory.Exists(container))
+				{
+					continue;
+				}
+				foreach (string versionDir in Directory.GetDirectories(container))
+				{
+					if (IsLaunchableVersionDir(versionDir) && seen.Add(versionDir))
+					{
+						list.Add(versionDir);
+					}
+				}
+			}
+			list.Sort(StringComparer.OrdinalIgnoreCase);
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[PCL客户端] 枚举版本目录失败：" + (dir ?? ""));
+		}
+		return list;
+	}
+
+	/// <summary>可启动版本目录：有版本 json，或是隔离工作目录（mods/config），或是自带 versions\&lt;id&gt; 的官方客户端根。</summary>
+	private static bool IsLaunchableVersionDir(string dir)
+	{
+		try
+		{
+			if (Directory.GetFiles(dir, "*.json").Length > 0)
+			{
+				return true;
+			}
+			if (Directory.Exists(Path.Combine(dir, "mods")) || Directory.Exists(Path.Combine(dir, "config")))
+			{
+				return true;
+			}
+			foreach (string containerName in new[] { "versions", "version" })
+			{
+				string nested = Path.Combine(dir, containerName);
+				if (Directory.Exists(nested) && Directory.GetDirectories(nested).Any((string d) => Directory.GetFiles(d, "*.json").Length > 0))
+				{
+					return true;
+				}
+			}
+		}
+		catch
+		{
+		}
+		return false;
+	}
+
+	/// <summary>检测给定目录是否为可启动的 PCL / 通用 .minecraft 客户端。
+	/// 接受 .minecraft、PCL 根目录、versions/version 容器本身、容器内任意版本目录。</summary>
 	public static PclClientInfo? Detect(string? dir)
 	{
 		try
@@ -52,32 +176,37 @@ public static class PclClientLauncher
 			{
 				return null;
 			}
-			path = path.TrimEnd('\\');
-			// 形态 1：给的就是版本目录（versions 下）——同名 .json 优先；PCL 也允许目录名 ≠ json 名，
-			// 此时只要目录里有 json/jar 也按版本目录处理（如 元素芝士？启动！ 内的 (10.24PCL).json）。
+			path = Path.GetFullPath(path).TrimEnd('\\', '/');
 			string dirName = Path.GetFileName(path) ?? "";
-			DirectoryInfo? versions = Directory.GetParent(path);
-			DirectoryInfo? mc = versions?.Parent;
-			if (mc != null && string.Equals(versions!.Name, "versions", StringComparison.OrdinalIgnoreCase)
-				&& (File.Exists(Path.Combine(path, dirName + ".json")) || Directory.GetFiles(path, "*.json").Length > 0))
+			DirectoryInfo? parent = Directory.GetParent(path);
+			// 形态 1：给的就是版本目录（versions / version 容器下）
+			if (parent != null && IsVersionsContainer(parent.Name)
+				&& (File.Exists(Path.Combine(path, dirName + ".json")) || Directory.GetFiles(path, "*.json").Length > 0
+					|| Directory.Exists(Path.Combine(path, "versions")) || Directory.Exists(Path.Combine(path, "version"))))
 			{
-				return PickVersion(mc.FullName, path);
+				return PickVersion(parent.Parent?.FullName ?? path, path);
 			}
-			// 形态 2：给的就是 .minecraft（直接含 versions）
-			if (Directory.Exists(Path.Combine(path, "versions")))
+			// 形态 2：给的就是版本容器本身（...\versions 或 ...\version）——直接枚举容器里的版本
+			if (IsVersionsContainer(dirName))
+			{
+				return PickVersion(parent?.FullName ?? path, null);
+			}
+			// 形态 3：.minecraft 本身 / 自包含官方客户端根（直接含版本容器）
+			if (Directory.Exists(Path.Combine(path, "versions")) || Directory.Exists(Path.Combine(path, "version")))
 			{
 				return PickVersion(path, null);
 			}
-			// 形态 3：PCL 根目录（下一级含 .minecraft）
+			// 形态 4：PCL 根目录（下一级含 .minecraft）
 			string inner = Path.Combine(path, ".minecraft");
-			if (Directory.Exists(Path.Combine(inner, "versions")))
+			if (Directory.Exists(Path.Combine(inner, "versions")) || Directory.Exists(Path.Combine(inner, "version")))
 			{
 				return PickVersion(inner, null);
 			}
 			return null;
 		}
-		catch
+		catch (Exception ex)
 		{
+			LogHelper.DebugError(ex, "[PCL客户端] 检测客户端目录失败：" + (dir ?? ""));
 			return null;
 		}
 	}
@@ -88,6 +217,14 @@ public static class PclClientLauncher
 		try
 		{
 			string versionsDir = Path.Combine(mcRoot, "versions");
+			if (!Directory.Exists(versionsDir))
+			{
+				string singular = Path.Combine(mcRoot, "version");
+				if (Directory.Exists(singular))
+				{
+					versionsDir = singular;
+				}
+			}
 			string? forcedJson = null;
 			if (forcedVersionDir != null && Directory.Exists(forcedVersionDir))
 			{

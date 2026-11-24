@@ -155,7 +155,7 @@ public static class BuildStampService
 		{
 			// 先比版本，再比内容指纹。
 			// 旧逻辑只比 size/SHA：仓库清单一旦没跟着发版更新（例如清单还是 9.1.0，
-			// 本地已经是 10.5.3），就会永远弹「仓库旧 DLL / 请换 DLL」。
+			// 本地已经是 10.6.3），就会永远弹「仓库旧 DLL / 请换 DLL」。
 			Version? localVersion = ParseVersion(AppVersion.Display);
 			Version? remoteVersion = ParseVersion(remote.Version);
 			int versionCompare = (localVersion != null && remoteVersion != null)
@@ -287,7 +287,7 @@ public static class BuildStampService
 		return bytes.ToString("N0", CultureInfo.InvariantCulture) + " 字节";
 	}
 
-	/// <summary>把 "v10.5.3" / "10.5.3" / "10.5.3-beta" 解析成可比较的版本号。</summary>
+	/// <summary>把 "v10.6.3" / "10.6.3" / "10.6.3-beta" 解析成可比较的版本号。</summary>
 	private static Version? ParseVersion(string? text)
 	{
 		if (string.IsNullOrWhiteSpace(text))

@@ -10,7 +10,7 @@ AntivirusKit/
 ├── 扩展脚本模板.ps1      ← 后续新增脚本的规范模板（统一接口）
 ├── 一致性自检.ps1        ← 校验与 App(SilverFoxTool.cs) 引用是否对齐
 ├── 杀软地址清单.md       ← 全部杀软/在线查杀/沙箱/开源工具地址
-├── 威胁清理.ps1          ← 银狐等木马综合清理（扫描+清理）
+├── 威胁清理.ps1          ← 银狐等木马综合清理（scan/kill/restore，默认隔离文件并记录回滚清单）
 ├── 杀毒扫描.ps1          ← 主力杀毒扫描（Defender + 自研特征）
 ├── 威胁进化扫描.ps1      ← 下一代威胁：LOLBins/进程伪装/WMI/BYOVD
 ├── 命令守卫.ps1          ← 异常命令实时监控 + 置顶弹窗杀木马
@@ -34,6 +34,19 @@ AntivirusKit/
   `emergency-standard` / `emergency-deep`（标准/深度应急）、`emergency-restore`（恢复）、
   `netguard-on`（挖矿断网防护）、`rescue`（系统急救箱）、`status`（系统能力档案）。
 - **逐个脚本直接用**：例如 `powershell -NoProfile -ExecutionPolicy Bypass -File 应急响应.ps1 -Mode stop -Silent -Force`。
+- **威胁清理的可回滚用法**（重要，10.6.3 起）：
+  ```powershell
+  # 仅检测，不修改系统
+  powershell -NoProfile -ExecutionPolicy Bypass -File 威胁清理.ps1 -Mode scan
+  # 清理：可疑文件移入隔离区，注册表/服务/任务逐项留底，默认跳过 WDAC/驱动键/WMI 删除
+  powershell -NoProfile -ExecutionPolicy Bypass -File 威胁清理.ps1 -Mode kill
+  # 回滚最近一次清理（自动读取 %LOCALAPPDATA%\MhyunBox\MalwareBackup\latest.json）
+  powershell -NoProfile -ExecutionPolicy Bypass -File 威胁清理.ps1 -Mode restore
+  # 只有确认需要删除 WDAC 策略/驱动键/WMI 订阅/清空 portproxy 时才显式加 -Aggressive
+  powershell -NoProfile -ExecutionPolicy Bypass -File 威胁清理.ps1 -Mode kill -Aggressive
+  ```
+  App 中对应按钮：「威胁清理（扫描+清理）」与「威胁清理还原（回滚最近一次清理的备份）」。
+  备份与隔离区位于 `%LOCALAPPDATA%\MhyunBox\MalwareBackup\<时间戳>\`，`actions.json` 是精确回滚清单。
 
 ## 设计约定（保持“两边一致”）
 - 脚本默认**静默**：只回传关键行到控制台（被 App 捕获进日志面板），不弹窗；

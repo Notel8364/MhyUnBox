@@ -76,19 +76,29 @@ public sealed partial class HomePage : Page
 		{
 			LogHelper.LogError(exCommunity, "首页反馈/构建校验卡片加载失败");
 		}
-		// 彩蛋：会躲鼠标的「不要点击」按钮（机制参考 PCL 愚人节 AprilScaleTrans）
+		// 盐值与版本（CrcSalt 手动获取/守候抓包/内存扫盐）：挂到首页最底部
 		try
 		{
-			PrankButton prank = new PrankButton();
-			prank.Surrendered += delegate
+			SaltSourcePanel saltPanel = new SaltSourcePanel();
+			// 彩蛋「不要点击」按钮：放在盐值面板底部
+			try
 			{
-				LogHelper.Log("[彩蛋] 用户逮到了「不要点击」按钮");
-			};
-			HomeRoot.Children.Add(prank);
+				PrankButton prank = new PrankButton();
+				prank.Surrendered += delegate
+				{
+					LogHelper.Log("[彩蛋] 用户逮到了「不要点击」按钮");
+				};
+				saltPanel.Children.Add(prank);
+			}
+			catch (Exception exPrank)
+			{
+				LogHelper.LogError(exPrank, "彩蛋按钮加载失败");
+			}
+			HomeRoot.Children.Add(saltPanel);
 		}
-		catch (Exception ex5)
+		catch (Exception exSalt)
 		{
-			LogHelper.LogError(ex5, "彩蛋按钮加载失败");
+			LogHelper.LogError(exSalt, "首页盐值面板加载失败");
 		}
 		_queue = base.DispatcherQueue;
 		base.Unloaded += OnUnloaded;

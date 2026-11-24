@@ -126,20 +126,31 @@ public static class OfficialClientLauncher
 		{
 			candidates.Add(drive + ":\\MCLDownload\\Game\\.minecraft");
 		}
-		foreach (string item in candidates)
-		{
-			try
+			foreach (string item in candidates)
 			{
-				string root = item.TrimEnd('\\');
-				if (File.Exists(Path.Combine(root, "versions", "1.20", "1.20.json")))
+				try
 				{
-					return root;
+					string root = item.TrimEnd('\\');
+					if (File.Exists(Path.Combine(root, "versions", "1.20", "1.20.json"))
+						|| File.Exists(Path.Combine(root, "version", "1.20", "1.20.json")))
+					{
+						return root;
+					}
+					// 用户填到版本容器本身时，向上一级还原 .minecraft / 自包含客户端根
+					if (PclClientLauncher.IsVersionsContainer(Path.GetFileName(root)))
+					{
+						string parent = Path.GetDirectoryName(root) ?? "";
+						if (parent.Length > 0 && (File.Exists(Path.Combine(parent, "versions", "1.20", "1.20.json"))
+							|| File.Exists(Path.Combine(parent, "version", "1.20", "1.20.json"))))
+						{
+							return parent;
+						}
+					}
+				}
+				catch
+				{
 				}
 			}
-			catch
-			{
-			}
-		}
 		return null;
 	}
 
@@ -320,7 +331,8 @@ public static class OfficialClientLauncher
 			// 否则按 PCL / 标准客户端识别并用该路径启动；两者都不是就报错，绝不全局乱搜到别的客户端。
 			if (explicitRoot.Length > 0 && launcherPort <= 0)
 			{
-				bool explicitIsOfficial = File.Exists(Path.Combine(explicitRoot, "versions", "1.20", "1.20.json"));
+				bool explicitIsOfficial = File.Exists(Path.Combine(explicitRoot, "versions", "1.20", "1.20.json"))
+					|| File.Exists(Path.Combine(explicitRoot, "version", "1.20", "1.20.json"));
 				if (!explicitIsOfficial)
 				{
 					PclClientInfo? explicitPcl = PclClientLauncher.Detect(explicitRoot);
@@ -344,6 +356,15 @@ public static class OfficialClientLauncher
 					return LaunchViaPcl(pcl, targetHost, targetPort, loginName, authAccountIndex, uid, javaHome, consoleJava, memoryArg, extraJvmArgs);
 				}
 				result.Message = "未找到官方客户端（需要 versions\\1.20\\1.20.json）或 PCL 客户端（versions\\<版本>\\<版本>.json）。可在设置里指定 .minecraft 目录";
+				return result;
+			}
+			if (root == null)
+			{
+				// 布吉岛等假启动器路径不能以空 root 继续：否则 Path.Combine 抛异常，
+				// UI 只显示“值不能为 null”，用户会误以为点了没有反应。
+				result.Message = "「布吉岛」需要用官方 1.20.1 脱盒版客户端启动（目录内需有 versions\\1.20\\1.20.json）；当前目录不是可识别的官方客户端："
+					+ (explicitRoot.Length > 0 ? explicitRoot : "(未指定)");
+				LogHelper.Log("[官方客户端] " + result.Message);
 				return result;
 			}
 			result.Root = root;

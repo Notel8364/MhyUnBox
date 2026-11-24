@@ -139,6 +139,53 @@ public sealed partial class MainWindow : Window
 
 	private string _currentPageKey = "HomePage";
 
+	// 左侧导航长按拖动重排：350ms 判定长按，指针捕获后实时预览让位，松手写回顺序。
+	private NavigationViewItem? _navDragItem;
+
+	private Microsoft.UI.Xaml.Input.Pointer? _navPointer;
+
+	private uint _navDragPointerId;
+
+	private int _navDragTargetIndex = -1;
+
+	/// <summary>拖动开始时锁定的各项中心 Y；不能用已带位移动画的实时位置，否则目标判定会自我反馈。</summary>
+	private readonly Dictionary<NavigationViewItem, double> _navItemCenters = new Dictionary<NavigationViewItem, double>();
+
+	private double _navDragStartX;
+
+	private double _navDragStartY;
+
+	private double _navDragStartNavY;
+
+	private bool _navDragActive;
+
+	private bool _suppressNavSelection;
+
+	private object? _navSelectionBeforeDrag;
+
+	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _navLongPressTimer;
+
+	private const double NavLongPressMs = 200.0;
+
+	private const double NavDragMoveThreshold = 6.0;
+
+	private static readonly (Symbol Icon, string Key)[] DefaultNavItems = new (Symbol, string)[]
+	{
+		(Symbol.Home, "HomePage"),
+		(Symbol.People, "LoginPage"),
+		(Symbol.Sync, "ProxyCapturePage"),
+		(Symbol.AllApps, "GroupsQuickPage"),
+		(Symbol.View, "InstancesPage"),
+		(Symbol.Play, "ClientLaunchPage"),
+		(Symbol.Download, "ClientUpdatePage"),
+		(Symbol.Library, "ServerListPage"),
+		(Symbol.Shop, "ShopPage"),
+		(Symbol.World, "SpeedTestPage"),
+		(Symbol.Repair, "ToolsPage"),
+		(Symbol.ContactInfo, "AboutPage"),
+		(Symbol.Document, "SessionLogPage")
+	};
+
 	private bool _appliedBefore;
 
 	private bool _backgroundPathWarned;
@@ -1396,19 +1443,27 @@ public sealed partial class MainWindow : Window
 		}
 		_mainNavigationInitialized = true;
 		NavView.MenuItems.Clear();
-		AddNavItem(Symbol.Home, "HomePage");
-		AddNavItem(Symbol.People, "LoginPage");
-		AddNavItem(Symbol.Sync, "ProxyCapturePage");
-		AddNavItem(Symbol.AllApps, "GroupsQuickPage");
-		AddNavItem(Symbol.View, "InstancesPage");
-		AddNavItem(Symbol.Play, "ClientLaunchPage");
-		AddNavItem(Symbol.Download, "ClientUpdatePage");
-		AddNavItem(Symbol.Library, "ServerListPage");
-		AddNavItem(Symbol.Shop, "ShopPage");
-		AddNavItem(Symbol.World, "SpeedTestPage");
-		AddNavItem(Symbol.Repair, "ToolsPage");
-		AddNavItem(Symbol.ContactInfo, "AboutPage");
-		AddNavItem(Symbol.Document, "SessionLogPage");
+		// 拖动开始后指针可能移出原导航项：由 NavView 兜底接收移动/抬起/取消。
+		NavView.AddHandler(UIElement.PointerMovedEvent, (PointerEventHandler)NavItem_PointerMoved, handledEventsToo: true);
+		NavView.AddHandler(UIElement.PointerReleasedEvent, (PointerEventHandler)NavItem_PointerReleased, handledEventsToo: true);
+		NavView.AddHandler(UIElement.PointerCanceledEvent, (PointerEventHandler)NavItem_PointerCanceled, handledEventsToo: true);
+		// 先按用户保存的顺序排，缺省/新增页面再按默认顺序补到末尾（兼容旧配置）。
+		List<string> savedOrder = SettingsManager.Instance.NavOrder ?? new List<string>();
+		HashSet<string> added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		foreach (string key in savedOrder)
+		{
+			if (!string.IsNullOrWhiteSpace(key) && added.Add(key) && Pages.ContainsKey(key))
+			{
+				AddNavItem(NavIconFor(key), key);
+			}
+		}
+		foreach ((Symbol icon, string key) in DefaultNavItems)
+		{
+			if (added.Add(key))
+			{
+				AddNavItem(icon, key);
+			}
+		}
 		ApplySimpleModeToNav();
 		if (NavView.SettingsItem is NavigationViewItem navigationViewItem)
 		{
@@ -1428,18 +1483,459 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
+	private static Symbol NavIconFor(string key)
+	{
+		foreach ((Symbol icon, string itemKey) in DefaultNavItems)
+		{
+			if (string.Equals(itemKey, key, StringComparison.OrdinalIgnoreCase))
+			{
+				return icon;
+			}
+		}
+		return Symbol.Document;
+	}
+
 	private void AddNavItem(Symbol icon, string key)
 	{
 		if (Pages.TryGetValue(key, out (Type, string) value))
 		{
-			NavView.MenuItems.Add(new NavigationViewItem
+			NavigationViewItem item = new NavigationViewItem
 			{
 				Icon = CreateBoldIcon(icon),
 				Content = value.Item2,
 				Tag = key,
 				MinHeight = 48.0,
 				FontWeight = FontWeights.SemiBold
-			});
+			};
+			// handledEventsToo：NavigationView 内部会处理指针事件，必须显式接收才能做长按拖动。
+			item.AddHandler(UIElement.PointerPressedEvent, (PointerEventHandler)NavItem_PointerPressed, handledEventsToo: true);
+			item.AddHandler(UIElement.PointerMovedEvent, (PointerEventHandler)NavItem_PointerMoved, handledEventsToo: true);
+			item.AddHandler(UIElement.PointerReleasedEvent, (PointerEventHandler)NavItem_PointerReleased, handledEventsToo: true);
+			item.AddHandler(UIElement.PointerCanceledEvent, (PointerEventHandler)NavItem_PointerCanceled, handledEventsToo: true);
+			NavView.MenuItems.Add(item);
+		}
+	}
+
+	private void CancelNavLongPressTimer()
+	{
+		_navLongPressTimer?.Stop();
+		_navLongPressTimer = null;
+	}
+
+	private void NavItem_PointerPressed(object sender, PointerRoutedEventArgs e)
+	{
+		try
+		{
+			if (sender is not NavigationViewItem item || item.Visibility != Visibility.Visible)
+			{
+				return;
+			}
+			Windows.Foundation.Point local = e.GetCurrentPoint(item).Position;
+			if (!e.GetCurrentPoint(item).Properties.IsLeftButtonPressed)
+			{
+				return;
+			}
+			CancelNavLongPressTimer();
+			_navDragItem = item;
+			_navPointer = e.Pointer;
+			_navDragPointerId = e.Pointer.PointerId;
+			_navDragStartX = local.X;
+			_navDragStartY = local.Y;
+			_navDragStartNavY = e.GetCurrentPoint(NavView).Position.Y;
+			_navDragActive = false;
+			_navDragTargetIndex = -1;
+			_navLongPressTimer = DispatcherQueue.CreateTimer();
+			_navLongPressTimer.Interval = TimeSpan.FromMilliseconds(NavLongPressMs);
+			_navLongPressTimer.IsRepeating = false;
+			_navLongPressTimer.Tick += delegate { BeginNavDrag(); };
+			_navLongPressTimer.Start();
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[导航] 指针按下处理失败");
+		}
+	}
+
+	private void BeginNavDrag()
+	{
+		CancelNavLongPressTimer();
+		if (_navDragItem == null || _navDragActive)
+		{
+			return;
+		}
+		try
+		{
+			_navDragActive = true;
+			_navSelectionBeforeDrag = NavView.SelectedItem;
+			_suppressNavSelection = true;
+			_navDragTargetIndex = VisibleNavItems().IndexOf(_navDragItem);
+			// 锁定原始中心线：拖动过程中其他项会被让位动画移动，
+			// 若继续用实时 TransformToVisual 计算命中，目标会不断自增，导致项叠在一起。
+			_navItemCenters.Clear();
+			foreach (NavigationViewItem item in VisibleNavItems())
+			{
+				if (ReferenceEquals(item, _navDragItem) || item.ActualWidth <= 0.0 || item.ActualHeight <= 0.0)
+				{
+					continue;
+				}
+				Windows.Foundation.Rect bounds = item.TransformToVisual(NavView)
+					.TransformBounds(new Windows.Foundation.Rect(0.0, 0.0, item.ActualWidth, item.ActualHeight));
+				_navItemCenters[item] = bounds.Top + bounds.Height / 2.0;
+			}
+			if (_navPointer != null)
+			{
+				_navDragItem.CapturePointer(_navPointer);
+			}
+			CompositeTransform lift = new CompositeTransform();
+			_navDragItem.RenderTransform = lift;
+			_navDragItem.Opacity = 0.92;
+			AnimateNavTransform(lift, "ScaleX", 1.0, 1.03);
+			AnimateNavTransform(lift, "ScaleY", 1.0, 1.03);
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[导航] 开始拖动失败");
+		}
+	}
+
+	private List<NavigationViewItem> VisibleNavItems()
+	{
+		return NavView.MenuItems.OfType<NavigationViewItem>()
+			.Where((NavigationViewItem item) => item.Visibility == Visibility.Visible)
+			.ToList();
+	}
+
+	private int NavDropIndexFor(double pointerY)
+	{
+		int index = 0;
+		foreach (NavigationViewItem item in VisibleNavItems())
+		{
+			if (ReferenceEquals(item, _navDragItem) || item.ActualWidth <= 0.0 || item.ActualHeight <= 0.0)
+			{
+				continue;
+			}
+			double centerY;
+			if (!_navItemCenters.TryGetValue(item, out centerY))
+			{
+				Windows.Foundation.Rect bounds = item.TransformToVisual(NavView)
+					.TransformBounds(new Windows.Foundation.Rect(0.0, 0.0, item.ActualWidth, item.ActualHeight));
+				centerY = bounds.Top + bounds.Height / 2.0;
+			}
+			if (pointerY > centerY)
+			{
+				index++;
+			}
+		}
+		return index;
+	}
+
+	private void NavItem_PointerMoved(object sender, PointerRoutedEventArgs e)
+	{
+		if (_navDragItem == null || e.Pointer.PointerId != _navDragPointerId)
+		{
+			return;
+		}
+		try
+		{
+			Windows.Foundation.Point local = e.GetCurrentPoint(_navDragItem).Position;
+			Windows.Foundation.Point navPoint = e.GetCurrentPoint(NavView).Position;
+			if (!_navDragActive)
+			{
+				if (Math.Abs(local.X - _navDragStartX) > NavDragMoveThreshold
+					|| Math.Abs(local.Y - _navDragStartY) > NavDragMoveThreshold)
+				{
+					CancelNavLongPressTimer();
+				}
+				return;
+			}
+			e.Handled = true;
+			if (_navDragItem.RenderTransform is CompositeTransform dragTransform)
+			{
+				// 跟随幅度略小于指针位移并限幅，避免拖得太快时越过让位槽位造成视觉重叠
+				double travel = navPoint.Y - _navDragStartNavY;
+				double limit = Math.Max(NavItemMinHeight, (VisibleNavItems().Count - 1) * NavItemMinHeight);
+				if (travel > limit) travel = limit;
+				if (travel < -limit) travel = -limit;
+				dragTransform.TranslateY = travel * 0.92;
+			}
+			int target = NavDropIndexFor(navPoint.Y);
+			if (target == _navDragTargetIndex)
+			{
+				return;
+			}
+			_navDragTargetIndex = target;
+			List<NavigationViewItem> visible = VisibleNavItems();
+			int source = visible.IndexOf(_navDragItem);
+			for (int i = 0; i < visible.Count; i++)
+			{
+				NavigationViewItem item = visible[i];
+				if (ReferenceEquals(item, _navDragItem))
+				{
+					continue;
+				}
+				int otherIndex = i > source ? i - 1 : i;
+				double shift = 0.0;
+				if (target > source && otherIndex >= source && otherIndex < target)
+				{
+					shift = -NavItemMinHeight;
+				}
+				else if (target < source && otherIndex >= target && otherIndex < source)
+				{
+					shift = NavItemMinHeight;
+				}
+				SetNavTranslateY(item, shift);
+			}
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[导航] 拖动预览失败");
+		}
+	}
+
+	private void NavItem_PointerReleased(object sender, PointerRoutedEventArgs e)
+	{
+		if (_navDragItem != null && e.Pointer.PointerId == _navDragPointerId)
+		{
+			FinishNavDrag(commit: true);
+		}
+	}
+
+	private void NavItem_PointerCanceled(object sender, PointerRoutedEventArgs e)
+	{
+		if (_navDragItem != null && e.Pointer.PointerId == _navDragPointerId)
+		{
+			FinishNavDrag(commit: false);
+		}
+	}
+
+	private void FinishNavDrag(bool commit)
+	{
+		NavigationViewItem? item = _navDragItem;
+		if (item == null)
+		{
+			return;
+		}
+		bool wasActive = _navDragActive;
+		bool reordered = false;
+		CancelNavLongPressTimer();
+		try
+		{
+			if (wasActive)
+			{
+				if (_navPointer != null)
+				{
+					try { item.ReleasePointerCapture(_navPointer); } catch { }
+				}
+				_suppressNavSelection = true;
+				if (commit && _navDragTargetIndex >= 0 && _navDragTargetIndex != VisibleNavItems().IndexOf(item))
+				{
+					// 让位预览的位移本就是在模拟重排后的新槽位：提交时必须同步清零再重排，
+					// 同帧渲染，视觉连续（位移动画已到位时跳变恰好为 0）。
+					foreach (NavigationViewItem visible in NavView.MenuItems.OfType<NavigationViewItem>())
+					{
+						ResetNavTranslateY(visible);
+					}
+					reordered = true;
+					CommitNavReorder(item, _navDragTargetIndex);
+				}
+				if (_navSelectionBeforeDrag is NavigationViewItem previous && NavView.MenuItems.Contains(previous))
+				{
+					NavView.SelectedItem = previous;
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[导航] 结束拖动失败");
+		}
+		finally
+		{
+			// 收尾：未重排（取消/落回原位）时让位项从当前位移平滑滑回 0；
+			// 已重排时上面已同步清零，这里只兜底；被拖项始终同步清零。
+			if (!reordered)
+			{
+				foreach (NavigationViewItem visible in NavView.MenuItems.OfType<NavigationViewItem>())
+				{
+					if (ReferenceEquals(visible, item))
+					{
+						continue;
+					}
+					SettleNavTranslateY(visible);
+				}
+			}
+			else
+			{
+				foreach (NavigationViewItem visible in NavView.MenuItems.OfType<NavigationViewItem>())
+				{
+					ResetNavTranslateY(visible);
+				}
+			}
+			ResetNavTranslateY(item);
+			if (wasActive && item.RenderTransform is CompositeTransform lift)
+			{
+				AnimateNavTransform(lift, "ScaleX", lift.ScaleX, 1.0);
+				AnimateNavTransform(lift, "ScaleY", lift.ScaleY, 1.0);
+			}
+			item.Opacity = 1.0;
+			_navDragItem = null;
+			_navPointer = null;
+			_navDragPointerId = 0;
+			_navDragTargetIndex = -1;
+			_navItemCenters.Clear();
+			_navDragActive = false;
+			_navSelectionBeforeDrag = null;
+			DispatcherQueue.TryEnqueue(() => _suppressNavSelection = false);
+		}
+	}
+
+	/// <summary>让位项收尾：仍有位移就播放短动画滑回 0（平滑复位）；没位移就确保同步清零。</summary>
+	private static void SettleNavTranslateY(FrameworkElement element)
+	{
+		switch (element.RenderTransform)
+		{
+		case TranslateTransform translate when Math.Abs(translate.Y) > 0.5:
+			AnimateNavTransform(translate, "Y", translate.Y, 0.0);
+			break;
+		case CompositeTransform composite when Math.Abs(composite.TranslateY) > 0.5:
+			AnimateNavTransform(composite, "TranslateY", composite.TranslateY, 0.0);
+			break;
+		default:
+			ResetNavTranslateY(element);
+			break;
+		}
+	}
+
+	private void CommitNavReorder(NavigationViewItem item, int visibleTarget)
+	{
+		List<NavigationViewItem> visible = VisibleNavItems();
+		int source = visible.IndexOf(item);
+		if (source < 0)
+		{
+			return;
+		}
+		// 关键：清掉内部菜单 ListView 的默认容器过渡（ReorderThemeTransition 等）。
+		// 重排 RemoveAt+Insert 会触发这些内置动画，让被影响的项在松手后
+		// 再用约 200ms 自带动画滑向新槽位，与我们的位移清零叠加 = 复位漂移。
+		try
+		{
+			List<object> hosts = new List<object>();
+			CollectMenuHosts(NavView, hosts);
+			foreach (object host in hosts)
+			{
+				if (host is ListView listView)
+				{
+					// WinUI3 的 TransitionCollection 在 Media.Animation 命名空间
+					listView.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
+					listView.Transitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
+				}
+			}
+		}
+		catch
+		{
+		}
+		List<NavigationViewItem> others = visible.Where((NavigationViewItem n) => !ReferenceEquals(n, item)).ToList();
+		int insertAt;
+		if (visibleTarget >= others.Count)
+		{
+			NavigationViewItem? last = others.LastOrDefault();
+			insertAt = (last != null) ? (NavView.MenuItems.IndexOf(last) + 1) : NavView.MenuItems.Count;
+		}
+		else
+		{
+			insertAt = NavView.MenuItems.IndexOf(others[visibleTarget]);
+		}
+		int oldIndex = NavView.MenuItems.IndexOf(item);
+		NavView.MenuItems.RemoveAt(oldIndex);
+		if (insertAt > oldIndex)
+		{
+			insertAt--;
+		}
+		NavView.MenuItems.Insert(Math.Max(0, Math.Min(insertAt, NavView.MenuItems.Count)), item);
+		AppSettings settings = SettingsManager.Instance;
+		settings.NavOrder = NavView.MenuItems.OfType<NavigationViewItem>()
+			.Where((NavigationViewItem n) => n.Tag is string)
+			.Select((NavigationViewItem n) => (string)n.Tag!)
+			.ToList();
+		SettingsManager.Save(settings);
+		ApplySimpleModeToNav();
+		CenterNavMenuItems();
+		ShowToast("导航顺序已保存", ok: true);
+		LogHelper.Log("[导航] 顺序已保存：" + string.Join(" > ", settings.NavOrder));
+	}
+
+	/// <summary>同步清零位移（不带动画）：先停掉持有中的动画再赋值，否则 HoldEnd 会盖掉新值造成重叠。</summary>
+	private static void ResetNavTranslateY(FrameworkElement element)
+	{
+		switch (element.RenderTransform)
+		{
+		case TranslateTransform translate:
+			StopNavBoard(translate);
+			translate.Y = 0.0;
+			break;
+		case CompositeTransform composite:
+			StopNavBoard(composite);
+			composite.TranslateY = 0.0;
+			break;
+		}
+	}
+
+	private static void SetNavTranslateY(FrameworkElement element, double y)
+	{
+		if (element.RenderTransform is TranslateTransform translate)
+		{
+			AnimateNavTransform(translate, "Y", translate.Y, y);
+			return;
+		}
+		if (element.RenderTransform is CompositeTransform composite)
+		{
+			AnimateNavTransform(composite, "TranslateY", composite.TranslateY, y);
+			return;
+		}
+		if (y == 0.0)
+		{
+			return;
+		}
+		TranslateTransform created = new TranslateTransform();
+		element.RenderTransform = created;
+		AnimateNavTransform(created, "Y", 0.0, y);
+	}
+
+	/// <summary>按目标对象记录在播/持有中的 Storyboard。HoldEnd 动画完成后仍占用属性值，
+	/// 直接赋值会被覆盖（表现为项停在 ±48px 位移上与邻居重叠），所以赋值前必须先 Stop。</summary>
+	private static readonly Dictionary<DependencyObject, Storyboard> NavActiveBoards = new Dictionary<DependencyObject, Storyboard>();
+
+	private static void StopNavBoard(DependencyObject target)
+	{
+		if (NavActiveBoards.TryGetValue(target, out Storyboard? board))
+		{
+			NavActiveBoards.Remove(target);
+			try { board.Stop(); } catch { }
+		}
+	}
+
+	private static void AnimateNavTransform(DependencyObject target, string property, double from, double to)
+	{
+		try
+		{
+			// 同一目标同一属性只允许一个动画在播：先停掉旧的（含 HoldEnd 持有），避免互相抢占。
+			StopNavBoard(target);
+			DoubleAnimation animation = new DoubleAnimation
+			{
+				From = from,
+				To = to,
+				Duration = new Duration(TimeSpan.FromMilliseconds(160.0)),
+				EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+			};
+			Storyboard.SetTarget(animation, target);
+			Storyboard.SetTargetProperty(animation, property);
+			Storyboard board = new Storyboard();
+			board.Children.Add(animation);
+			NavActiveBoards[target] = board;
+			board.Begin();
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[导航] 位移动画失败");
 		}
 	}
 
@@ -1532,6 +2028,10 @@ public sealed partial class MainWindow : Window
 
 	private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
 	{
+		if (_suppressNavSelection)
+		{
+			return;
+		}
 		(Type, string) value;
 		if (args.IsSettingsSelected)
 		{

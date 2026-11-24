@@ -168,6 +168,9 @@ public class AppSettings
 		"HomePage", "ServerListPage", "SessionLogPage", "InstancesPage", "ClientLaunchPage", "SpeedTestPage", "ShopPage", "ClientUpdatePage"
 	};
 
+	/// <summary>左侧导航栏自定义顺序（存页面 Tag；未列出的项按默认顺序补在末尾）。</summary>
+	public List<string> NavOrder { get; set; } = new List<string>();
+
 	/// <summary>脱盒启动使用的服务器预设名（空=自动按布吉岛/首个代理匹配）。</summary>
 	public string OfficialClientPreset { get; set; } = "";
 

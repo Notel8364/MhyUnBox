@@ -84,6 +84,43 @@ public static class SilverFoxTool
 		return await TailLogFileAsync(text, onLine, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
+	// 威胁清理专用的系统状态还原：脚本自己读取 %LOCALAPPDATA%\MhyunBox\MalwareBackup\latest.json
+	public static async Task<bool> RunThreatRestoreAsync(Action<string> onLine, CancellationToken cancellationToken = default(CancellationToken))
+	{
+		if (!File.Exists(ScriptPath))
+		{
+			throw new FileNotFoundException("未找到内置威胁清理脚本: " + ScriptPath);
+		}
+		if (IsAdministrator())
+		{
+			await RunDirectAsync(BuildPowerShell("restore", null), onLine, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+			return true;
+		}
+		string text = Path.Combine(Path.GetTempPath(), "MhyunBox_威胁清理还原_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
+		ProcessStartInfo startInfo = new ProcessStartInfo("powershell.exe")
+		{
+			UseShellExecute = true,
+			Verb = "runas",
+			WindowStyle = ProcessWindowStyle.Hidden,
+			Arguments = BuildArguments("restore", text)
+		};
+		try
+		{
+			Process.Start(startInfo);
+		}
+		catch (Win32Exception)
+		{
+			onLine("【已取消】威胁清理还原需要管理员权限（UAC），未获得授权，已终止。");
+			return false;
+		}
+		catch (Exception ex2)
+		{
+			onLine("【错误】提权启动失败: " + ex2.Message);
+			return false;
+		}
+		return await TailLogFileAsync(text, onLine, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+	}
+
 	public static async Task RunNetGuardAsync(string mode, Action<string> onLine, CancellationToken cancellationToken = default(CancellationToken))
 	{
 		if (!File.Exists(NetGuardScriptPath))
