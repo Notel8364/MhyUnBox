@@ -2289,15 +2289,12 @@ public static class NexusEndpointService
 		}
 		try
 		{
-			AppSettings cfg = SettingsManager.Instance;
-			bool masterOn = cfg.AutoStartBotOnStartup;
 			string gameDir = ResolveGameDir();
 			if (string.IsNullOrWhiteSpace(gameDir))
 			{
 				return 0;
 			}
 			List<Endpoint> all = Load(gameDir);
-			IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> active = ProxyCaptureService.ActiveBindingsSnapshot();
 			int count = 0;
 			foreach (Endpoint e in all)
 			{
@@ -2309,15 +2306,11 @@ public static class NexusEndpointService
 				{
 					continue;
 				}
-				// 总开关关闭时只维护「用户手动启动过、当前确实在监听」的机器人；
-				// 不能再把已启用但没在跑的卡片写回客户端，否则关掉自启动后游戏一开还是会冒出一堆机器人。
-				if (!masterOn
-					&& !WasBotAccountWritten(e)
-					&& !active.Any(b => b.ListenPort == e.ListenPort
-						&& (b.Tag ?? "").StartsWith("nexus-", StringComparison.OrdinalIgnoreCase)))
-				{
-					continue;
-				}
+				// 2026-12-02：这里以前还要求「总开关开 或 本进程写过 或 当前在监听」，
+				// 可 WasBotAccountWritten 是纯内存字典、程序一重启就空，于是游戏重启后
+				// 已启用的机器人卡片全部被跳过、模组界面再也建不出会话。
+				// Enabled=true 本身就是「用户要这个会话在跑」的持久标记，直接按它覆盖重建即可；
+				// 用户停掉的卡 Enabled=false，依然不会被写回。
 				if (!string.Equals(ClientDirOf(e), clientDir, StringComparison.OrdinalIgnoreCase))
 				{
 					continue;
@@ -2325,6 +2318,7 @@ public static class NexusEndpointService
 				string botUser = string.IsNullOrWhiteSpace(e.RoleName) ? e.User : e.RoleName;
 				if (EnsureBotAccount(e.ServerHint, botUser, e.ListenPort, "机器人代理", e.CardKey, ClientDirOf(e)))
 				{
+					MarkBotAccountWritten(ClientDirOf(e), botUser, e.ListenPort);
 					count++;
 				}
 			}
@@ -2338,13 +2332,16 @@ public static class NexusEndpointService
 	}
 
 	/// <summary>
-	/// 让某台客户端上勾了「自启动」的机器人代理会话重新起来。
+	/// 让某台客户端上「已启用」的机器人代理会话重新起来（2026-12-02 口径）。
 	///
 	/// 注意：**只补没有在监听的那几个**，已经在跑的保持原样。
 	/// 早先的实现是把所有自启动卡全部断开重连，结果 12 个账号在同一秒重新登录，
 	/// 网易直接按「登录环境异常 code=32」拒掉一大片（日志里那一串风控就是这个）。
 	/// 模组侧已经有 3~6 秒的自动重连，掉线的会话会自己回来，不需要从程序侧硬重启。
 	/// 补齐动作放到后台线程逐个执行，每个间隔 1.2 秒，避免同一秒多账号登录。
+	///
+	/// 恢复目标从「勾了自启动 / 总开关 / 本进程内存字典」改为卡片 Enabled：
+	/// 之前那三样在程序重启后全是空/关，导致游戏重启后缺监听的会话永远补不回来。
 	/// </summary>
 	public static int RestartAutoStartBotsForClient(string clientDir)
 	{
@@ -2359,9 +2356,6 @@ public static class NexusEndpointService
 			{
 				return 0;
 			}
-			// 总开关只控制「程序启动时自启」；游戏掉线/重启后的自愈对用户手动启动过的卡始终生效，
-			// 否则关掉总开关后机器人一掉线就再也回不来。
-			bool masterOn = SettingsManager.Instance.AutoStartBotOnStartup;
 			List<Endpoint> all = Load(gameDir);
 			IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> active = ProxyCaptureService.ActiveBindingsSnapshot();
 			HashSet<int> botPorts = active
@@ -2371,8 +2365,7 @@ public static class NexusEndpointService
 			List<Endpoint> targets = all
 				.Where(e => e.Enabled && IsBotGroup(e) && e.ListenPort > 0 && InDisplayScope(e)
 					&& HasUsableAccount(e)
-					&& string.Equals(ClientDirOf(e), clientDir, StringComparison.OrdinalIgnoreCase)
-					&& (masterOn ? e.AutoStart : (botPorts.Contains(e.ListenPort) || WasBotAccountWritten(e))))
+					&& string.Equals(ClientDirOf(e), clientDir, StringComparison.OrdinalIgnoreCase))
 				.ToList();
 			if (targets.Count == 0)
 			{
@@ -3269,57 +3262,54 @@ public static class NexusEndpointService
 	}
 
 	/// <summary>
-	/// 程序启动时恢复机器人代理（与服务器代理自启 AutoStartProxyOnStartup 完全独立）：
-	/// 总开关 = AppSettings.AutoStartBotOnStartup，且只启动卡片上勾了「自启动」的机器人角色。
-	/// 客户端机器人账号清理的口径是「已启用的机器人卡全部保留」，只清掉被删除 / 被停用的端口，
-	/// 避免每次重启程序都把这批卡片从 mythosnexus.json 里抹掉（抹掉后模组界面就没有卡片、也建不出机器人）。
-	/// 总开关关闭时仍然全清 —— 那是用户明确的关停语义。
-	/// 返回是否启动了机器人监听。
+	/// 程序启动时恢复机器人会话（与服务器代理自启 AutoStartProxyOnStartup 完全独立）。
+	///
+	/// 2026-12-02 重写：恢复的真相来源不是「总开关 + 卡片自启动勾选」，而是卡片的 Enabled 状态 ——
+	/// 用户点卡片「启动」时 Enabled=true 落盘、点「停止」时 Enabled=false 落盘（见 InstancesViewPage 的
+	/// StartProxy / StopProxy）。之前的实现只认 AutoStart 勾选 + 总开关，用户现场 31 张卡全是
+	/// AutoStart=false、总开关也是关的，于是每次「程序关掉重启」都把上次在跑的 10 个会话全清掉、
+	/// 一个都不重连 —— 这正是「重启后游戏内机器人卡片没了 / 代理连不上」的根因。
+	///
+	/// 现在：所有 Enabled=true 且有可用账号、在显示组内的机器人卡都会在启动时
+	/// ①覆盖重建游戏内 mythosnexus.json 账号（端口可能变过，用最新值覆盖）
+	/// ②重新建立本地代理监听（后台逐个、间隔 1.3 秒，避免同秒多账号登录触发网易风控）。
+	/// 总开关 + 卡片 AutoStart 只作为「额外拉起」的补充：勾了的即使上次没跑也一起恢复。
+	/// 用户明确停掉的卡（Enabled=false 且未勾 AutoStart）绝不复活。
 	/// </summary>
 	public static bool TryAutoStartBotsOnLaunch()
 	{
 		try
 		{
 			AppSettings cfg = SettingsManager.Instance;
-			bool masterOn = cfg.AutoStartBotOnStartup;
 			string dir = ResolveGameDir();
 			if (string.IsNullOrWhiteSpace(dir))
 			{
 				return false;
 			}
 			List<Endpoint> all = Load(dir);
-			if (!masterOn)
-			{
-				// 总开关关闭 = 明确的关停语义：清空所有客户端里的机器人账号，且不再补写。
-				// 以前这里清完还会无条件 EnsureMissingBotAccounts，结果「关了自启动仍有一堆机器人」。
-				int cleared = PruneBotAccountsByPorts(all, new HashSet<int>(), clearAllLoopback: true);
-				LogHelper.Log("[实例多开] 机器人自启总开关 = 关：已清理客户端机器人账号/绑定 " + cleared + " 条，本次不启动任何机器人");
-				return false;
-			}
-			// 「要保留哪些客户端机器人账号」= 所有**已启用且有可用登录态**的机器人代理卡。
-			// 2026-11-18 修正：以前这里只保留「勾了自启动」的端口，于是程序每重启一次就把
-			// 没勾自启动的机器人账号从 mythosnexus.json 里清掉一次 —— 元素之诗那批卡片
-			// 在模组界面里越重启越少、最后干脆建不出机器人，根因就是这条。
-			// 2026-11-21：再加登录态门槛，账号都删了 / 未登录的卡片不写客户端，
-			// 否则客户端会一直重连没人认证的本地端口（看起来像「账号删了代理还在」）。
-			var keepPorts = new HashSet<int>();
-			// 「显示组」作用域：选了组就只挂组里的机器人，组外卡片不写客户端、不自启。
+			// 「显示组」作用域：选了组就只恢复组里的机器人，组外卡片不写客户端、不重连。
 			HashSet<string>? scope = DisplayScopeCardKeys();
 			if (scope != null)
 			{
-				LogHelper.Log("[实例多开] 显示组作用域生效：只挂「" + (cfg.DisplayGroupName ?? "")
+				LogHelper.Log("[实例多开] 显示组作用域生效：只恢复「" + (cfg.DisplayGroupName ?? "")
 					+ "」组内的机器人（" + scope.Count + " 个角色键）");
 			}
-			// 将要自动运行的机器人：勾了自启动且启用、且有可用登录态的机器人卡。
-			List<Endpoint> autoBots = new List<Endpoint>();
+			// 要恢复的会话 = 上次在跑（Enabled）或用户勾了自启动（AutoStart + 总开关）。
+			// 不再因总开关关闭就清空账号退出：总开关关只意味着「不额外拉起 AutoStart 卡」，
+			// 不应该抹掉用户上次实际启动过、此刻仍在跑的会话。
+			List<Endpoint> resume = new List<Endpoint>();
 			int skippedNoLogin = 0;
 			foreach (Endpoint e in all)
 			{
-				if (!e.Enabled || !IsBotGroup(e) || e.ListenPort <= 0)
+				if (!IsBotGroup(e) || e.ListenPort <= 0)
 				{
 					continue;
 				}
 				if (scope != null && !scope.Contains(e.Key))
+				{
+					continue;
+				}
+				if (!e.Enabled && !(cfg.AutoStartBotOnStartup && e.AutoStart))
 				{
 					continue;
 				}
@@ -3328,43 +3318,72 @@ public static class NexusEndpointService
 					skippedNoLogin++;
 					continue;
 				}
-				keepPorts.Add(e.ListenPort);
-				if (e.AutoStart)
-				{
-					autoBots.Add(e);
-				}
+				resume.Add(e);
 			}
 			if (skippedNoLogin > 0)
 			{
-				LogHelper.Log("[实例多开] 有 " + skippedNoLogin + " 张机器人卡对应的账号已不存在（已删除 / 未绑定），本次不启动也不写客户端");
+				LogHelper.Log("[实例多开] 有 " + skippedNoLogin + " 张机器人卡对应的账号已不存在（已删除 / 未绑定），本次不恢复");
 			}
+			// 客户端里「不属于恢复名单」的机器人账号仍要清掉（用户停掉的卡不能挂回来），
+			// 但保留名单按 Enabled 算，不再因为总开关关就 clearAllLoopback 全清。
+			var keepPorts = new HashSet<int>(resume.Select(e => e.ListenPort));
 			PruneBotAccountsByPorts(all, keepPorts);
-			// 卡片和客户端账号必须一一对应：启动时把「已启用但客户端里没有」的机器人账号补回去，
-			// 否则第二个组（另一台客户端）会出现「卡片在、游戏里没机器人」的情况。
-			EnsureMissingBotAccounts(all);
-			if (autoBots.Count == 0)
+			// ①覆盖重建游戏内卡片：对所有要恢复的卡重写一遍账号（不是只补缺失的），
+			// 端口做过自适配/冲突调整后，游戏内的旧端口卡片必须被新端口覆盖，否则一直连死端口。
+			int rebuilt = 0;
+			foreach (Endpoint e in resume)
 			{
-				LogHelper.Log("[实例多开] 机器人自启已开但没有可恢复的卡片（需同时勾选卡片「自启动」且账号仍存在），未启动机器人");
+				string botUser = string.IsNullOrWhiteSpace(e.RoleName) ? e.User : e.RoleName;
+				if (EnsureBotAccount(e.ServerHint, botUser, e.ListenPort, "机器人代理", e.CardKey, ClientDirOf(e)))
+				{
+					rebuilt++;
+					// 程序自己恢复的也算「本进程写过」，供 DetectUserDeletedBots 正确识别游戏内删号。
+					MarkBotAccountWritten(ClientDirOf(e), botUser, e.ListenPort);
+				}
+			}
+			if (resume.Count == 0)
+			{
+				LogHelper.Log("[实例多开] 没有需要恢复的机器人会话（没有已启动/已勾选自启且账号仍存在的卡），本次不启动");
 				return false;
 			}
-			int started = Start(autoBots);
-			ApplyRoleFiles(all, ProxyCaptureService.ActiveBindingsSnapshot().Select(b => b.ListenPort).ToList());
-			string names = string.Join("、", autoBots
+			string names = string.Join("、", resume
 				.Take(8)
 				.Select(e => string.IsNullOrWhiteSpace(e.RoleName) ? e.User : e.RoleName));
-			if (autoBots.Count > 8)
+			if (resume.Count > 8)
 			{
-				names += " 等 " + autoBots.Count + " 个";
+				names += " 等 " + resume.Count + " 个";
 			}
-			LogHelper.Log("[实例多开] 程序启动自动机器人代理：勾选 " + autoBots.Count + " 卡（" + names
-				+ "），已启动 " + started + " 个监听");
-			// 明确告诉用户「哪几张卡是自启动恢复的」，避免出现「某个角色自己跑起来了」的错觉。
-			MainWindow.Instance?.ShowToast("已按「自启动」恢复 " + started + " 个机器人代理：" + names);
-			return started > 0;
+			LogHelper.Log("[实例多开] 程序启动恢复机器人会话：" + resume.Count + " 张卡（" + names
+				+ "），已覆盖重建游戏内账号 " + rebuilt + " 个，开始逐个重建代理监听");
+			// ②后台逐个重建监听：一次建十几个会让模组同秒重连、同秒多账号登录触发 code=32 风控。
+			// 游戏侧 GameSessionWatcher 也会在进服时按 Enabled 补齐缺监听的卡，双保险。
+			_ = System.Threading.Tasks.Task.Run(async () =>
+			{
+				int ok = 0;
+				foreach (Endpoint e in resume)
+				{
+					try
+					{
+						if (StartMembers(dir, new[] { e.CardKey }) > 0)
+						{
+							ok++;
+						}
+					}
+					catch (Exception ex)
+					{
+						LogHelper.Log("[实例多开] 恢复机器人监听失败（" + e.CardKey + "）：" + ex.Message);
+					}
+					await System.Threading.Tasks.Task.Delay(1300).ConfigureAwait(false);
+				}
+				ApplyRoleFiles(all, ProxyCaptureService.ActiveBindingsSnapshot().Select(b => b.ListenPort).ToList());
+				LogHelper.Log("[实例多开] 机器人会话恢复完成：" + ok + "/" + resume.Count + " 个监听已重建");
+			});
+			MainWindow.Instance?.ShowToast("已自愈恢复 " + resume.Count + " 个机器人会话：" + names);
+			return true;
 		}
 		catch (Exception ex)
 		{
-			LogHelper.Log("[实例多开] 启动机器人自启失败：" + ex.Message);
+			LogHelper.Log("[实例多开] 启动机器人恢复失败：" + ex.Message);
 			return false;
 		}
 	}

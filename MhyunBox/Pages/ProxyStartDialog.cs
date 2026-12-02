@@ -242,7 +242,7 @@ public sealed class ProxyStartDialog : ContentDialog
 			LogHelper.Log("[代理角色刷新] 兼容网易发烧启动器已开启，跳过自动角色刷新（避免顶掉官方会话）");
 			return;
 		}
-		// 角色刷新会附带一次 login-otp，官方启动器运行时跳过，避免顶掉它的同账号会话。
+		// 角色刷新现在只做 uni_sauth 检测，不建会话；官方启动器运行时仍跳过，减少无谓请求。
 		if (GameProcessDetector.IsOfficialLauncherRunning())
 		{
 			SetStatus("检测到官方启动器正在运行，已跳过自动角色刷新（避免顶号）", ok: false);
@@ -264,34 +264,31 @@ public sealed class ProxyStartDialog : ContentDialog
 			{
 				try
 				{
-					NeteaseLoginResult refreshed;
+					// 只检测不建会话：uni_sauth 校验 Cookie，不请求 login-otp，
+					// 因此不会把另一台电脑上同账号的游戏会话顶掉。
+					NeteaseLoginResult probe;
 					using (NeteaseLogin login = new NeteaseLogin())
 					{
-						refreshed = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel);
+						probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false);
 					}
-					if (!refreshed.Success || string.IsNullOrWhiteSpace(refreshed.EntityId) || string.IsNullOrWhiteSpace(refreshed.Token))
+					if (!probe.Success)
 					{
-						LogHelper.Log("[代理角色刷新] " + acc.Account + " => 会话刷新失败: " + refreshed.Message);
-						if (NeteaseAuthBridge.IsSessionInvalidMessage(refreshed.Message ?? ""))
-						{
-							LogHelper.Log("[代理角色刷新] " + acc.Account + " => 角色列表刷新提示会话可能失效，但不代表游戏内会话失效，不标记账号（仅在游戏内重复进入会话失败时才判定）");
-						}
+						LogHelper.Log("[代理角色刷新] " + acc.Account + " => 会话检测失败（未建会话）: " + probe.Message);
 						continue;
 					}
-					refreshed.CookieJson = acc.CookieJson;
-					if (string.IsNullOrWhiteSpace(refreshed.Nickname))
+					if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
 					{
-						refreshed.Nickname = acc.Nickname;
+						LogHelper.Log("[代理角色刷新] " + acc.Account + " => 会话有效但本地无 EntityId/Token，跳过角色刷新（不建会话顶号）");
+						continue;
 					}
-					(bool, Dictionary<string, List<string>>, string) tuple = await NeteaseRoleService.CaptureRolesAsync(refreshed.EntityId, refreshed.Token, serverNames);
+					(bool, Dictionary<string, List<string>>, string) tuple = await NeteaseRoleService.CaptureRolesAsync(acc.EntityId, acc.Token, serverNames);
 					if (tuple.Item1)
 					{
-						AccountStore.RefreshRolesVerified(acc.Channel, acc.Account, refreshed, tuple.Item2);
+						// 只写角色白名单，不写 EntityId/Token/CookieJson：会话仍归各电脑自己所有
+						AccountStore.UpdateRoles(acc.Channel, acc.Account, tuple.Item2);
 						any = true;
 					}
-					LogHelper.Log("[代理角色刷新] " + acc.Account + " => " + tuple.Item3);
-					refreshed = null;
-					refreshed = null;
+					LogHelper.Log("[代理角色刷新] " + acc.Account + " => " + tuple.Item3 + "（仅检测）");
 				}
 				catch (Exception ex)
 				{
@@ -382,14 +379,16 @@ public sealed class ProxyStartDialog : ContentDialog
 					SetStatus("端口无效（" + pick.Port.Text.Trim() + "），未启动", ok: false);
 					return false;
 				}
-				list.Add(new ProxyCaptureService.ProxyBinding
-				{
-					ListenPort = result,
-					LoginName = (string.IsNullOrWhiteSpace(pick.RoleName) ? null : pick.RoleName),
-					TargetHost = (flag ? host : pick.TargetHost),
-					TargetPort = (flag ? port : pick.TargetPort),
-					AuthAccountIndex = pick.AccountIndex
-				});
+			list.Add(new ProxyCaptureService.ProxyBinding
+			{
+				ListenPort = result,
+				LoginName = (string.IsNullOrWhiteSpace(pick.RoleName) ? null : pick.RoleName),
+				TargetHost = (flag ? host : pick.TargetHost),
+				TargetPort = (flag ? port : pick.TargetPort),
+				AuthAccountIndex = pick.AccountIndex,
+				// 固化账号键：对话框构造/角色刷新会重建 _accounts，启动前的索引必须能对准当前账号列表
+				AuthAccountKey = ProxyStarter.AuthKeyAt(pick.AccountIndex)
+			});
 			}
 		}
 		if (list.Count == 0)

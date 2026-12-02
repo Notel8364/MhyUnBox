@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using MhyunBox.Settings;
 
 namespace MhyunBox.Services;
@@ -158,8 +159,68 @@ public static class ProxyStarter
 		return list;
 	}
 
+	/// <summary>
+	/// 启动代理前只检测会话并补齐角色白名单（不重建会话、不写回新的 EntityId/Token）。
+	/// 真实会话属于每台电脑各自保存的 EntityId/Token；登录层重建会让另一台电脑同账号掉线。
+	/// 角色抓取继续使用本机保存的会话字段，字段缺失时跳过，由进服阶段自行判定。
+	/// </summary>
+	public static async Task EnsureSessionFreshAsync(AccountStore.LocalAccount acc, ServerPreset? preset)
+	{
+		if (acc == null || string.IsNullOrWhiteSpace(acc.CookieJson))
+		{
+			return;
+		}
+		// 角色齐全且包含目标服务器时无需刷新，避免每次启动都建立新会话（顶号/风控）
+		if (preset != null && !preset.IsPending && acc.ServerRoles != null
+			&& acc.ServerRoles.ContainsKey(preset.Name) && !string.IsNullOrWhiteSpace(acc.Token))
+		{
+			return;
+		}
+		if (SettingsManager.Instance.CompatNeteaseLauncher)
+		{
+			return;
+		}
+		if (GameProcessDetector.IsOfficialLauncherRunning())
+		{
+			return;
+		}
+		try
+		{
+			NeteaseLoginResult probe;
+			using (NeteaseLogin login = new NeteaseLogin())
+			{
+				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false).ConfigureAwait(false);
+			}
+			if (!probe.Success)
+			{
+				LogHelper.Log("[代理启动] 启动前会话检测失败（未建会话）: " + acc.Account + " => " + probe.Message);
+				return;
+			}
+			if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
+			{
+				LogHelper.Log("[代理启动] 会话有效但本地无 EntityId/Token，跳过角色刷新（不建会话顶号）: " + acc.Account);
+				return;
+			}
+			List<string> names = ServerPresets.All.Select((ServerPreset p) => p.Name).ToList();
+			(bool ok, Dictionary<string, List<string>> roles, string msg) = await NeteaseRoleService.CaptureRolesAsync(acc.EntityId, acc.Token, names).ConfigureAwait(false);
+			if (ok)
+			{
+				AccountStore.UpdateRoles(acc.Channel, acc.Account, roles);
+				LogHelper.Log("[代理启动] 启动前会话检测通过，角色已补齐: " + acc.Account + " => " + msg);
+			}
+			else
+			{
+				LogHelper.Log("[代理启动] 启动前会话检测通过，角色未更新: " + acc.Account + " => " + msg);
+			}
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[代理启动] 启动前会话刷新异常 " + acc.Account);
+		}
+	}
+
 	/// <summary>把账号索引固化成 Channel|Account 键：会话认证时用它重新对准，索引漂移不会拿错登录态。</summary>
-	private static string AuthKeyAt(int index)
+	public static string AuthKeyAt(int index)
 	{
 		try
 		{

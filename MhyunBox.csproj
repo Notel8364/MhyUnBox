@@ -104,6 +104,10 @@
     <Content Include="7zr.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- 日志页「更新内容」外部文本：用户可直接修改，构建时随程序分发 -->
+    <Content Include="更新说明.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <!-- 内置模组源（PCL 注入用）：MhyCPTD / 更多显示主模组+附属 -->
     <Content Include="Mods\*.jar">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

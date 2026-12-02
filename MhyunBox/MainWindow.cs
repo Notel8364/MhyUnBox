@@ -1470,6 +1470,17 @@ public sealed partial class MainWindow : Window
 			navigationViewItem.FontWeight = FontWeights.SemiBold;
 			navigationViewItem.MinHeight = 48.0;
 		}
+		// 「黑屏(Esc)」固定放在设置项正上方：FooterMenuItems 在 WinUI3 中渲染于 SettingsItem 之上。
+		// 不进 Pages 字典（不切页）、不进 NavOrder（拖动排序只管 MenuItems），Tag 用于选中时拦截。
+		NavView.FooterMenuItems.Clear();
+		NavView.FooterMenuItems.Add(new NavigationViewItem
+		{
+			Icon = CreateBoldIcon(Symbol.View),
+			Content = "黑屏(Esc)",
+			Tag = "BlackScreen",
+			MinHeight = 48.0,
+			FontWeight = FontWeights.SemiBold
+		});
 		// 用户定版（2026-11-01）：导航栏底部「退出程序」项移除（程序退出走窗口关闭/托盘）
 		foreach (object menuItem in NavView.MenuItems)
 		{
@@ -2032,6 +2043,22 @@ public sealed partial class MainWindow : Window
 		{
 			return;
 		}
+		// 「黑屏(Esc)」不是页面：触发黑幕后把选中态还原到原页面，避免页面被换成空内容。
+		if (args.SelectedItem is NavigationViewItem { Tag: string blackTag } && blackTag == "BlackScreen")
+		{
+			BlackScreenService.Start();
+			_suppressNavSelection = true;
+			if (_lastNavSelection is NavigationViewItem previousSelection)
+			{
+				NavView.SelectedItem = previousSelection;
+			}
+			else
+			{
+				NavView.SelectedItem = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault();
+			}
+			DispatcherQueue.TryEnqueue(() => _suppressNavSelection = false);
+			return;
+		}
 		(Type, string) value;
 		if (args.IsSettingsSelected)
 		{
@@ -2120,6 +2147,13 @@ public sealed partial class MainWindow : Window
 
 	private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
 	{
+		// 黑屏期间 Esc 只用于撤黑幕/恢复亮度，绝不能穿透到「打开设置 / 退出程序」分支
+		if (BlackScreenService.IsActive && e.Key == VirtualKey.Escape)
+		{
+			BlackScreenService.Stop();
+			e.Handled = true;
+			return;
+		}
 		if (e.Key == VirtualKey.Escape && _overlays.Count > 0)
 		{
 			CloseWindowOverlay(_overlays[_overlays.Count - 1]);

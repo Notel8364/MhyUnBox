@@ -34,7 +34,7 @@ AntivirusKit/
   `emergency-standard` / `emergency-deep`（标准/深度应急）、`emergency-restore`（恢复）、
   `netguard-on`（挖矿断网防护）、`rescue`（系统急救箱）、`status`（系统能力档案）。
 - **逐个脚本直接用**：例如 `powershell -NoProfile -ExecutionPolicy Bypass -File 应急响应.ps1 -Mode stop -Silent -Force`。
-- **威胁清理的可回滚用法**（重要，10.6.3 起）：
+- **威胁清理的可回滚用法**（重要，10.7.4 起）：
   ```powershell
   # 仅检测，不修改系统
   powershell -NoProfile -ExecutionPolicy Bypass -File 威胁清理.ps1 -Mode scan

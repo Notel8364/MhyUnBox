@@ -25,6 +25,10 @@ public static class SecureStore
 
 	private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("MhyunBox.SecureStore.v1");
 
+	// 设备指纹文件可能是旧版 DPAPI blob / 半损坏数据。Load 侧用宽松 UTF-8 解码，
+	// 避免单个坏字节把「读取设备状态」整段抛成异常；JSON 解析失败由各调用方自行兜底。
+	private static readonly Encoding TolerantUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
 	/// <summary>把外部传入的存储名限制在 RootDir 内，防止 ../ 或绝对路径把敏感文件写到目录外。</summary>
 	private static string? GetStorePath(string name)
 	{
@@ -132,7 +136,7 @@ public static class SecureStore
 		byte[] array = LoadBytes(name);
 		if (array != null)
 		{
-			return Encoding.UTF8.GetString(array);
+			return TolerantUtf8.GetString(array);
 		}
 		return null;
 	}

@@ -2016,6 +2016,15 @@ public sealed class GroupsQuickPage : Page
 				return false;
 			}
 		}
+		// 与代理启动页对齐：有 Cookie 但保存的 Token 陈旧/角色缺失时，启动前刷新一次会话。
+		// 这是「代理启动能进、快速启动进不去」的主要差异点：代理页构造时会 TryRefreshRolesAsync 写回新会话。
+		await ProxyStarter.EnsureSessionFreshAsync(list[index], server).ConfigureAwait(true);
+		list = AccountStore.All.ToList();
+		int refreshed = ProxyStarter.ResolveAccountIndex(role, list, out _);
+		if (refreshed >= 0)
+		{
+			index = refreshed;
+		}
 		if (remapped)
 		{
 			role.Channel = list[index].Channel;
@@ -2040,7 +2049,10 @@ public sealed class GroupsQuickPage : Page
 			LoginName = role.RoleName,
 			TargetHost = server.Host,
 			TargetPort = server.Port,
-			AuthAccountIndex = index
+			AuthAccountIndex = index,
+			// 与「启动分组」路径（ProxyStarter.BuildGroupBindings）对齐：固化账号键。
+			// 缺失时账号列表增删会让 index 漂移，会话认证按旧索引取到别人的登录态 → 进不去服。
+			AuthAccountKey = ProxyStarter.AuthKeyAt(index)
 		};
 		// 同一账号下的同名角色（例如同一个 Notel 同时存在于元素之诗与失落世界）
 		// 是两条独立会话；去重必须带上目标服务器，否则第二张卡永远起不来——

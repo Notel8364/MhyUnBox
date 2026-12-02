@@ -24,6 +24,22 @@ public static class DialogGate
 
 	public static bool IsDialogVisible => _dialogVisible;
 
+	/// <summary>
+	/// 修复登录环境等低频高风险操作前调用：若上一次弹窗异常退出，锁可能没还回来，
+	/// 表现为点按钮没反应。这里只在确实没有可见弹窗时释放残留门控。
+	/// </summary>
+	public static void ResetStaleGate()
+	{
+		if (_dialogVisible)
+		{
+			return;
+		}
+		while (_gate.CurrentCount == 0)
+		{
+			try { _gate.Release(); } catch (SemaphoreFullException) { break; }
+		}
+	}
+
 	/// <summary>弹窗跟随主窗口主题（避免深色程序界面弹出白底对话框）。</summary>
 	public static void ApplyTheme(ContentDialog dialog)
 	{

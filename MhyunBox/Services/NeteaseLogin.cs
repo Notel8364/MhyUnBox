@@ -541,19 +541,21 @@ public sealed class NeteaseLogin : IDisposable
 			await EnsureVersionAsync();
 			if (!createSession)
 			{
-				bool flag = !string.Equals(channel, "netease", StringComparison.Ordinal);
-				if (flag)
-				{
-					flag = !(await AuthSessionAsync(cookieJson));
-				}
-				if (flag)
+				// 只检测模式：uni_sauth 是只读会话校验，不触发 login-otp/authentication-otp。
+				// 所有通道都必须真校验一次；此前非 netease 通道直接判成功，等于假检测。
+				bool valid = await AuthSessionAsync(cookieJson).ConfigureAwait(false);
+				if (!valid)
 				{
 					return new NeteaseLoginResult
 					{
 						Success = false,
-						Message = "会话校验失败，请重新验证"
+						Message = "会话校验失败（未建立游戏会话），请重新验证绑定",
+						Channel = channel,
+						CookieJson = cookieJson
 					};
 				}
+				// 不返回 EntityId/Token：调用方必须继续使用本地已保存的会话字段，
+				// 不能把这类探测结果写回账号，避免把另一台电脑的会话状态覆盖掉。
 				return new NeteaseLoginResult
 				{
 					Success = true,

@@ -239,91 +239,81 @@ public sealed class NeteaseAuthBridge
 			string token;
 			using (NeteaseLogin login = new NeteaseLogin())
 			{
-				// 兼容模式（兼容网易发烧启动器）：账号已有保存的会话字段时先只做 uni_sauth 校验
-				//（createSession:false，不建立新会话、不顶官方启动器），校验通过直接复用旧会话；
-				// 旧会话确实失效才回退完整登录链（此时官方那侧会话大概率也已不在，顶无可顶）。
-				if (SettingsManager.Instance.CompatNeteaseLauncher
-					&& !string.IsNullOrWhiteSpace(account.EntityId) && !string.IsNullOrWhiteSpace(account.Token))
+				// 账号会话归每台电脑各自保存的 EntityId/Token 所有。
+				// 进服前只做 uni_sauth 检测，不再走 login-otp 建新会话；
+				// 否则另一台电脑同账号会被登录层顶掉，而不是网易服务端按同角色进服顶角色。
+				if (string.IsNullOrWhiteSpace(account.CookieJson)
+					|| string.IsNullOrWhiteSpace(account.EntityId)
+					|| string.IsNullOrWhiteSpace(account.Token))
 				{
-					NeteaseLoginResult probe = await login.LoginWithCookieAsync(account.CookieJson, account.Channel, createSession: false).ConfigureAwait(continueOnCapturedContext: false);
-					if (probe.Success)
-					{
-						LogHelper.Log("[认证] 兼容模式：保存的会话 uni_sauth 校验通过，复用旧会话（不重建，避免顶掉官方启动器）");
-						entityId = account.EntityId;
-						token = account.Token;
-						goto GotSession;
-					}
-					LogHelper.Log("[认证] 兼容模式：保存的会话校验未通过（" + probe.Message + "），回退完整登录链重建会话");
+					LastFailReason = "本机未保存完整会话，请到「账号绑定」页重新验证；为防顶号，进服前不会自动建立新会话";
+					LogHelper.Log("[认证] 本机会话字段不完整，跳过登录层建会话: " + account.Account);
+					return false;
 				}
-				NeteaseLoginResult neteaseLoginResult = await login.LoginWithCookieAsync(account.CookieJson, account.Channel).ConfigureAwait(continueOnCapturedContext: false);
-				if (!neteaseLoginResult.Success)
+				NeteaseLoginResult probe = await login.LoginWithCookieAsync(account.CookieJson, account.Channel, createSession: false).ConfigureAwait(continueOnCapturedContext: false);
+				if (probe.Success)
 				{
-					string text2 = neteaseLoginResult.Message ?? "";
-					// 新游戏报错 login abnormally 属于网易风控/登录环境异常：
-					// 程序侧不设冷静期：记录后交后台兜底重登（会话失效即照常请求）。
-					if (neteaseLoginResult.RiskControl || IsRiskControlMessage(text2))
+					entityId = account.EntityId;
+					token = account.Token;
+					LogHelper.Log("[认证] 保存的会话检测通过，复用本机会话: entityId已获取(" + entityId.Length + "位) token已获取(" + token.Length + "位)");
+				}
+				else
+				{
+					// 真正进服阶段（MITM 收到 EncryptionRequest 后）才允许建会话。
+					// 这正是网易服务端按同角色重复加入顶号的位置；启动页/自动刷新仍然只检测。
+					LogHelper.Force("[认证] 保存的会话检测失败（" + probe.Message + "），当前处于实际进服阶段，建立新会话继续");
+					NeteaseLoginResult joined = await login.LoginWithCookieAsync(account.CookieJson, account.Channel).ConfigureAwait(continueOnCapturedContext: false);
+					if (!joined.Success || string.IsNullOrWhiteSpace(joined.EntityId) || string.IsNullOrWhiteSpace(joined.Token))
 					{
-						LastFailReason = text2 + "。已进入风控冷静期，暂停自动重登；可稍后手动重试或更换网络环境";
-						LogHelper.Force($"[认证] 账号「{account.Nickname}」login-otp 命中网易登录环境风控（{text2}），仅记录并进入冷静期，不触发任何自动重登");
-						AccountAutoLoginService.ReportRiskControl(_failChannel, _failAccount, text2);
-						// 2026-11-15 用户定版：login-otp 登录环境异常（code=32）例外——
-						// 自动用保存的明文账密请求一次登录（每次程序启动仅一次）；换到新会话后本次认证直接继续。
-						if (AccountAutoLoginService.IsLoginEnvironmentBlockText(text2))
+						string joinMsg = joined.Message ?? "";
+						LastFailReason = "进服时会话建立失败：" + joinMsg;
+						if (joined.RiskControl || IsRiskControlMessage(joinMsg))
 						{
-							bool envOk = await AccountAutoLoginService.TryPlaintextLoginOnceOnEnvironmentBlockAsync(account.Channel, account.Account, text2, ct).ConfigureAwait(continueOnCapturedContext: false);
-							if (envOk)
+							AccountAutoLoginService.ReportRiskControl(account.Channel, account.Account, joinMsg);
+							if (AccountAutoLoginService.IsLoginEnvironmentBlockText(joinMsg))
 							{
+								await AccountAutoLoginService.TryPlaintextLoginOnceOnEnvironmentBlockAsync(account.Channel, account.Account, joinMsg, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
 								AccountStore.LocalAccount? envFresh = ResolveFreshAccount(_failChannel, _failAccount, accountIndex);
 								if (envFresh != null && !string.IsNullOrWhiteSpace(envFresh.EntityId) && !string.IsNullOrWhiteSpace(envFresh.Token))
 								{
 									entityId = envFresh.EntityId;
 									token = envFresh.Token;
 									account = envFresh;
-									LogHelper.Log("[认证] 登录环境异常明文登录成功，本次认证换用新会话继续");
+									goto GotSession;
+								}
+							}
+						}
+						if (IsSessionInvalidMessage(joinMsg))
+						{
+							bool relogined = await AccountAutoLoginService.ReloginAsync(account, ct).ConfigureAwait(continueOnCapturedContext: false);
+							if (relogined)
+							{
+								AccountStore.LocalAccount? fresh = ResolveFreshAccount(_failChannel, _failAccount, accountIndex);
+								if (fresh != null && !string.IsNullOrWhiteSpace(fresh.EntityId) && !string.IsNullOrWhiteSpace(fresh.Token))
+								{
+									entityId = fresh.EntityId;
+									token = fresh.Token;
+									account = fresh;
 									goto GotSession;
 								}
 							}
 						}
 						return false;
 					}
-					// 确定性会话失效信号（token expired / 会话为空 / 会话校验失败，已排除"网络异常"抖动）：
-					// 与游戏内「验证失败: Auth fail」同一机制——立即自动明文重登换新会话
-					//（有账密→直接账密重登；无账密→回退试旧 Cookie；账号级 2 次重试上限防风暴），
-					// 成功后原地使用新会话继续本次认证，不再直接把客户端踢下线。
-					if (IsSessionInvalidMessage(text2))
+					joined.CookieJson = account.CookieJson;
+					if (string.IsNullOrWhiteSpace(joined.Nickname))
 					{
-						LogHelper.Force($"[认证] 账号「{account.Nickname}」网易云会话已失效（{text2}），正在自动明文重登换取新会话…");
-						bool relogined = await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct).ConfigureAwait(continueOnCapturedContext: false);
-						if (relogined)
-						{
-							AccountStore.LocalAccount? fresh = ResolveFreshAccount(_failChannel, _failAccount, accountIndex);
-							if (fresh != null)
-							{
-								entityId = fresh.EntityId;
-								token = fresh.Token;
-								account = fresh;
-								LogHelper.Log($"[认证] 自动明文重登成功，本次认证换用新会话: entityId已获取({entityId.Length}位) token已获取({token.Length}位)");
-								goto GotSession;
-							}
-							LogHelper.Log("[认证] 自动重登后未取到新会话字段，按失败处理");
-						}
-						else
-						{
-							// 原地重登未成功（无账密/重试上限/账密也失效）：交账号检测器后台兜底
-							// （与 Auth fail 同链路，90 秒后再试一次），本次认证仍失败
-							AccountInvalidationDetector.ReportInGameSessionFailure(_failChannel, _failAccount, _failNickname, text2);
-						}
+						joined.Nickname = account.Nickname;
 					}
-					LastFailReason = "网易云会话校验失败：" + text2;
-					LogHelper.Log("[认证] 会话刷新失败: " + text2);
-					return false;
+					AccountStore.BindVerified(account.Channel, account.Account, joined);
+					AccountStore.SetLoginState(account.Channel, account.Account, loggedIn: true);
+					entityId = joined.EntityId;
+					token = joined.Token;
+					LogHelper.Log("[认证] 进服阶段已建立新会话并写回本机会话: entityId已获取(" + entityId.Length + "位) token已获取(" + token.Length + "位)");
 				}
-				entityId = neteaseLoginResult.EntityId;
-				token = neteaseLoginResult.Token;
-				LogHelper.Log("[认证] 会话刷新成功: entityId已获取(" + entityId.Length + "位) token已获取(" + token.Length + "位)");
 			}
 		GotSession:
-			if (GameId <= 0 && !string.IsNullOrWhiteSpace(ServerName))
+		if (GameId <= 0 && !string.IsNullOrWhiteSpace(ServerName))
 			{
 				string text3 = await NeteaseRoleService.ResolveServerIdAsync(entityId, token, ServerName, ct).ConfigureAwait(continueOnCapturedContext: false);
 				if (!string.IsNullOrWhiteSpace(text3) && long.TryParse(text3, out var result) && result > 0)
@@ -348,11 +338,14 @@ public sealed class NeteaseAuthBridge
 					LastFailReason = "网易返回登录环境异常：游戏会话启动失败，" + gsMsg + "。已进入冷静期，暂停自动重登";
 					LogHelper.Force($"[认证] 账号「{account.Nickname}」GameStart 阶段网易登录环境异常（{gsMsg}），仅记录并进入冷静期");
 					AccountAutoLoginService.ReportRiskControl(account.Channel, account.Account, gsMsg);
-					// 2026-11-15 用户定版：login-otp 登录环境异常（code=32）时自动明文登录一次（进程级一次），
+					// 2026-11-15 用户定版：login-otp 登录环境异常（code=32）时自动明文登录一次，
 					// 为下一次进服换一张新会话。
+					// 2026-12-02 修正：这里原来用默认 allowSessionCreation:false（只检测、不换会话），
+					// 但 GameStart 已失败说明当前会话已不可用，只检测必然失败、等于没兜底。
+					// GameStart 是真正进服阶段，改为 allowSessionCreation:true，用明文账密换一张新会话。
 					if (AccountAutoLoginService.IsLoginEnvironmentBlockText(gsMsg))
 					{
-						await AccountAutoLoginService.TryPlaintextLoginOnceOnEnvironmentBlockAsync(account.Channel, account.Account, gsMsg, ct).ConfigureAwait(continueOnCapturedContext: false);
+						await AccountAutoLoginService.TryPlaintextLoginOnceOnEnvironmentBlockAsync(account.Channel, account.Account, gsMsg, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
 					}
 					return false;
 				}

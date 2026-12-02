@@ -81,6 +81,11 @@ public sealed partial class LoginPage : Page
 
 	private Button VerifyButton;
 
+	/// <summary>「修复登录环境」按钮与就地状态（重置设备指纹、清理旧会话，对应 code=32 环境异常）。</summary>
+	private Button LoginEnvRepairButton;
+
+	private TextBlock? _envRepairStatusText;
+
 	private ProgressRing BusyRing;
 
 	private TextBlock AutoLoginHint;
@@ -531,6 +536,32 @@ public sealed partial class LoginPage : Page
 		};
 		stackPanel5.Children.Add(_verifyStatusText);
 		stackPanel.Children.Add(stackPanel5);
+		// 修复登录环境（2026-11-24）：机理参考 404Launcher 逆向报告——网易按设备指纹/网络出口判定
+		// 「登录环境异常 code=32」。此处备份并重置本机设备指纹、清理绑定旧指纹的会话材料，
+		// 等价于 404 删除 .nel_state\device.json 后重启重新注册；账密与角色保留，只需重新登录。
+		LoginEnvRepairButton = new Button
+		{
+			Content = "修复登录环境",
+			Margin = new Thickness(0.0, 2.0, 0.0, 0.0)
+		};
+		LoginEnvRepairButton.Click += RepairLoginEnvironment_Click;
+		_envRepairStatusText = new TextBlock
+		{
+			Text = "出现「登录环境异常 / code=32」时点此修复（重置设备指纹并清理旧会话，需重新登录）",
+			VerticalAlignment = VerticalAlignment.Center,
+			FontSize = 12.0,
+			Opacity = 0.7,
+			TextWrapping = TextWrapping.Wrap,
+			MaxWidth = 460.0
+		};
+		StackPanel repairRow = new StackPanel
+		{
+			Orientation = Orientation.Horizontal,
+			Spacing = 10.0
+		};
+		repairRow.Children.Add(LoginEnvRepairButton);
+		repairRow.Children.Add(_envRepairStatusText);
+		stackPanel.Children.Add(repairRow);
 		border.Child = stackPanel;
 		return border;
 	}
@@ -1113,7 +1144,13 @@ public sealed partial class LoginPage : Page
 			}
 			else
 			{
-				ShowInfo(neteaseLoginResult.Message, ok: false);
+				string failMessage = neteaseLoginResult.Message;
+				// 命中 code=32 / login abnormally：给出去向明确的本地侧修复入口，避免用户反复试账密
+				if (AccountAutoLoginService.IsLoginEnvironmentBlockText(failMessage))
+				{
+					failMessage += "\n\n可点下方「修复登录环境」：备份并重置本机设备指纹、清理旧会话后重新登录。若修复后仍报该错误，属于网络出口风控，请关闭加速器/VPN 或更换网络再试。";
+				}
+				ShowInfo(failMessage, ok: false);
 				if (!string.IsNullOrWhiteSpace(neteaseLoginResult.VerifyUrl))
 				{
 					// 网易要求安全验证（code=1351）：自动打开验证页，并给出「完成验证后一键自动重登」入口
@@ -1778,6 +1815,145 @@ public sealed partial class LoginPage : Page
 		RefreshAccountList();
 	}
 
+	/// <summary>
+	/// 修复登录环境：备份并重置本机网易设备指纹（设备号/udid/mac/disk），清理绑定旧指纹的会话，
+	/// 然后可选立即重新登录全部有账密的账号。对应「登录环境异常 code=32」的本地侧排查手段
+	/// （机理来自 404Launcher 删除 device.json 后重新注册设备）。
+	/// </summary>
+	private async void RepairLoginEnvironment_Click(object sender, RoutedEventArgs e)
+	{
+		if (_busy)
+		{
+			ShowInfo("当前正在执行登录操作，请稍后再修复登录环境。", ok: false, "修复登录环境");
+			return;
+		}
+		// 上一次弹窗异常退出时门控可能没还回来，点「修复登录环境」会没反应；先清残留锁。
+		DialogGate.ResetStaleGate();
+		string state = LoginEnvironmentRepair.DescribeCurrentState();
+		ContentDialog confirm = new ContentDialog
+		{
+			Title = "修复登录环境",
+			Content = "将执行以下操作：\n\n"
+				+ "1. 备份本机网易设备指纹（" + state + "）到 secure\\env_backup_时间戳\\，可手工回滚；\n"
+				+ "2. 重置设备指纹（设备号 / udid / mac / disk），下次登录按干净指纹重新上报；\n"
+				+ "3. 清除所有已保存账号的旧会话（Cookie / Token，已绑定旧指纹，换指纹后必然失效）。\n\n"
+				+ "账号密码、角色列表、备注与分组端口记忆都会保留，只需重新登录一次。\n\n"
+				+ "适用场景：登录报「登录环境异常 / code=32 / login abnormally」。\n"
+				+ "注意：频繁重置会被网易视为新设备，可能加重风控，仅在异常时使用。",
+			PrimaryButtonText = "备份并修复",
+			CloseButtonText = "取消",
+			DefaultButton = ContentDialogButton.Close,
+			XamlRoot = base.XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
+		};
+		if (await DialogGate.ShowAsync(confirm) != ContentDialogResult.Primary)
+		{
+			if (_envRepairStatusText != null)
+			{
+				_envRepairStatusText.Text = "已取消修复登录环境";
+			}
+			return;
+		}
+		_busy = true;
+		LoginEnvRepairButton.IsEnabled = false;
+		if (_envRepairStatusText != null)
+		{
+			_envRepairStatusText.Text = "正在备份并重置设备指纹…";
+		}
+		// 修复期间挂起自动重登：后台保活不能在指纹重置/会话清理过程中旧会话写回。
+		var suspended = AccountStore.All
+			.Where((AccountStore.LocalAccount a) => a.HasCredentials)
+			.Select((AccountStore.LocalAccount a) => (a.Channel, a.Account))
+			.ToList();
+		foreach ((string channel, string account) in suspended)
+		{
+			AccountAutoLoginService.BeginManualLogin(channel, account);
+		}
+		try
+		{
+			LoginEnvironmentRepair.RepairResult result = await Task.Run(delegate
+			{
+				return LoginEnvironmentRepair.Run(delegate (string line)
+				{
+					LogHelper.Force(line);
+				});
+			});
+			if (_envRepairStatusText != null)
+			{
+				_envRepairStatusText.Text = result.Message;
+			}
+			ShowInfo(result.Message, result.Ok, "修复登录环境");
+			RefreshAccountList();
+			if (!result.Ok)
+			{
+				return;
+			}
+			List<AccountStore.LocalAccount> candidates = AccountStore.All
+				.Where((AccountStore.LocalAccount a) => a.HasCredentials)
+				.ToList();
+			if (candidates.Count == 0)
+			{
+				return;
+			}
+			ContentDialog relogin = new ContentDialog
+			{
+				Title = "重新登录",
+				Content = "设备指纹已重置，有 " + candidates.Count + " 个保存了账密的账号需要重新登录才能生成新会话。\n\n现在逐个重新登录吗？（每个间隔约 2 秒，避免并发登录被判异常）",
+				PrimaryButtonText = "立即重新登录",
+				CloseButtonText = "稍后手动登录",
+				DefaultButton = ContentDialogButton.Close,
+				XamlRoot = base.XamlRoot,
+				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
+			};
+			if (await DialogGate.ShowAsync(relogin) != ContentDialogResult.Primary)
+			{
+				return;
+			}
+			int okCount = 0;
+			int failCount = 0;
+			foreach (AccountStore.LocalAccount acc in candidates)
+			{
+				if (_envRepairStatusText != null)
+				{
+					_envRepairStatusText.Text = "正在重新登录 " + AccountStore.Mask(acc.Account) + " …";
+				}
+				bool ok = await AccountAutoLoginService.ReloginAsync(acc);
+				if (ok)
+				{
+					okCount++;
+				}
+				else
+				{
+					failCount++;
+				}
+				await Task.Delay(2000);
+			}
+			string summary = "重新登录完成：成功 " + okCount + " 个"
+				+ ((failCount > 0) ? ("，失败 " + failCount + " 个（若仍提示登录环境异常，属网络出口风控，请关闭加速器/VPN 或更换网络后再试）") : "")
+				+ "。";
+			if (_envRepairStatusText != null)
+			{
+				_envRepairStatusText.Text = summary;
+			}
+			ShowInfo(summary, failCount == 0, "修复登录环境");
+			RefreshAccountList();
+		}
+		catch (Exception ex)
+		{
+			LogHelper.LogError(ex, "[修复登录环境] 界面执行失败");
+			ShowInfo("修复失败：" + ex.Message, ok: false, "修复登录环境");
+		}
+		finally
+		{
+			foreach ((string channel, string account) in suspended)
+			{
+				AccountAutoLoginService.EndManualLogin(channel, account);
+			}
+			_busy = false;
+			LoginEnvRepairButton.IsEnabled = true;
+		}
+	}
+
 	private async void DeleteAllSessions_Click(object sender, RoutedEventArgs e)
 	{
 		List<AccountStore.LocalAccount> accounts = AccountStore.All.Where((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.Channel) && !string.IsNullOrWhiteSpace(a.Account)).ToList();
@@ -1830,7 +2006,8 @@ public sealed partial class LoginPage : Page
 		NeteaseLoginResult neteaseLoginResult;
 		try
 		{
-			neteaseLoginResult = await Task.Run(() => login.LoginWithCookieAsync(acc.CookieJson, acc.Channel));
+			// 账号绑定页的自动角色刷新只检测会话；建会话会顶掉另一台电脑同账号。
+			neteaseLoginResult = await Task.Run(() => login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false));
 		}
 		finally
 		{
@@ -1839,9 +2016,14 @@ public sealed partial class LoginPage : Page
 				((IDisposable)login).Dispose();
 			}
 		}
-		if (!neteaseLoginResult.Success || string.IsNullOrWhiteSpace(neteaseLoginResult.EntityId) || string.IsNullOrWhiteSpace(neteaseLoginResult.Token))
+		if (!neteaseLoginResult.Success)
 		{
-			LogHelper.Log("[账号] 自动登录失败: " + acc.Channel + " " + acc.Account + " => " + neteaseLoginResult.Message);
+			LogHelper.Log("[账号] 会话检测失败（未建会话）: " + acc.Channel + " " + acc.Account + " => " + neteaseLoginResult.Message);
+			return false;
+		}
+		if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
+		{
+			LogHelper.Log("[账号] 会话有效但本机无 EntityId/Token，跳过自动角色刷新（未建会话）: " + acc.Account);
 			return false;
 		}
 		neteaseLoginResult.CookieJson = acc.CookieJson;
@@ -1849,7 +2031,8 @@ public sealed partial class LoginPage : Page
 		{
 			neteaseLoginResult.Nickname = acc.Nickname;
 		}
-		AccountStore.BindVerified(acc.Channel, acc.Account, neteaseLoginResult);
+		neteaseLoginResult.EntityId = acc.EntityId;
+		neteaseLoginResult.Token = acc.Token;
 		await CaptureRolesAsync(acc.Account, neteaseLoginResult, acc.Channel);
 		return true;
 	}

@@ -946,17 +946,23 @@ public sealed class ClientUpdatePage : Page
 				string? url = null;
 				foreach (AccountStore.LocalAccount acc in accounts)
 				{
-					NeteaseLoginResult session;
+					// 只检测 Cookie，不重建会话；资源包地址接口继续用本机保存的 EntityId/Token
+					NeteaseLoginResult probe;
 					using (NeteaseLogin login = new NeteaseLogin())
 					{
-						session = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel);
+						probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false);
 					}
-					if (!session.Success || string.IsNullOrWhiteSpace(session.EntityId) || string.IsNullOrWhiteSpace(session.Token))
+					if (!probe.Success)
 					{
-						AppendLog("[诊断] 会话刷新失败(" + AccountStore.Mask(acc.Account) + ")：" + session.Message);
+						AppendLog("[诊断] 会话检测失败(" + AccountStore.Mask(acc.Account) + ")：" + probe.Message + "（未建会话）");
 						continue;
 					}
-					url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, session.EntityId, session.Token, AppendLog, cts.Token);
+					if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
+					{
+						AppendLog("[诊断] 会话有效但本机无 EntityId/Token，跳过(" + AccountStore.Mask(acc.Account) + ")");
+						continue;
+					}
+					url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, acc.EntityId, acc.Token, AppendLog, cts.Token);
 					if (!string.IsNullOrWhiteSpace(url))
 					{
 						break;
@@ -1020,8 +1026,8 @@ public sealed class ClientUpdatePage : Page
 	}
 
 	// 自动获取最新 item 更新地址（对应 EchooQt「脱盒」从网易侧请求资源包地址的能力）：
-	// 账号绑定页已绑定的网易账号 → LoginWithCookieAsync 刷新游戏会话(EntityId/Token) →
-	// NeteaseItemService 调网易 API 网关 /user-item-download-v2 拿当前有效的下载 URL。
+	// 账号绑定页已绑定的网易账号 → LoginWithCookieAsync(createSession:false) 只检测 Cookie →
+	// 继续用本机保存的 EntityId/Token，NeteaseItemService 调 /user-item-download-v2 取下载 URL。
 	// 返回 null 表示未取到（调用方提示并结束）。
 	private async Task<string?> FetchLatestUrlCoreAsync(CancellationToken ct)
 	{
@@ -1041,18 +1047,23 @@ public sealed class ClientUpdatePage : Page
 		foreach (AccountStore.LocalAccount acc in accounts)
 		{
 			ct.ThrowIfCancellationRequested();
-			AppendLog($"[自动获取] 使用账号 {acc.Nickname}/{acc.Account} 刷新会话...");
-			NeteaseLoginResult session;
+			AppendLog($"[自动获取] 使用账号 {acc.Nickname}/{acc.Account} 检测会话（不建会话）...");
+			NeteaseLoginResult probe;
 			using (NeteaseLogin login = new NeteaseLogin())
 			{
-				session = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel);
+				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false);
 			}
-			if (!session.Success || string.IsNullOrWhiteSpace(session.EntityId) || string.IsNullOrWhiteSpace(session.Token))
+			if (!probe.Success)
 			{
-				AppendLog("[自动获取] 会话刷新失败：" + session.Message);
+				AppendLog("[自动获取] 会话检测失败：" + probe.Message);
 				continue;
 			}
-			string? url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, session.EntityId, session.Token, AppendLog, ct);
+			if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
+			{
+				AppendLog("[自动获取] 会话有效但本机无 EntityId/Token，跳过该账号");
+				continue;
+			}
+			string? url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, acc.EntityId, acc.Token, AppendLog, ct);
 			if (!string.IsNullOrWhiteSpace(url))
 			{
 				return url;

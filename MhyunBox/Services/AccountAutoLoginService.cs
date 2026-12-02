@@ -66,6 +66,16 @@ public static class AccountAutoLoginService
 		}
 	}
 
+	/// <summary>结束手动登录窗口：修复登录环境/手动补登完成后调用，避免自动链路被长时间挂起。</summary>
+	public static void EndManualLogin(string? channel, string? account)
+	{
+		string key = (channel ?? "") + "|" + (account ?? "").Trim();
+		lock (InFlightSync)
+		{
+			ManualLoginUntil.Remove(key);
+		}
+	}
+
 	private static bool IsManualLoginInProgress(string key)
 	{
 		lock (InFlightSync)
@@ -84,8 +94,22 @@ public static class AccountAutoLoginService
 	}
 
 	// 2026-11-15 用户定版：自动登录链路命中 login-otp 登录环境异常（code=32 / login abnormally）时，
-	// 自动用保存的明文账密发起一次登录请求；每次程序启动期间只允许触发一次（进程级标志）。
-	private static int _environmentBlockPlaintextFired;
+	// 自动用保存的明文账密发起一次登录请求。
+	// 2026-12-02 修正：原先是**进程级**一次性标志，多开场景下第一个账号吃掉这次机会后，
+	// 其余 9 个会话再命中 code=32 就全被跳过（"本次启动已触发过兜底"），等于只有一个能自愈。
+	// 改为按账号（channel|account）各一次：既保留单账号防抖（同一账号不反复明文撞风控），
+	// 又让每个机器人会话都有一次自动换新会话的机会。
+	private static readonly HashSet<string> EnvironmentBlockPlaintextFired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+	private static readonly object EnvironmentBlockSync = new object();
+
+	private static bool TryConsumeEnvironmentBlockTicket(string channel, string account)
+	{
+		string key = (channel ?? "") + "|" + (account ?? "").Trim();
+		lock (EnvironmentBlockSync)
+		{
+			return EnvironmentBlockPlaintextFired.Add(key);
+		}
+	}
 
 	private static readonly Random DelayRandom = new Random();
 
@@ -271,7 +295,7 @@ public static class AccountAutoLoginService
 				ReportRiskControl(acc.Channel, acc.Account, LastReloginMessage);
 				if (IsLoginEnvironmentBlockText(LastReloginMessage))
 				{
-					bool okOnBlock = await TryPlaintextLoginOnceOnEnvironmentBlockAsync(acc.Channel, acc.Account, LastReloginMessage, token).ConfigureAwait(continueOnCapturedContext: false);
+					bool okOnBlock = await TryPlaintextLoginOnceOnEnvironmentBlockAsync(acc.Channel, acc.Account, LastReloginMessage, token, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
 					if (okOnBlock)
 					{
 						CookieExpired.Remove(cookieKey);
@@ -345,7 +369,7 @@ public static class AccountAutoLoginService
 	/// 登录环境异常（code=32）明文兜底：只在本次程序启动内触发一次，
 	/// 用保存的明文账密重新登录换取新会话。返回是否换到可用会话。
 	/// </summary>
-	public static async Task<bool> TryPlaintextLoginOnceOnEnvironmentBlockAsync(string channel, string account, string message, CancellationToken token = default(CancellationToken))
+	public static async Task<bool> TryPlaintextLoginOnceOnEnvironmentBlockAsync(string channel, string account, string message, CancellationToken token = default(CancellationToken), bool allowSessionCreation = false)
 	{
 		if (!IsLoginEnvironmentBlockText(message))
 		{
@@ -356,14 +380,45 @@ public static class AccountAutoLoginService
 		{
 			return false;
 		}
+		if (!allowSessionCreation)
+		{
+			// 仅检测分支不消耗明文兜底票：本分支不建会话，若先消耗掉票，
+			// 真正需要换新会话的进服阶段就没机会了。
+			// 环境异常自动兜底同样只检测：明文重登会建新会话，直接顶掉其它电脑上的同账号。
+			LogHelper.Force("[自动登录] " + Mask(account) + " 命中登录环境异常，仅检测会话（不建会话、不顶号）");
+			try
+			{
+				NeteaseLoginResult probe;
+				using (NeteaseLogin login = new NeteaseLogin())
+				{
+					probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false).ConfigureAwait(false);
+				}
+				bool ok = probe.Success
+					&& !string.IsNullOrWhiteSpace(acc.EntityId)
+					&& !string.IsNullOrWhiteSpace(acc.Token);
+				LastReloginMessage = ok ? "" : (probe.Message ?? "本机会话字段不完整");
+				SetStatus(ok ? ("会话检测通过（未建会话）：" + Mask(acc.Account)) : ("会话检测失败：" + LastReloginMessage));
+				return ok;
+			}
+			catch (OperationCanceledException)
+			{
+				return false;
+			}
+			catch (Exception ex)
+			{
+				LogHelper.LogError(ex, "[自动登录] 环境异常会话检测异常: " + Mask(account));
+				return false;
+			}
+		}
 		if (!acc.HasCredentials)
 		{
 			LogHelper.Force("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常（" + message + "），但未保存明文账密，无法发起明文登录");
 			return false;
 		}
-		if (Interlocked.CompareExchange(ref _environmentBlockPlaintextFired, 1, 0) != 0)
+		// 真正要建新会话前才消耗本账号的明文兜底票（每账号每进程一次），防止同一账号反复明文撞风控。
+		if (!TryConsumeEnvironmentBlockTicket(channel, account))
 		{
-			LogHelper.Log("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常，但本次启动已触发过明文登录兜底，跳过");
+			LogHelper.Log("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常，但本账号本次启动已触发过兜底，跳过");
 			return false;
 		}
 		LogHelper.Force("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常（" + message + "），自动用明文账密登录一次");
@@ -599,59 +654,29 @@ public static class AccountAutoLoginService
 		LastReloginMessage = "";
 		string key = Key(acc);
 		RetryCounts.TryGetValue(key, out var value);
-		// 不设重试上限与冷静期：会话失效就照常重登，进不去也照常请求（设计原则见文件头注释）。
 		value++;
 		RetryCounts[key] = value;
-		SetStatus("会话失效，正在重登（第 " + value + " 次）：" + Mask(acc.Account));
-		// 保存了明文账密的账号：会话第一次失效就直接用账密重登换全新会话，
-		// 不先试旧 Cookie（进入会话都失败了旧 Cookie 大概率已死，白耗一次请求还拖慢恢复）。
-		// 账密重登失败再回退试一次旧 Cookie（可能只是网络抖动）。
-		//
-		// 关键修正（Auth fail 兜底不生效的根因）：这一段必须放在「是否有 Cookie」判断之前。
-		// 旧逻辑在无 CookieJson（会话为空/已被清空）时直接 return false，
-		// 于是账号绑定页保存的明文账密永远用不上，Auth fail 只能靠后台 90 秒兜底，
-		// 玩家当场就被踢下线。账密重登本身不需要任何 Cookie，应当优先尝试。
-		if (acc.HasCredentials)
-		{
-			bool okPlain = (acc.Is4399
-				? await ReloginVia4399Async(acc, token).ConfigureAwait(continueOnCapturedContext: false)
-				: await ReloginViaNeteasePasswordAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false));
-			if (okPlain)
-			{
-				ResetRetry(acc);
-				SetStatus("重登成功：" + Mask(acc.Account));
-				return true;
-			}
-			// 不因"被网易拦截"而跳过旧 Cookie 回退：照常试一次（可能只是网络抖动）。
-			if (!string.IsNullOrWhiteSpace(acc.CookieJson))
-			{
-				bool okCookie = await ReloginViaCookieAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false);
-				if (okCookie)
-				{
-					ResetRetry(acc);
-					SetStatus("重登成功：" + Mask(acc.Account));
-					return true;
-				}
-			}
-			return false;
-		}
+		SetStatus("会话检测中（不建会话，第 " + value + " 次）：" + Mask(acc.Account));
+		// 自动兜底只检测，不建会话：明文账密重登会向网易申请一张新的游戏会话，
+		// 直接顶掉另一台电脑上同一账号的会话。真正需要新会话时由用户在账号绑定页手动登录。
 		if (string.IsNullOrWhiteSpace(acc.CookieJson))
 		{
-			LastReloginMessage = "无本地会话且未保存明文账密，无法自动重登（请到账号绑定页点「账密」补登，或重新验证绑定）";
-			LogHelper.Log("[自动登录] " + Mask(acc.Account) + " 既无本地凭证也无明文账密，无法自动重登");
+			LastReloginMessage = "无本地会话，无法只检测（请到账号绑定页重新验证绑定；为防顶号不会自动建会话）";
+			LogHelper.Log("[自动登录] " + Mask(acc.Account) + " 无本地会话，跳过自动建会话");
 			return false;
 		}
-		bool flag = await ReloginAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false);
-		if (flag)
+		bool ok = await ReloginViaCookieAsync(acc, token, allowSessionCreation: false).ConfigureAwait(continueOnCapturedContext: false);
+		if (ok)
 		{
 			ResetRetry(acc);
-			SetStatus("重登成功：" + Mask(acc.Account));
+			SetStatus("会话检测通过：" + Mask(acc.Account));
 		}
-		return flag;
+		return ok;
 	}
 
-	// 仅用本地 Cookie 拉取一次会话（不做账密回退，账密路径由调用方决定），成功则 BindVerified。
-	private static async Task<bool> ReloginViaCookieAsync(AccountStore.LocalAccount acc, CancellationToken token = default(CancellationToken))
+	// 仅用本地 Cookie 拉取/检测一次会话（不做账密回退，账密路径由调用方决定）。
+	// allowSessionCreation=false 时只走 uni_sauth 检测，不写回会话字段，避免顶掉其它电脑。
+	private static async Task<bool> ReloginViaCookieAsync(AccountStore.LocalAccount acc, CancellationToken token = default(CancellationToken), bool allowSessionCreation = true)
 	{
 		try
 		{
@@ -659,11 +684,30 @@ public static class AccountAutoLoginService
 			NeteaseLoginResult result;
 			try
 			{
-				result = await Task.Run(() => login.LoginWithCookieAsync(acc.CookieJson, acc.Channel), token).ConfigureAwait(continueOnCapturedContext: false);
+				result = await Task.Run(() => login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, allowSessionCreation), token).ConfigureAwait(continueOnCapturedContext: false);
 			}
 			finally
 			{
 				((IDisposable)login).Dispose();
+			}
+			if (!allowSessionCreation)
+			{
+				if (!result.Success)
+				{
+					LastReloginMessage = result.Message ?? "";
+					LogHelper.Log("[自动登录] Cookie 检测失败（未建会话）: " + acc.Channel + " " + Mask(acc.Account) + " => " + LastReloginMessage);
+					return false;
+				}
+				if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
+				{
+					LastReloginMessage = "会话有效但本机无 EntityId/Token，无法继续（未建会话）";
+					LogHelper.Log("[自动登录] " + LastReloginMessage + ": " + Mask(acc.Account));
+					return false;
+				}
+				LastReloginMessage = "";
+				AccountStore.SetLoginState(acc.Channel, acc.Account, loggedIn: true);
+				LogHelper.Log("[自动登录] Cookie 检测通过（未建会话）: " + acc.Channel + " " + Mask(acc.Account));
+				return true;
 			}
 			if (!result.Success || string.IsNullOrWhiteSpace(result.EntityId) || string.IsNullOrWhiteSpace(result.Token))
 			{

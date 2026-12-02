@@ -132,22 +132,8 @@
                                                                 <TextBox x:Name="ListenPortBox" Width="110" PlaceholderText="基础端口" />
                                                                 <Button x:Name="StartButton" Width="136" Content="启动代理" />
                                                                 <Button x:Name="StopButton" Width="136" Content="停止" IsEnabled="False" />
-                                                                <Button x:Name="CleanLogsButton" Width="136" Content="清理日志" />
-                                                                <Button x:Name="OneClickStartButton" Width="136" Content="一键启动" />
-                                                            </StackPanel.Children>
-                                                        </StackPanel>
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <StackPanel.Children>
-                                                                <Button x:Name="OpenCaptureDirButton" Width="110" Content="打开抓取目录" />
-                                                                <Button x:Name="RestartButton" Width="136" Content="重启选中服务器" IsEnabled="False" />
                                                                 <Button x:Name="StopAllButton" Width="136" Content="停止全部代理" IsEnabled="False" />
-                                                                <Button x:Name="ClearSessionsButton" Width="136" Content="清空记录" />
-                                                                <Button x:Name="OpenTutorialButton" Width="136" Content="打开教程" />
-                                                            </StackPanel.Children>
-                                                        </StackPanel>
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <StackPanel.Children>
-                                                                <Button x:Name="ViewSolutionButton" Content="查看教程/解决方案" />
+                                                                <Button x:Name="OpenCaptureDirButton" Width="110" Content="打开抓取目录" />
                                                             </StackPanel.Children>
                                                         </StackPanel>
                                                         <ListView x:Name="PresetListView"
@@ -225,7 +211,7 @@
                                         </StackPanel>
                                         <StackPanel x:Name="PclSection" Row="2" Column="0" Spacing="4">
                                             <StackPanel.Children>
-                                                <TextBlock Text="PCL 启动器" FontWeight="SemiBold" />
+                                                <TextBlock Text="我的世界实例启动器" FontWeight="SemiBold" />
                                                 <Border
                                                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -237,14 +223,16 @@
                                                             <StackPanel.Children>
                                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                                     <StackPanel.Children>
-                                                                        <TextBox x:Name="PclPathBox" Width="360" PlaceholderText="PCL 启动器路径，如 G:\PCL\PCL2.exe" />
+                                                                        <TextBox x:Name="PclPathBox" Width="360" PlaceholderText="启动器路径，如 G:\PCL\PCL2.exe" />
                                                                         <Button x:Name="PclBrowseButton" Content="浏览…" />
-                                                                        <Button x:Name="PclFindButton" Content="查找此电脑上的PCL" />
+                                                                        <Button x:Name="PclFindButton" Content="查找我的世界启动器" />
                                                                         <Button x:Name="PclModsButton" Content="打开mods" />
+                                                                        <Button x:Name="PclVersionsButton" Content="打开版本文件夹" />
                                                                     </StackPanel.Children>
                                                                 </StackPanel>
                                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                                     <StackPanel.Children>
+                                                                        <Button x:Name="PclGameLaunchButton" Content="启动启动器" />
                                                                         <Button x:Name="PclMoreLinkButton" Content="打开链接" />
                                                                         <Button x:Name="PclCopyCptdButton" Content="复制到桌面" />
                                                                     </StackPanel.Children>
@@ -252,7 +240,7 @@
                                                                 <StackPanel Orientation="Horizontal" Spacing="16">
                                                                     <StackPanel.Children>
                                                                         <CheckBox x:Name="PclAutoLaunchCheck" Content="我的世界自加入指定端口" IsEnabled="False" />
-                                                                        <CheckBox x:Name="PclAutoStartCheck" Content="自启动选中PCL" IsEnabled="False" />
+                                                                        <CheckBox x:Name="PclAutoStartCheck" Content="自启动" IsEnabled="False" />
                                                                     </StackPanel.Children>
                                                                 </StackPanel>
                                                                 <TextBlock x:Name="PclPathHint" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />

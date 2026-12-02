@@ -196,12 +196,18 @@ public sealed partial class ProxyCapturePage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button PclCopyCptdButton;
 
+	/// <summary>「启动启动器」按钮：旧 XBF 里复用 PclGameLaunchButton，缺失时运行时补建。</summary>
+	private Button PclLaunchButton;
+
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private TextBox PclPathBox;
 
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button PclFindButton;
+
+	/// <summary>「打开版本文件夹」按钮：旧 XBF 里没有，运行时补建并插到「打开mods」右边。</summary>
+	private Button PclVersionsButton;
 
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
@@ -264,15 +270,10 @@ public sealed partial class ProxyCapturePage : Page
 		InitializeComponent();
 		RemoveDisconnectHintBanner();
 		RemoveSessionAndLogSections();
-		// 「打开教程 / 查看解决方案」按钮随教程/解决页一并移除，隐藏 XBF 里遗留的按钮
-		if (XamlScope.Find(this, "OpenTutorialButton") is FrameworkElement tutorialButton)
-		{
-			tutorialButton.Visibility = Visibility.Collapsed;
-		}
-		if (XamlScope.Find(this, "ViewSolutionButton") is FrameworkElement solutionButton)
-		{
-			solutionButton.Visibility = Visibility.Collapsed;
-		}
+		// 2026-12-02：代理页按需求去掉「清理日志 / 清空记录 / 重启选中服务器 / 查看教程解决方案」。
+		// XAML 不参与编译（运行时加载预编译 .xbf），必须在这里运行时隐藏旧 XBF 里的按钮。
+		RemoveObsoleteButtons();
+		RearrangeProxyButtons();
 		RebuildPresetChips();
 		// 代理流模式开关改为跟随「目标地址」放在控制卡片内（见 BuildTargetAddressBox），
 		// 不再挂在页面底部，避免用户要滚到最下面才能切模式。
@@ -284,6 +285,120 @@ public sealed partial class ProxyCapturePage : Page
 		// 旧「布吉岛专用代理（A/B 会话共享）」与旧「官方客户端脱盒启动」区块已合并为顶部
 		// 统一的「客户端配置与启动」卡片（见 RoleLauncherPanel），不再重复构建。
 		BuildClientLauncherSection();
+	}
+
+	/// <summary>
+	/// 移除不再提供的按钮：清理日志、清空记录、重启选中服务器、打开教程、查看教程/解决方案。
+	/// 直接把按钮连同它独占的那一行 StackPanel 一起从可视化树里摘掉，避免留空白行。
+	/// 注意 XBF 是预编译的，改 XAML 不生效，只能运行时操作。
+	/// </summary>
+	private void RemoveObsoleteButtons()
+	{
+		string[] obsolete =
+		{
+			"CleanLogsButton", "ClearSessionsButton", "RestartButton",
+			"OpenTutorialButton", "ViewSolutionButton"
+		};
+		foreach (string name in obsolete)
+		{
+			try
+			{
+				if (XamlScope.Find(this, name) is FrameworkElement btn)
+				{
+					// 若按钮独占一行 StackPanel（如「查看教程/解决方案」），整行移除；否则只隐藏按钮。
+					if (btn.Parent is StackPanel row && row.Children.Count == 1 && row.Parent is Panel host)
+					{
+						host.Children.Remove(row);
+					}
+					else
+					{
+						btn.Visibility = Visibility.Collapsed;
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				LogHelper.DebugError(ex, "[代理启动] 移除按钮失败：" + name);
+			}
+		}
+	}
+
+	/// <summary>
+	/// 2026-12-02：代理控制区按钮重排（兼容预编译旧 XBF）。
+	/// 去掉「一键启动」；把「停止全部代理」「打开抓取目录」按
+	/// 停止 → 停止全部代理 → 打开抓取目录 的顺序放到第一行。
+	/// 新 XBF 已经是这个布局，这里探测到目标顺序就跳过。
+	/// </summary>
+	private void RearrangeProxyButtons()
+	{
+		try
+		{
+			FrameworkElement? stop = XamlScope.Find(this, "StopButton") as FrameworkElement;
+			if (stop?.Parent is not Panel firstRow)
+			{
+				return;
+			}
+			// 旧 XBF 的「一键启动」移除
+			if (XamlScope.Find(this, "OneClickStartButton") is FrameworkElement oneClick)
+			{
+				if (oneClick.Parent is Panel row)
+				{
+					row.Children.Remove(oneClick);
+				}
+			}
+			FrameworkElement? stopAll = XamlScope.Find(this, "StopAllButton") as FrameworkElement;
+			FrameworkElement? captureDir = XamlScope.Find(this, "OpenCaptureDirButton") as FrameworkElement;
+			if (stopAll == null || captureDir == null)
+			{
+				return;
+			}
+			// 目标：两者都在第一行，且紧跟在 StopButton 之后、顺序为 StopAll → CaptureDir。
+			int stopIndex = firstRow.Children.IndexOf(stop);
+			bool alreadyOk = ReferenceEquals(stopAll.Parent, firstRow)
+				&& ReferenceEquals(captureDir.Parent, firstRow)
+				&& firstRow.Children.IndexOf(stopAll) == stopIndex + 1
+				&& firstRow.Children.IndexOf(captureDir) == stopIndex + 2;
+			if (alreadyOk)
+			{
+				return;
+			}
+			void MoveTo(Panel host, FrameworkElement el, int index)
+			{
+				if (el.Parent is Panel oldParent)
+				{
+					oldParent.Children.Remove(el);
+				}
+				host.Children.Insert(Math.Min(index, host.Children.Count), el);
+			}
+			// 先插抓取目录再插停止全部，最终顺序：Stop, StopAll, CaptureDir
+			MoveTo(firstRow, captureDir, stopIndex + 1);
+			MoveTo(firstRow, stopAll, stopIndex + 1);
+			// 若第二行因搬空而残留空 StackPanel，移除它
+			if (captureDir.Parent == firstRow && stopAll.Parent == firstRow)
+			{
+				CleanEmptyButtonRows(firstRow.Parent as Panel);
+			}
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[代理启动] 按钮重排失败");
+		}
+	}
+
+	/// <summary>移除控制卡片里被搬空的水平按钮行（保留含其它控件的行）。</summary>
+	private void CleanEmptyButtonRows(Panel? host)
+	{
+		if (host == null)
+		{
+			return;
+		}
+		foreach (StackPanel row in host.Children.OfType<StackPanel>().ToList())
+		{
+			if (string.IsNullOrEmpty(row.Name) && row.Children.Count == 0)
+			{
+				host.Children.Remove(row);
+			}
+		}
 	}
 
 	private void RemoveSessionAndLogSections()
@@ -848,15 +963,18 @@ public sealed partial class ProxyCapturePage : Page
 
 	private void UpdateActivationGate()
 	{
-		if (!(ViewSolutionButton == null))
+		bool isActivated = ActivationService.IsActivated;
+		StartButton.IsEnabled = isActivated;
+		if (ActivationHint != null)
 		{
-			bool isActivated = ActivationService.IsActivated;
-			StartButton.IsEnabled = isActivated;
 			ActivationHint.Text = "";
 			ActivationHint.Visibility = Visibility.Collapsed;
-			GoHomeButton.Visibility = (isActivated ? Visibility.Collapsed : Visibility.Visible);
-			ViewSolutionButton.Visibility = ((!isActivated) ? Visibility.Collapsed : Visibility.Visible);
 		}
+		if (GoHomeButton != null)
+		{
+			GoHomeButton.Visibility = (isActivated ? Visibility.Collapsed : Visibility.Visible);
+		}
+		// 「查看教程/解决方案」按钮已移除（2026-12-02），不再改它的可见性。
 	}
 
 	private void GoHome_Click(object sender, RoutedEventArgs e)
@@ -882,7 +1000,7 @@ public sealed partial class ProxyCapturePage : Page
 		StopButton.IsEnabled = isRunning && runningPresets.Contains(text);
 		StopAllButton.IsEnabled = isRunning;
 		StartButton.Content = ((isRunning && !ShouldAllowStartAnother()) ? "查看端口" : "启动代理");
-		RestartButton.IsEnabled = ActivationService.IsActivated && !string.IsNullOrWhiteSpace(text);
+		// 「重启选中服务器」按钮已移除（2026-12-02），不再更新其状态。
 		UpdatePresetRunningLabels();
 		UpdateActivationGate();
 		UpdateStatus();
@@ -2136,6 +2254,12 @@ public sealed partial class ProxyCapturePage : Page
 		{
 			PclInjectCptdCheck.IsEnabled = isEnabled;
 		}
+		// 「启动启动器」按钮：选中有效程序路径后要立刻从淡色禁用态变为可点。
+		Button? launch = XamlScope.Find(this, "PclGameLaunchButton") as Button ?? PclLaunchButton;
+		if (launch != null)
+		{
+			launch.IsEnabled = isEnabled;
+		}
 	}
 
 	private void PclOption_Changed(object sender, RoutedEventArgs e)
@@ -2261,10 +2385,11 @@ public sealed partial class ProxyCapturePage : Page
 	}
 
 	/// <summary>
-	/// 2026-11-20 PCL 区版式重建（兼容旧预编译 XBF）：
-	/// 移除「启动PCL我的世界」「注入元素之诗模组」「允许局域网设备连接」与「指定端口」行，
-	/// 在原按钮行位置插入「打开链接」（更多显示模组下载页）与「复制到桌面」（内置 CPTD 复制）。
-	/// 新 XBF 已按新版式编译：此时旧控件找不到、新按钮字段已绑定，本方法自动跳过重建只做兜底。
+	/// 我的世界实例启动器区版式重建（兼容旧预编译 XBF）：
+	/// 移除「允许局域网设备连接」「指定端口」行；标题改为「我的世界实例启动器」；
+	/// 加回「启动启动器」按钮（选中 PCL / 其它 MC 启动器后可在程序内直接启动），
+	/// 并保留「打开链接」「复制到桌面」。
+	/// XAML 不参与编译（运行时加载预编译 .xbf），标题与启动按钮都要在这里运行时兜底创建。
 	/// </summary>
 	private void ReconcilePclSection()
 	{
@@ -2287,38 +2412,227 @@ public sealed partial class ProxyCapturePage : Page
 					portRow.Children.Remove(portBox);
 				}
 			}
-			// 3) 旧按钮行整行移除，原位插入新按钮
+			// 3) 标题：旧 XBF 里仍是「PCL 启动器」，运行时改成「我的世界实例启动器」
+			// TextBlock 没有 x:Name 也不是 ContentControl，XamlScope.FindByContent 找不到，
+			// 只能沿逻辑树（Panel.Children / Border.Child）递归找。
+			TextBlock? title = FindTextBlockByText(PclSection, "PCL 启动器");
+			if (title != null)
+			{
+				title.Text = "我的世界实例启动器";
+			}
+			// 3b) 文案：旧 XBF 里仍是旧文字，运行时改成新文案。
+			if (PclFindButton != null && string.Equals(PclFindButton.Content as string, "查找此电脑上的PCL", StringComparison.Ordinal))
+			{
+				PclFindButton.Content = "查找我的世界启动器";
+			}
+			if (PclAutoStartCheck != null && string.Equals(PclAutoStartCheck.Content as string, "自启动选中PCL", StringComparison.Ordinal))
+			{
+				PclAutoStartCheck.Content = "自启动";
+			}
+			if (PclPathBox != null && string.Equals(PclPathBox.PlaceholderText, "PCL 启动器路径，如 G:\\PCL\\PCL2.exe", StringComparison.Ordinal))
+			{
+				PclPathBox.PlaceholderText = "启动器路径，如 G:\\PCL\\PCL2.exe";
+			}
+			// 3c) 「打开版本文件夹」按钮：旧 XBF 里没有，运行时补一个插到「打开mods」右边。
+			EnsureVersionsButton();
+			// 4) 按钮行整行重建：统一为「启动启动器 / 打开链接 / 复制到桌面」三个按钮。
+			// 旧 XBF 只有 PclGameLaunchButton（无 PclMoreLinkButton/PclCopyCptdButton），
+			// 新 XBF 三个都有；两种都先摘掉旧行，再用复用+补建得到的按钮建新行插回原位。
 			Panel? btnRowHost = null;
 			int btnRowIndex = -1;
-			if (XamlScope.Find(this, "PclGameLaunchButton") is FrameworkElement oldBtn && oldBtn.Parent is Panel oldRow && oldRow.Parent is Panel oldHost)
+			Panel? oldRow = null;
+			if (XamlScope.Find(this, "PclMoreLinkButton") is FrameworkElement more && more.Parent is Panel moreRow && moreRow.Parent is Panel moreHost)
 			{
-				btnRowIndex = oldHost.Children.IndexOf(oldRow);
-				oldHost.Children.Remove(oldRow);
-				btnRowHost = oldHost;
+				btnRowHost = moreHost;
+				btnRowIndex = moreHost.Children.IndexOf(moreRow);
+				oldRow = moreRow;
+			}
+			else if (XamlScope.Find(this, "PclGameLaunchButton") is FrameworkElement oldBtn && oldBtn.Parent is Panel gRow && gRow.Parent is Panel gHost)
+			{
+				btnRowHost = gHost;
+				btnRowIndex = gHost.Children.IndexOf(gRow);
+				oldRow = gRow;
 			}
 			if (btnRowHost != null && btnRowIndex >= 0)
 			{
-				Button moreLink = PclMoreLinkButton ??= CreatePclActionButton("下载更多显示", PclMoreLink_Click);
-				Button copyCptd = PclCopyCptdButton ??= CreatePclActionButton("复制到桌面", PclCopyCptd_Click);
+				// 复用可视化树里已有的按钮，或从字段/新建补齐
+				Button launch = XamlScope.Find(this, "PclGameLaunchButton") as Button;
+				if (launch == null)
+				{
+					launch = PclLaunchButton ?? (PclLaunchButton = CreatePclActionButton("启动启动器", PclGameLaunch_Click));
+				}
+				PclLaunchButton = launch;
+				Button moreLink = XamlScope.Find(this, "PclMoreLinkButton") as Button;
+				if (moreLink == null)
+				{
+					moreLink = PclMoreLinkButton ?? (PclMoreLinkButton = CreatePclActionButton("打开链接", PclMoreLink_Click));
+				}
+				PclMoreLinkButton = moreLink;
+				Button copyCptd = XamlScope.Find(this, "PclCopyCptdButton") as Button;
+				if (copyCptd == null)
+				{
+					copyCptd = PclCopyCptdButton ?? (PclCopyCptdButton = CreatePclActionButton("复制到桌面", PclCopyCptd_Click));
+				}
+				PclCopyCptdButton = copyCptd;
+				// 幂等挂接（先摘后挂，避免重建时重复触发）
+				launch.Content = "启动启动器";
+				// 旧 XBF 里的 PclGameLaunchButton 原本是禁用态（原来的「启动PCL我的世界」被停用），
+				// 复用时必须显式打开，否则选中程序后按钮仍然是淡的、点不动。
+				launch.IsEnabled = File.Exists(PclPathBox.Text.Trim());
+				launch.Click -= PclGameLaunch_Click;
+				launch.Click += PclGameLaunch_Click;
+				moreLink.Click -= PclMoreLink_Click;
+				moreLink.Click += PclMoreLink_Click;
+				copyCptd.Click -= PclCopyCptd_Click;
+				copyCptd.Click += PclCopyCptd_Click;
+				// 从旧行摘下按钮，整行移除后用三个按钮建新行插回原位
+				foreach (Button b in new[] { launch, moreLink, copyCptd })
+				{
+					if (b.Parent is Panel oldParent)
+					{
+						oldParent.Children.Remove(b);
+					}
+				}
+				if (oldRow != null)
+				{
+					btnRowHost.Children.Remove(oldRow);
+				}
 				StackPanel newRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8.0 };
+				newRow.Children.Add(launch);
 				newRow.Children.Add(moreLink);
 				newRow.Children.Add(copyCptd);
 				btnRowHost.Children.Insert(Math.Min(btnRowIndex, btnRowHost.Children.Count), newRow);
 			}
-			else if (PclMoreLinkButton != null && PclCopyCptdButton != null)
-			{
-				// 新 XBF：按钮由 XAML 提供，只做事件兜底挂接（幂等）
-				PclMoreLinkButton.Click -= PclMoreLink_Click;
-				PclMoreLinkButton.Click += PclMoreLink_Click;
-				PclCopyCptdButton.Click -= PclCopyCptd_Click;
-				PclCopyCptdButton.Click += PclCopyCptd_Click;
-			}
-			LogHelper.Log("[PCL] 区块版式已重建（移除局域网/指定端口/启动PCL/注入按钮，新增打开链接/复制到桌面）");
+			LogHelper.Log("[PCL] 区块版式已重建（标题=我的世界实例启动器；含启动启动器/打开链接/复制到桌面）");
 		}
 		catch (Exception exRecon)
 		{
 			LogHelper.LogError(exRecon, "[PCL] 区块版式重建失败");
 		}
+	}
+
+	/// <summary>「启动启动器」按钮：在程序内直接启动用户选中的 PCL / 其它我的世界启动器。</summary>
+	private void PclGameLaunch_Click(object sender, RoutedEventArgs e)
+	{
+		LaunchPclProcess();
+	}
+
+	/// <summary>
+	/// 「打开版本文件夹」按钮：旧 XBF 里没有该控件，运行时补建并插到「打开mods」右边；
+	/// 新 XBF 已提供则复用并挂事件（幂等）。
+	/// </summary>
+	private void EnsureVersionsButton()
+	{
+		try
+		{
+			Button? btn = XamlScope.Find(this, "PclVersionsButton") as Button ?? PclVersionsButton;
+			if (btn == null)
+			{
+				btn = CreatePclActionButton("打开版本文件夹", PclVersions_Click);
+				btn.Name = "PclVersionsButton";
+				PclVersionsButton = btn;
+				FrameworkElement? mods = XamlScope.Find(this, "PclModsButton") as FrameworkElement;
+				if (mods?.Parent is Panel row)
+				{
+					int idx = row.Children.IndexOf(mods);
+					row.Children.Insert(Math.Min(idx + 1, row.Children.Count), btn);
+				}
+				else if (PclPathBox?.Parent is Panel pathRow)
+				{
+					int idx = pathRow.Children.IndexOf(PclPathBox);
+					pathRow.Children.Insert(Math.Min(idx + 3, pathRow.Children.Count), btn);
+				}
+			}
+			else
+			{
+				PclVersionsButton = btn;
+			}
+			btn.Click -= PclVersions_Click;
+			btn.Click += PclVersions_Click;
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[PCL] 补建打开版本文件夹按钮失败");
+		}
+	}
+
+	/// <summary>打开当前启动器对应的 Minecraft 版本容器文件夹（versions / version）。</summary>
+	private void PclVersions_Click(object sender, RoutedEventArgs e)
+	{
+		string pclPath = PclPathBox.Text.Trim();
+		if (!File.Exists(pclPath))
+		{
+			MainWindow.Instance?.ShowToast("请先选中有效的启动器程序");
+			return;
+		}
+		try
+		{
+			string baseDir = Path.GetDirectoryName(pclPath) ?? "";
+			string? versions = null;
+			// 依次尝试：启动器同目录 .minecraft\versions、version；启动器同目录 versions、version
+			foreach (string candidate in new[]
+			{
+				Path.Combine(baseDir, ".minecraft", "versions"),
+				Path.Combine(baseDir, ".minecraft", "version"),
+				Path.Combine(baseDir, "versions"),
+				Path.Combine(baseDir, "version")
+			})
+			{
+				if (Directory.Exists(candidate))
+				{
+					versions = candidate;
+					break;
+				}
+			}
+			if (versions == null)
+			{
+				MainWindow.Instance?.ShowToast("未找到版本文件夹（versions / version）");
+				return;
+			}
+			Process.Start(new ProcessStartInfo("explorer.exe", versions)
+			{
+				UseShellExecute = true
+			});
+			LogHelper.Log("[PCL] 打开版本文件夹：" + versions);
+		}
+		catch (Exception ex)
+		{
+			LogHelper.LogError(ex, "打开版本文件夹失败");
+			MainWindow.Instance?.ShowToast("打开版本文件夹失败：" + ex.Message);
+		}
+	}
+
+	/// <summary>沿逻辑树找指定文本的 TextBlock（TextBlock 无 x:Name，XamlScope.Find 找不到）。</summary>
+	private static TextBlock? FindTextBlockByText(object node, string text, int depth = 0)
+	{
+		if (node == null || depth > 32)
+		{
+			return null;
+		}
+		if (node is TextBlock tb && string.Equals(tb.Text, text, StringComparison.Ordinal))
+		{
+			return tb;
+		}
+		if (node is Panel panel)
+		{
+			foreach (object child in panel.Children)
+			{
+				TextBlock? found = FindTextBlockByText(child, text, depth + 1);
+				if (found != null)
+				{
+					return found;
+				}
+			}
+		}
+		else if (node is Border border)
+		{
+			return FindTextBlockByText(border.Child, text, depth + 1);
+		}
+		else if (node is ContentControl cc)
+		{
+			return FindTextBlockByText(cc.Content, text, depth + 1);
+		}
+		return null;
 	}
 
 	private static Button CreatePclActionButton(string text, RoutedEventHandler onClick)
@@ -2683,7 +2997,9 @@ public sealed partial class ProxyCapturePage : Page
 			};
 			menuFlyout.Items.Add(menuFlyoutItem2);
 		}
-		menuFlyout.ShowAt(OneClickStartButton);
+		// 「一键启动」按钮已移除（2026-12-02）；若仍从旧 XBF 触发，用事件源做锚点，
+		// 避免 ShowAt(OneClickStartButton) 在按钮已被移出树后抛异常。
+		menuFlyout.ShowAt(sender as FrameworkElement ?? OneClickStartButton ?? StartButton);
 	}
 
 	private async Task OneClickStartWithPresetAsync(ServerPreset preset, int port)
