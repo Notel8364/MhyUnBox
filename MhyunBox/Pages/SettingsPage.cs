@@ -722,8 +722,14 @@ public sealed partial class SettingsPage : Page
 			ComboBox themeCombo = ThemeCombo;
 			EnsureThemeComboItems();
 			string themeMode = instance.ThemeMode;
-			int selectedIndex = ((themeMode == "dark") ? 1 : ((themeMode == "light") ? 2 : ((themeMode == "black") ? 3 : 0)));
-			themeCombo.SelectedIndex = selectedIndex;
+			// 按 Tag 选中，避免新增主题项后硬编码索引错位。
+			ComboBoxItem themeItem = themeCombo.Items.OfType<ComboBoxItem>()
+				.FirstOrDefault((ComboBoxItem it) => string.Equals(it.Tag as string, themeMode, StringComparison.OrdinalIgnoreCase))
+				?? themeCombo.Items.OfType<ComboBoxItem>().FirstOrDefault();
+			if (themeItem != null)
+			{
+				themeCombo.SelectedItem = themeItem;
+			}
 			OpacitySlider.Value = Math.Clamp(instance.BackgroundOpacity, 0.0, 1.0) * 100.0;
 			double value = Math.Clamp(instance.FontSize, 12.0, 22.0);
 			FontSizeSlider.Value = value;
@@ -774,14 +780,36 @@ public sealed partial class SettingsPage : Page
 			{
 				darkItem.Content = "透明深色（视频背景推荐）";
 			}
+			// 把「浅色」标签明确为「透明浅色」语义（卡片浮在壁纸上、面板实色不穿透）。
+			if (ThemeCombo.Items.Count > 2 && ThemeCombo.Items[2] is ComboBoxItem lightItem)
+			{
+				lightItem.Content = "浅色";
+			}
 			bool hasBlack = false;
+			bool hasGlassLight = false;
 			foreach (object item in ThemeCombo.Items)
 			{
-				if (item is ComboBoxItem comboItem && string.Equals(comboItem.Tag as string, "black", StringComparison.Ordinal))
+				if (item is not ComboBoxItem comboItem)
+				{
+					continue;
+				}
+				string itemTag = comboItem.Tag as string;
+				if (string.Equals(itemTag, "black", StringComparison.Ordinal))
 				{
 					hasBlack = true;
-					break;
 				}
+				else if (string.Equals(itemTag, "light-glass", StringComparison.Ordinal))
+				{
+					hasGlassLight = true;
+				}
+			}
+			if (!hasGlassLight)
+			{
+				ThemeCombo.Items.Add(new ComboBoxItem
+				{
+					Content = "透明浅色（视频背景推荐）",
+					Tag = "light-glass"
+				});
 			}
 			if (!hasBlack)
 			{
@@ -1158,19 +1186,11 @@ public sealed partial class SettingsPage : Page
 		}
 		AppSettings appSettings = instance;
 		AppSettings appSettings2 = appSettings;
-		int selectedIndex = ThemeCombo.SelectedIndex;
-		if (1 == 0)
+		// 按选中项的 Tag 保存主题，防止新增项后索引与模式错配。
+		string themeMode = (ThemeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "system";
+		if (string.IsNullOrEmpty(themeMode))
 		{
-		}
-		string themeMode = selectedIndex switch
-		{
-			1 => "dark", 
-			2 => "light", 
-			3 => "black", 
-			_ => "system", 
-		};
-		if (1 == 0)
-		{
+			themeMode = "system";
 		}
 		appSettings2.ThemeMode = themeMode;
 		instance.BackgroundOpacity = OpacitySlider.Value / 100.0;

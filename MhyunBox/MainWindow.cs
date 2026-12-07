@@ -397,6 +397,17 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
+	/// <summary>
+	/// 有壁纸（图片/视频）时内容卡用的半透明填充：让壁纸透出来，这是「透明深色/透明浅色」的核心观感。
+	/// 注意与内部面板区分——内部面板走 ThemeHelper.CardBackground() 的实色，不会被壁纸穿透。
+	/// </summary>
+	private static Brush TranslucentCardBackground(bool dark)
+	{
+		return dark
+			? new SolidColorBrush(Color.FromArgb(192, 14, 14, 14))
+			: new SolidColorBrush(Color.FromArgb(150, 247, 247, 247));
+	}
+
 	private MediaPlayerElement? _bgVideoElement;
 
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _scrollTimer;
@@ -706,12 +717,21 @@ public sealed partial class MainWindow : Window
 	{
 		AppSettings instance = SettingsManager.Instance;
 		string themeMode = instance.ThemeMode;
-		string text = ((!(themeMode == "dark")) ? ((!(themeMode == "light")) ? ((themeMode == "black") ? "black" : "system") : "light") : "dark");
+		// light-glass（透明浅色）归入 light 族：浅色控件/白字逻辑按 Light 渲染，
+		// 「透明感」只体现在 ContentCard 浮在壁纸上，内部面板仍走实色不穿透。
+		string text = themeMode switch
+		{
+			"dark" => "dark",
+			"light" => "light",
+			"light-glass" => "light-glass",
+			"black" => "black",
+			_ => "system"
+		};
 		bool flag = text != _lastTheme;
 		if (flag)
 		{
 			// black（黑底深色）按深色主题渲染（白字/深色控件），差异只在背景不透明度
-			ElementTheme elementTheme = (text == "light") ? ElementTheme.Light : ElementTheme.Dark;
+			ElementTheme elementTheme = (text == "light" || text == "light-glass") ? ElementTheme.Light : ElementTheme.Dark;
 			try
 			{
 				RootGrid.RequestedTheme = elementTheme;
@@ -733,6 +753,9 @@ public sealed partial class MainWindow : Window
 			}
 			UpdateCaptionButtons();
 			_lastTheme = text;
+			// 主题切换后重建全局弹层字典：ContentDialog/Flyout/NavigationView 的实色
+			// 随主题变化（尤其黑底深色要纯黑），否则沿用启动时的那套会穿透或配色不一致。
+			ThemeHelper.ApplySolidComboPopup();
 			// 主题切换后重建页面缓存：页面是缓存复用的，代码后置构建的卡片背景
 			// 只在构造时取一次色，不重建的话切到深色内容页还是旧的浅色卡片
 			if (_appliedBefore)
@@ -751,11 +774,15 @@ public sealed partial class MainWindow : Window
 			// 黑底深色：内容卡也是实黑（不透明），与半透明壁纸彻底隔开，白色文字清晰
 			ContentCard.Background = (text == "black")
 				? new SolidColorBrush(Color.FromArgb(255, 12, 12, 12))
-				: new SolidColorBrush(flag2 ? Color.FromArgb(192, 14, 14, 14) : Color.FromArgb(150, 247, 247, 247));
+				: TranslucentCardBackground(flag2);
 		}
 		else if (text2 != null && File.Exists(text2))
 		{
-			ContentCard.Background = ResolveCardBackground();
+			// 图片壁纸：内容卡同样半透明让壁纸透出；内部面板仍是实色（ThemeHelper 已改）。
+			bool flag2 = text == "dark" || text == "black" || (text == "system" && RootGrid.ActualTheme == ElementTheme.Dark);
+			ContentCard.Background = (text == "black")
+				? new SolidColorBrush(Color.FromArgb(255, 12, 12, 12))
+				: TranslucentCardBackground(flag2);
 			ContentBackground.Source = new BitmapImage(new Uri("file:///" + text2.Replace('\\', '/')));
 			ContentBackground.Opacity = Math.Clamp(instance.BackgroundOpacity, 0.0, 1.0);
 			ContentBackground.Visibility = Visibility.Visible;

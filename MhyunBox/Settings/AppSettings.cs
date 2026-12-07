@@ -184,6 +184,14 @@ public class AppSettings
 	/// </summary>
 	public bool CompatNeteaseLauncher { get; set; }
 
+	/// <summary>
+	/// 登录网关自选节点（账号绑定页「登录节点」下拉，2026-12-07 新增）。
+	/// 值为 x19obtcore.nie.netease.com 的接入 host（可带端口），空 = 自动（DNS 解析全部接入点轮换）。
+	/// 机理：code=32「地区维护」并非真维护，是命中的接入节点按本机环境拒绝；
+	/// 手动指定另一接入节点可绕开，对齐沙盒换节点后能进服的效果。
+	/// </summary>
+	public string LoginCoreNode { get; set; } = "";
+
 	/// <summary>脱盒启动使用的 JRE 目录（空=自动查找）。</summary>
 	public string OfficialClientJavaHome { get; set; } = "";
 
