@@ -360,12 +360,95 @@ public sealed class NeteaseLogin : IDisposable
 
 	private static readonly object CoreEndpointsGate = new object();
 
+	/// <summary>
+	/// 账号绑定页可选的登录网关节点。value = 传给 GetCoreEndpoints 的 host（可带端口），
+	/// 空 value = 自动（域名 + DNS 解析 IP 轮换）。这些 host 来自线上 release.json 与 SDK 二进制字符串，
+	/// 均为网易官方域名，仅在请求 Host 头与 SNI 上切换，不改协议、不改账号凭据。
+	/// </summary>
+	public static readonly IReadOnlyList<KeyValuePair<string, string>> CoreNodeChoices =
+		new List<KeyValuePair<string, string>>
+		{
+			new KeyValuePair<string, string>("自动（推荐）", ""),
+			new KeyValuePair<string, string>("主网关 x19obtcore（默认）", CoreHost + ":8443"),
+			new KeyValuePair<string, string>("主网关 x19obtcore · 443", CoreHost + ":443"),
+			new KeyValuePair<string, string>("灰度 x19mclobtgray · 9443", "x19mclobtgray.nie.netease.com:9443"),
+			new KeyValuePair<string, string>("备用 Web x19mclobt", "x19mclobt.nie.netease.com:8443"),
+			new KeyValuePair<string, string>("认证 g79authobt", "g79authobt.nie.netease.com:8443")
+		};
+
+	/// <summary>
+	/// Host 头：域名节点（含自选的灰度/备用域名）用自身 host，只有纯 IP 直连节点才回落到
+	/// CoreHost（IP 直连必须带官方域名 Host/SNI，否则证书校验与风控都会失败）。
+	/// </summary>
+	private static string HostForEndpoint(string endpoint)
+	{
+		try
+		{
+			string noScheme = endpoint.Replace("https://", "").Replace("http://", "");
+			int colon = noScheme.IndexOf(':');
+			string host = colon >= 0 ? noScheme.Substring(0, colon) : noScheme;
+			if (IPAddress.TryParse(host, out _))
+			{
+				return CoreHost;
+			}
+			return host;
+		}
+		catch
+		{
+			return CoreHost;
+		}
+	}
+
+	private static string NormalizeNode(string node)
+	{
+		node = (node ?? "").Trim();
+		if (node.Length == 0)
+		{
+			return "";
+		}
+		// 去掉用户可能粘贴的协议/路径，只留 host[:port]
+		if (node.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+		{
+			node = node.Substring("https://".Length);
+		}
+		else if (node.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+		{
+			node = node.Substring("http://".Length);
+		}
+		int slash = node.IndexOf('/');
+		if (slash >= 0)
+		{
+			node = node.Substring(0, slash);
+		}
+		return node.Trim();
+	}
+
+	/// <summary>手工指定节点后必须清缓存，否则十分钟内的旧节点列表会继续被使用。</summary>
+	public static void ResetCoreEndpoints()
+	{
+		lock (CoreEndpointsGate)
+		{
+			_coreEndpoints = null;
+			_coreEndpointsAt = DateTime.MinValue;
+		}
+		LogHelper.Log("[网易登录] 已清除接入点缓存，下次登录按当前自选节点重建");
+	}
+
 	private static List<string> GetCoreEndpoints()
 	{
 		lock (CoreEndpointsGate)
 		{
 			if (_coreEndpoints != null && DateTime.UtcNow - _coreEndpointsAt < TimeSpan.FromMinutes(10.0))
 			{
+				return _coreEndpoints;
+			}
+			// 自选节点：只用它一个，不再 DNS 展开其它 IP（否则等于没选）。
+			string selected = NormalizeNode(SettingsManager.Instance?.LoginCoreNode ?? "");
+			if (selected.Length > 0)
+			{
+				_coreEndpoints = new List<string> { "https://" + selected };
+				_coreEndpointsAt = DateTime.UtcNow;
+				LogHelper.Log("[网易登录] 使用账号绑定页自选登录节点：" + selected);
 				return _coreEndpoints;
 			}
 			List<string> list = new List<string>
@@ -1314,10 +1397,7 @@ public sealed class NeteaseLogin : IDisposable
 			{
 				using HttpRequestMessage req1 = new HttpRequestMessage(HttpMethod.Post, endpoint + "/login-otp");
 				req1.Headers.TryAddWithoutValidation("User-Agent", LauncherUserAgent);
-				if (!endpoint.Contains(CoreHost, StringComparison.OrdinalIgnoreCase))
-				{
-					req1.Headers.Host = CoreHost;
-				}
+				req1.Headers.Host = HostForEndpoint(endpoint);
 				req1.Content = new StringContent(content, Encoding.UTF8, "application/json");
 				using HttpResponseMessage resp1 = await _http.SendAsync(req1);
 				text = await resp1.Content.ReadAsStringAsync();
@@ -1399,10 +1479,7 @@ public sealed class NeteaseLogin : IDisposable
 		byte[] content2 = NeteaseCipher.HttpEncrypt(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value2, Relaxed)));
 		// authentication-otp 用与 login-otp 成功的同一接入点（避免跨节点会话状态不一致）
 		using HttpRequestMessage req2 = new HttpRequestMessage(HttpMethod.Post, coreEndpoint + "/authentication-otp");
-		if (!coreEndpoint.Contains(CoreHost, StringComparison.OrdinalIgnoreCase))
-		{
-			req2.Headers.Host = CoreHost;
-		}
+		req2.Headers.Host = HostForEndpoint(coreEndpoint);
 		req2.Content = new ByteArrayContent(content2);
 		using HttpResponseMessage resp2 = await _http.SendAsync(req2);
 		byte[] raw2 = await resp2.Content.ReadAsByteArrayAsync();

@@ -86,6 +86,15 @@ public sealed partial class LoginPage : Page
 
 	private TextBlock? _envRepairStatusText;
 
+	/// <summary>第二种脱维护保活：登录节点自选 + 两个保活按钮（对齐沙盒的节点隔离/设备隔离）。</summary>
+	private ComboBox LoginCoreNodeCombo;
+
+	private Button SwitchNodeKeepAliveButton;
+
+	private Button ResetFingerprintKeepAliveButton;
+
+	private TextBlock? _keepAliveStatusText;
+
 	private ProgressRing BusyRing;
 
 	private TextBlock AutoLoginHint;
@@ -118,6 +127,7 @@ public sealed partial class LoginPage : Page
 		base.KeyDown += OnPageKeyDown;
 		RefreshAccountList();
 		UpdateActivationGate();
+		LoadSelectedCoreNode();
 		RelayoutLogin(base.ActualWidth);
 	}
 
@@ -562,8 +572,117 @@ public sealed partial class LoginPage : Page
 		repairRow.Children.Add(LoginEnvRepairButton);
 		repairRow.Children.Add(_envRepairStatusText);
 		stackPanel.Children.Add(repairRow);
+		stackPanel.Children.Add(BuildKeepAliveCard());
 		border.Child = stackPanel;
 		return border;
+	}
+
+	/// <summary>
+	/// 第二种脱维护保活（2026-12-07）：调研证实沙盒能进服的净效果是「设备身份 + 会话缓存
+	/// 被隔离重置」而非换出口 IP。这里给两条独立路径：换登录节点保活 / 重置设备指纹保活，
+	/// 并支持在下拉里自选各网易登录网关节点，绕开按环境拒绝的接入点（code=32 假维护）。
+	/// </summary>
+	private Border BuildKeepAliveCard()
+	{
+		Border border = Card(12.0, 16.0, 12.0);
+		StackPanel root = new StackPanel { Spacing = 10.0 };
+		root.Children.Add(new TextBlock
+		{
+			Text = "脱维护保活（第二种方式）",
+			FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+		});
+		root.Children.Add(new TextBlock
+		{
+			Text = "登录报「地区维护 / code=32」且换网络无效时，说明是当前登录节点或设备指纹被按环境拒绝。"
+				+ "沙盒包住官方启动器能进服，本质是重建了设备身份与会话缓存、并换了接入节点。下面两条路径可分别尝试。",
+			FontSize = 12.0,
+			Opacity = 0.7,
+			TextWrapping = TextWrapping.Wrap,
+			MaxWidth = 460.0
+		});
+
+		// 节点自选下拉
+		LoginCoreNodeCombo = new ComboBox
+		{
+			Header = "登录节点（切节点保活前先选这里）",
+			MinWidth = 300.0
+		};
+		ThemeHelper.SolidComboPopup(LoginCoreNodeCombo);
+		foreach (KeyValuePair<string, string> choice in NeteaseLogin.CoreNodeChoices)
+		{
+			LoginCoreNodeCombo.Items.Add(ChannelItem(choice.Key, choice.Value));
+		}
+		LoginCoreNodeCombo.SelectionChanged += LoginCoreNodeCombo_SelectionChanged;
+		root.Children.Add(LoginCoreNodeCombo);
+
+		// 两个保活按钮
+		SwitchNodeKeepAliveButton = new Button
+		{
+			Content = "① 换节点保活",
+			MinWidth = 132.0,
+			Margin = new Thickness(0.0, 2.0, 0.0, 2.0)
+		};
+		SwitchNodeKeepAliveButton.Click += SwitchNodeKeepAlive_Click;
+		ResetFingerprintKeepAliveButton = new Button
+		{
+			Content = "② 重置指纹保活",
+			MinWidth = 132.0,
+			Margin = new Thickness(0.0, 2.0, 0.0, 2.0)
+		};
+		ResetFingerprintKeepAliveButton.Click += ResetFingerprintKeepAlive_Click;
+		_keepAliveStatusText = new TextBlock
+		{
+			Text = "①保留设备指纹、只换节点并清会话；②重置设备指纹、保留当前节点。均需重新登录一次。",
+			VerticalAlignment = VerticalAlignment.Center,
+			FontSize = 12.0,
+			Opacity = 0.7,
+			TextWrapping = TextWrapping.Wrap,
+			MaxWidth = 460.0
+		};
+		StackPanel buttons = new StackPanel
+		{
+			Orientation = Orientation.Horizontal,
+			Spacing = 10.0
+		};
+		buttons.Children.Add(SwitchNodeKeepAliveButton);
+		buttons.Children.Add(ResetFingerprintKeepAliveButton);
+		buttons.Children.Add(_keepAliveStatusText);
+		root.Children.Add(buttons);
+		border.Child = root;
+		return border;
+	}
+
+	private void LoginCoreNodeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (_loadingNodes)
+		{
+			return;
+		}
+		string node = (LoginCoreNodeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+		AppSettings settings = SettingsManager.Instance;
+		settings.LoginCoreNode = node ?? "";
+		SettingsManager.Save(settings);
+		// 立即清缓存，让下次登录用新节点；无需重启程序。
+		NeteaseLogin.ResetCoreEndpoints();
+		LogHelper.Log("[保活] 登录节点已切换为：" + (string.IsNullOrWhiteSpace(node) ? "自动" : node));
+	}
+
+	private bool _loadingNodes;
+
+	private void LoadSelectedCoreNode()
+	{
+		_loadingNodes = true;
+		try
+		{
+			string node = SettingsManager.Instance.LoginCoreNode ?? "";
+			ComboBoxItem? match = LoginCoreNodeCombo.Items.OfType<ComboBoxItem>()
+				.FirstOrDefault((ComboBoxItem it) => string.Equals(it.Tag as string, node, StringComparison.OrdinalIgnoreCase));
+			LoginCoreNodeCombo.SelectedItem = match ?? LoginCoreNodeCombo.Items[0];
+		}
+		finally
+		{
+			_loadingNodes = false;
+		}
 	}
 
 	private Border BuildSessionCard()
@@ -1951,6 +2070,134 @@ public sealed partial class LoginPage : Page
 			}
 			_busy = false;
 			LoginEnvRepairButton.IsEnabled = true;
+		}
+	}
+
+	private async void SwitchNodeKeepAlive_Click(object sender, RoutedEventArgs e)
+	{
+		await RunKeepAliveAsync(byResetFingerprint: false);
+	}
+
+	private async void ResetFingerprintKeepAlive_Click(object sender, RoutedEventArgs e)
+	{
+		await RunKeepAliveAsync(byResetFingerprint: true);
+	}
+
+	/// <summary>
+	/// 两种保活路径的共用执行：①换节点=保留设备指纹、只清会话（清节点缓存）；
+	/// ②重置指纹=重生成设备身份并清会话。两者都逐个重登，间隔 2 秒避免并发触发风控。
+	/// </summary>
+	private async Task RunKeepAliveAsync(bool byResetFingerprint)
+	{
+		if (_busy)
+		{
+			ShowInfo("当前正在执行登录操作，请稍后再试。", ok: false, "脱维护保活");
+			return;
+		}
+		DialogGate.ResetStaleGate();
+		string node = SettingsManager.Instance.LoginCoreNode ?? "";
+		string nodeLabel = string.IsNullOrWhiteSpace(node) ? "自动" : node;
+		string pathName = byResetFingerprint ? "重置设备指纹保活" : "换节点保活";
+		ContentDialog confirm = new ContentDialog
+		{
+			Title = pathName,
+			Content = (byResetFingerprint
+					? "将备份并重置本机 x19 设备指纹（设备号 / udid / mac / disk），保留当前登录节点（" + nodeLabel + "），并清除所有账号的旧会话。"
+					: "将保留本机设备指纹不变，切换到登录节点（" + nodeLabel + "）并清除所有账号的旧会话。")
+				+ "\n\n相当于沙盒隔离出的干净环境：账号密码与角色保留，需要逐个重新登录一次。\n\n"
+				+ "适用场景：官方启动器进不去、沙盒包住却能进服的「地区维护 / code=32」。",
+			PrimaryButtonText = "执行",
+			CloseButtonText = "取消",
+			DefaultButton = ContentDialogButton.Close,
+			XamlRoot = base.XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
+		};
+		if (await DialogGate.ShowAsync(confirm) != ContentDialogResult.Primary)
+		{
+			if (_keepAliveStatusText != null)
+			{
+				_keepAliveStatusText.Text = "已取消";
+			}
+			return;
+		}
+		_busy = true;
+		SwitchNodeKeepAliveButton.IsEnabled = false;
+		ResetFingerprintKeepAliveButton.IsEnabled = false;
+		if (_keepAliveStatusText != null)
+		{
+			_keepAliveStatusText.Text = "正在执行保活（" + pathName + "）…";
+		}
+		var suspended = AccountStore.All
+			.Where((AccountStore.LocalAccount a) => a.HasCredentials)
+			.Select((AccountStore.LocalAccount a) => (a.Channel, a.Account))
+			.ToList();
+		foreach ((string channel, string account) in suspended)
+		{
+			AccountAutoLoginService.BeginManualLogin(channel, account);
+		}
+		try
+		{
+			LoginEnvironmentRepair.RepairResult result = await Task.Run(() => byResetFingerprint
+				? LoginEnvironmentRepair.ResetFingerprintOnly(LogHelper.Force)
+				: LoginEnvironmentRepair.ClearSessionsOnly(LogHelper.Force));
+			if (!byResetFingerprint)
+			{
+				NeteaseLogin.ResetCoreEndpoints();
+			}
+			if (_keepAliveStatusText != null)
+			{
+				_keepAliveStatusText.Text = result.Message;
+			}
+			ShowInfo(result.Message, result.Ok, pathName);
+			RefreshAccountList();
+			if (!result.Ok)
+			{
+				return;
+			}
+			List<AccountStore.LocalAccount> candidates = AccountStore.All
+				.Where((AccountStore.LocalAccount a) => a.HasCredentials)
+				.ToList();
+			int okCount = 0;
+			int failCount = 0;
+			foreach (AccountStore.LocalAccount acc in candidates)
+			{
+				if (_keepAliveStatusText != null)
+				{
+					_keepAliveStatusText.Text = "正在重新登录 " + AccountStore.Mask(acc.Account) + " …";
+				}
+				if (await AccountAutoLoginService.ReloginAsync(acc))
+				{
+					okCount++;
+				}
+				else
+				{
+					failCount++;
+				}
+				await Task.Delay(2000);
+			}
+			string summary = pathName + "完成：成功 " + okCount + " 个"
+				+ ((failCount > 0) ? ("，失败 " + failCount + " 个（可换另一个节点或改走另一条路径再试）") : "") + "。";
+			if (_keepAliveStatusText != null)
+			{
+				_keepAliveStatusText.Text = summary;
+			}
+			ShowInfo(summary, failCount == 0, pathName);
+			RefreshAccountList();
+		}
+		catch (Exception ex)
+		{
+			LogHelper.LogError(ex, "[" + pathName + "] 执行失败");
+			ShowInfo("保活失败：" + ex.Message, ok: false, pathName);
+		}
+		finally
+		{
+			foreach ((string channel, string account) in suspended)
+			{
+				AccountAutoLoginService.EndManualLogin(channel, account);
+			}
+			_busy = false;
+			SwitchNodeKeepAliveButton.IsEnabled = true;
+			ResetFingerprintKeepAliveButton.IsEnabled = true;
 		}
 	}
 

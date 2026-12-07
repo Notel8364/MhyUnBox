@@ -22,11 +22,13 @@ internal static class ThemeHelper
 {
 	private static readonly Dictionary<string, ThemeColorPair> Palette = new Dictionary<string, ThemeColorPair>
 	{
-		// 卡片 / 容器填充（与 WinUI 主题资源值一致）
-		{ "CardBackgroundFillColorDefaultBrush", new ThemeColorPair(0xB3FFFFFFu, 0x0DFFFFFFu) },
-		{ "CardBackgroundFillColorSecondaryBrush", new ThemeColorPair(0x80F6F6F6u, 0x0DFFFFFFu) },
-		{ "LayerFillColorDefaultBrush", new ThemeColorPair(0xB3FFFFFFu, 0x3FFFFFFFu) },
-		{ "AcrylicBackgroundFillColorDefaultBrush", new ThemeColorPair(0xB3F9F9F9u, 0x9BF0F0F0u) },
+		// 卡片 / 容器填充：用不透明实色。原先与 WinUI 主题资源一致的半透明值
+		// （0xB3/0x0D 等）在壁纸/视频背景上会被直接穿透，面板文字与背景糊在一起。
+		// 整体「透明感」由 MainWindow 的 ContentCard 单独控制，内部面板必须实色。
+		{ "CardBackgroundFillColorDefaultBrush", new ThemeColorPair(0xFAFFFFFFu, 0xF0222222u) },
+		{ "CardBackgroundFillColorSecondaryBrush", new ThemeColorPair(0xF2F6F6F6u, 0xF0282828u) },
+		{ "LayerFillColorDefaultBrush", new ThemeColorPair(0xFAFFFFFFu, 0xF02C2C2Cu) },
+		{ "AcrylicBackgroundFillColorDefaultBrush", new ThemeColorPair(0xFAF9F9F9u, 0xF02C2C2Cu) },
 		// 边框 / 描边
 		{ "CardStrokeColorDefaultBrush", new ThemeColorPair(0x0F000000u, 0x19FFFFFFu) },
 		{ "ControlStrokeColorDefaultBrush", new ThemeColorPair(0x0F000000u, 0x12FFFFFFu) },
@@ -84,6 +86,33 @@ internal static class ThemeHelper
 				return false;
 			}
 		}
+	}
+
+	/// <summary>当前是否「透明浅色」主题（ThemeMode = light-glass）：浅色控件 + 半透明卡片浮在壁纸上。</summary>
+	public static bool IsTransparentLight
+	{
+		get
+		{
+			try
+			{
+				return string.Equals(SettingsManager.Instance?.ThemeMode, "light-glass", StringComparison.OrdinalIgnoreCase);
+			}
+			catch
+			{
+				return false;
+			}
+		}
+	}
+
+	/// <summary>弹窗/对话框当前应使用的不透明底色：黑底深色=纯黑，普通深色=深灰，浅色=浅灰白。</summary>
+	public static Color DialogSurfaceColor()
+	{
+		bool dark = IsDark;
+		if (dark && IsBlack)
+		{
+			return Color.FromArgb(255, 12, 12, 12);
+		}
+		return dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 250, 250, 250);
 	}
 
 	/// <summary>
@@ -148,27 +177,11 @@ internal static class ThemeHelper
 	{
 		try
 		{
-			ResourceDictionary light = new ResourceDictionary
-			{
-				["ComboBoxDropDownBackground"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 250, 250, 250)),
-				["ComboBoxDropDownBorderBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(51, 0, 0, 0)),
-				["AcrylicInAppFillColorDefaultBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 249, 249, 249)),
-				["AcrylicInAppFillColorBaseBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 243, 243, 243))
-			};
-			ResourceDictionary dark = new ResourceDictionary
-			{
-				["ComboBoxDropDownBackground"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 43, 43, 43)),
-				["ComboBoxDropDownBorderBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(51, 255, 255, 255)),
-				["AcrylicInAppFillColorDefaultBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 43, 43, 43)),
-				["AcrylicInAppFillColorBaseBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 32, 32, 32))
-			};
-			ResourceDictionary defaultDict = new ResourceDictionary
-			{
-				["ComboBoxDropDownBackground"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 250, 250, 250)),
-				["ComboBoxDropDownBorderBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(51, 0, 0, 0)),
-				["AcrylicInAppFillColorDefaultBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 249, 249, 249)),
-				["AcrylicInAppFillColorBaseBrush"] = (Brush)new SolidColorBrush(Color.FromArgb(255, 243, 243, 243))
-			};
+			bool black = IsBlack;
+			ResourceDictionary light = OpaqueLayerResources(false);
+			ResourceDictionary dark = OpaqueLayerResources(true, black);
+			// 黑底深色：浅色字典也刷成深灰系，防止系统主题探测异常时误用浅底弹窗。
+			ResourceDictionary defaultDict = black ? OpaqueLayerResources(true, true) : OpaqueLayerResources(false);
 			IDictionary<object, object> themeDictionaries = Application.Current.Resources.ThemeDictionaries;
 			themeDictionaries["Light"] = light;
 			themeDictionaries["Dark"] = dark;
@@ -178,6 +191,64 @@ internal static class ThemeHelper
 		catch (Exception ex)
 		{
 			LogHelper.DebugError(ex, "[主题] 应用不透明弹层覆盖失败");
+		}
+	}
+
+	/// <summary>
+	/// 构造一套完全不透明的主题字典：下拉、ContentDialog、Flyout、导航窗格全部实色。
+	/// 覆盖 ContentDialogBackground 等键，是从根上解决「透明主题下弹窗/面板被穿透」的关键——
+	/// 这些键默认解析到 Acrylic 画笔，在壁纸/视频背景上几乎全透明。
+	/// </summary>
+	private static ResourceDictionary OpaqueLayerResources(bool dark, bool black = false)
+	{
+		Color surface = black ? Color.FromArgb(255, 12, 12, 12) : (dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 250, 250, 250));
+		Color surfaceBase = black ? Color.FromArgb(255, 8, 8, 8) : (dark ? Color.FromArgb(255, 24, 24, 24) : Color.FromArgb(255, 243, 243, 243));
+		Color stroke = dark || black ? Color.FromArgb(51, 255, 255, 255) : Color.FromArgb(51, 0, 0, 0);
+		Color text = dark || black ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(228, 0, 0, 0);
+		return new ResourceDictionary
+		{
+			["ComboBoxDropDownBackground"] = new SolidColorBrush(surface),
+			["ComboBoxDropDownBorderBrush"] = new SolidColorBrush(stroke),
+			["ComboBoxDropDownForeground"] = new SolidColorBrush(text),
+			["AcrylicInAppFillColorDefaultBrush"] = new SolidColorBrush(surface),
+			["AcrylicInAppFillColorBaseBrush"] = new SolidColorBrush(surfaceBase),
+			["AcrylicBackgroundFillColorDefaultBrush"] = new SolidColorBrush(surface),
+			["ContentDialogBackground"] = new SolidColorBrush(surface),
+			["ContentDialogBorderBrush"] = new SolidColorBrush(stroke),
+			["ContentDialogForeground"] = new SolidColorBrush(text),
+			["ContentDialogSeparatorBorderBrush"] = new SolidColorBrush(stroke),
+			["FlyoutBackground"] = new SolidColorBrush(surface),
+			["FlyoutPresenterBackground"] = new SolidColorBrush(surface),
+			["FlyoutPresenterBorderBrush"] = new SolidColorBrush(stroke),
+			["NavigationViewDefaultPaneBackground"] = new SolidColorBrush(surface),
+			["NavigationViewExpandedPaneBackground"] = new SolidColorBrush(surface),
+			["NavigationViewTopPaneBackground"] = new SolidColorBrush(surface)
+		};
+	}
+
+	/// <summary>
+	/// 黑底深色：把弹窗/面板进一步刷成纯黑。在 DialogGate 显示弹窗前调用，
+	/// 覆盖全局字典的深灰值，实现「左侧导航栏黑、弹窗也是黑」的一致观感。
+	/// </summary>
+	public static void ApplyBlackDialogSurface(ContentDialog dialog)
+	{
+		try
+		{
+			if (dialog == null || !IsBlack || !IsDark)
+			{
+				return;
+			}
+			Color surface = Color.FromArgb(255, 12, 12, 12);
+			Color stroke = Color.FromArgb(51, 255, 255, 255);
+			dialog.Resources["ContentDialogBackground"] = new SolidColorBrush(surface);
+			dialog.Resources["ContentDialogBorderBrush"] = new SolidColorBrush(stroke);
+			dialog.Resources["ContentDialogForeground"] = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255));
+			dialog.Resources["AcrylicInAppFillColorDefaultBrush"] = new SolidColorBrush(surface);
+			dialog.Resources["AcrylicInAppFillColorBaseBrush"] = new SolidColorBrush(Color.FromArgb(255, 8, 8, 8));
+			dialog.Background = new SolidColorBrush(surface);
+		}
+		catch
+		{
 		}
 	}
 

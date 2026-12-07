@@ -51,14 +51,12 @@ public static class DialogGate
 			}
 			ElementTheme theme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default;
 			dialog.RequestedTheme = theme;
-			if (theme == ElementTheme.Dark)
-			{
-				Brush surface = MhyunBox.Services.ThemeHelper.CardBackground();
-				if (surface != null)
-				{
-					dialog.Background = surface;
-				}
-			}
+			// 弹窗必须实色：原先只在深色时刷半透明卡片色，浅色/透明主题下弹窗沿用
+			// 系统的 Acrylic 画笔，在壁纸/视频背景上被穿透。这里按当前主题刷不透明底色。
+			Color surface = MhyunBox.Services.ThemeHelper.DialogSurfaceColor();
+			dialog.Background = new SolidColorBrush(surface);
+			// 黑底深色主题下弹窗进一步刷纯黑，与左侧导航栏一致。
+			MhyunBox.Services.ThemeHelper.ApplyBlackDialogSurface(dialog);
 		}
 		catch (Exception ex)
 		{

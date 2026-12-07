@@ -48,7 +48,24 @@ public static class LoginEnvironmentRepair
 	}
 
 	/// <summary>执行修复。log 用于把每一步实时回显到界面/日志。</summary>
+	/// <summary>保活方式：只重置设备指纹（对应沙盒的设备身份隔离），不动节点。</summary>
+	public static RepairResult ResetFingerprintOnly(Action<string>? log = null)
+	{
+		return RunCore(log, resetFingerprint: true, clearSessions: true);
+	}
+
+	/// <summary>保活方式：只清会话缓存（对应沙盒的会话隔离），不动设备指纹、不动节点。</summary>
+	public static RepairResult ClearSessionsOnly(Action<string>? log = null)
+	{
+		return RunCore(log, resetFingerprint: false, clearSessions: true);
+	}
+
 	public static RepairResult Run(Action<string>? log = null, bool clearSessions = true)
+	{
+		return RunCore(log, resetFingerprint: true, clearSessions: clearSessions);
+	}
+
+	private static RepairResult RunCore(Action<string>? log, bool resetFingerprint, bool clearSessions)
 	{
 		RepairResult result = new RepairResult();
 		void Step(string line)
@@ -105,17 +122,25 @@ public static class LoginEnvironmentRepair
 			Step("[修复] 已备份设备状态 " + backedUp + " 项 → " + backupDir);
 
 			// 2) 重置指纹：备份成功的文件才删；备份失败的文件保留，避免不可回滚
+			// 「只清会话」方式跳过此步，保留设备身份，仅重建会话缓存。
 			int resetKeys = 0;
-			foreach (string key in DeviceKeys)
+			if (resetFingerprint)
 			{
-				if (skipped.Contains(key, StringComparer.OrdinalIgnoreCase))
+				foreach (string key in DeviceKeys)
 				{
-					continue;
+					if (skipped.Contains(key, StringComparer.OrdinalIgnoreCase))
+					{
+						continue;
+					}
+					SecureStore.Delete(key);
+					resetKeys++;
 				}
-				SecureStore.Delete(key);
-				resetKeys++;
+				Step("[修复] 已重置 " + resetKeys + " 项设备指纹（设备号 / udid / mac / disk），下次登录重新上报干净指纹");
 			}
-			Step("[修复] 已重置 " + resetKeys + " 项设备指纹（设备号 / udid / mac / disk），下次登录重新上报干净指纹");
+			else
+			{
+				Step("[保活] 保留设备指纹不变，仅重建会话缓存（对齐沙盒的会话隔离）");
+			}
 
 			// 3) 清理旧会话材料：账号库没备份成功时不写账号库，避免旧会话不可回滚地丢失
 			bool canClearSessions = clearSessions && accountsBackupOk;
@@ -142,9 +167,10 @@ public static class LoginEnvironmentRepair
 
 			result.Ok = skipped.Count == 0;
 			result.Message = (result.Ok ? "登录环境已重置" : "登录环境已部分重置")
-				+ "：设备指纹已重新生成，旧会话"
+				+ (resetFingerprint ? "：设备指纹已重新生成" : "：设备指纹保持不变")
+				+ "，旧会话"
 				+ (canClearSessions ? ("已清理 " + result.ClearedAccounts + " 个账号") : "未清理（账号库备份失败）")
-				+ "。请重新登录账号；若仍提示「登录环境异常 / code=32」，说明是网络出口被风控，请关闭加速器/VPN 或更换网络后重试。";
+				+ "。请重新登录账号；若仍提示「登录环境异常 / code=32」，说明是当前登录节点或网络出口被风控，可在账号绑定页切换「登录节点」后再试。";
 			if (skipped.Count > 0)
 			{
 				result.Message += "。以下项目因备份失败已跳过：" + string.Join("、", skipped);
