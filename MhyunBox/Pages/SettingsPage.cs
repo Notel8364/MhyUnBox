@@ -174,6 +174,8 @@ public sealed partial class SettingsPage : Page
 
 	private TextBlock? _versionFooterText;
 
+	private KeepAlivePanel? _keepAlivePanel;
+
 	private ToggleSwitch? _settingsDebugSwitch;
 
 	private ToggleSwitch? _simpleModeSwitch;
@@ -355,10 +357,13 @@ public sealed partial class SettingsPage : Page
 					Opacity = (SettingsManager.Instance.DebugMode ? 1.0 : 0.4)
 				};
 				ToolTipService.SetToolTip(_exportLogButton, "把最近 3 天日志（含布吉岛代理 payload 日志）打包成 zip 保存到桌面，反馈问题时直接发送。需先开启调试模式。");
-				_exportLogButton.Click += ExportLog_Click;
-				SettingsRoot.Children.Add(_exportLogButton);
-				// 当前版本：最底部
-				_versionFooterText = new TextBlock
+			_exportLogButton.Click += ExportLog_Click;
+			SettingsRoot.Children.Add(_exportLogButton);
+			// 脱维护保活（第二种方式）：从账号绑定页迁来（2026-12-07），放在版本页脚之前。
+			_keepAlivePanel = new KeepAlivePanel();
+			SettingsRoot.Children.Add(_keepAlivePanel);
+			// 当前版本：最底部
+			_versionFooterText = new TextBlock
 				{
 					Text = "当前版本 " + AppVersion.Display,
 					FontSize = 12.0,
