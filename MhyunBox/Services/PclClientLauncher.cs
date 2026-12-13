@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -251,8 +251,9 @@ public static class PclClientLauncher
 		}
 	}
 
-	public static OfficialClientLaunchResult Launch(PclClientInfo info, string targetHost, int targetPort, string loginName, string uuid, long uid, string? javaHome = null, bool consoleJava = false, string? memoryArg = null, string? extraJvmArgs = null)
+	public static OfficialClientLaunchResult Launch(PclClientInfo info, string targetHost, int targetPort, string loginName, string uuid, long uid, string? javaHome = null, bool consoleJava = false, string? memoryArg = null, string? extraJvmArgs = null, int launcherPort = 0, string? token = null)
 	{
+		bool bjdMode = launcherPort > 0;
 		OfficialClientLaunchResult result = new OfficialClientLaunchResult
 		{
 			Root = info.McRoot
@@ -402,7 +403,10 @@ public static class PclClientLauncher
 				["auth_xuid"] = "",
 				["clientid"] = "",
 				["user_type"] = "legacy",
-				["user_properties"] = "{}",
+				// 2026-12-13：布吉岛时 user_properties 带 uid/gameid/launcherport（对齐官方启动器）。
+				["user_properties"] = bjdMode
+					? "{\"uid\":[" + uid + ",0],\"gameid\":[1,0],\"launcherport\":[" + launcherPort + ",0]}"
+					: "{}",
 				["version_name"] = QuoteArg(info.VersionName),
 				["version_type"] = "MhyunBox",
 				["assets_index_name"] = assetsIndex,
@@ -434,6 +438,19 @@ public static class PclClientLauncher
 				"-XX:MaxGCPauseMillis=40",
 				"-XX:G1HeapRegionSize=16M",
 				"-Djava.library.path=\"" + nativesDir + "\"",
+				// 2026-12-13 恢复 12/8 布吉岛修复：launcherPort>0（布吉岛 1.21.11）时注入
+				// 假启动器控制端口/网易身份/native SDK runtime/主 jar 校验等必需参数——
+				// 缺失即 mod 连不上假启动器、reviewName 断连、preInit C++ 异常。
+				(bjdMode
+					? "-DlauncherControlPort=\"" + launcherPort + "\""
+						+ " -DlauncherGameId=4661334467366178884"
+						+ " -DuserId=\"" + uid + "\""
+						+ " -DToken=\"" + (string.IsNullOrWhiteSpace(token) ? new string('0', 64) : token) + "\""
+						+ " -DServer=RELEASE"
+						+ " -Druntime_path=\"" + Path.Combine(nativesDir, "runtime") + "\""
+						+ " -Dminecraft.client.jar=\"" + clientJar + "\""
+						+ " -DlibraryDirectory=\"" + Path.Combine(info.McRoot, "libraries") + "\""
+					: ""),
 				"-Dfml.ignoreInvalidMinecraftCertificates=true",
 				"-Dfml.ignorePatchDiscrepancies=true",
 				"-Dlog4j2.formatMsgNoLookups=true",
@@ -451,7 +468,9 @@ public static class PclClientLauncher
 			{
 				FileName = javaExe,
 				Arguments = fullArgs,
-				WorkingDirectory = info.WorkingDir,
+				// 2026-12-13 恢复 12/8 修复：布吉岛时 cwd 对齐官方客户端（.minecraft 根），
+				// SDK native 按 cwd 读资源；--gameDir 已是绝对路径不受影响。
+				WorkingDirectory = bjdMode ? info.McRoot : info.WorkingDir,
 				UseShellExecute = false,
 				CreateNoWindow = false
 			};

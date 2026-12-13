@@ -909,7 +909,7 @@ public partial class App : Application, IXamlMetadataProvider
 				int launcherPort = 0;
 				if (fakeProxyPort > 0)
 				{
-					FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", fakeProxyPort, "MhyunBox");
+					FakeLauncherService fake = FakeLauncherService.Start(9876, "127.0.0.1", fakeProxyPort, "MhyunBox");
 					gameType = 2;
 					launcherPort = fake.Port;
 					LogHelper.Log("[假启动器] 已启动，端口 " + fake.Port + "，房间指向 127.0.0.1:" + fakeProxyPort + "，GameType=2");

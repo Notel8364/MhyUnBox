@@ -1800,7 +1800,7 @@ public sealed partial class RoleLauncherPanel
 					return result;
 				}
 				ResolveBindingRole(proxyPort, out var bindingRole, out var bindingUid, out var accountIndex2);
-				FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", proxyPort, preset.Name);
+				FakeLauncherService fake = FakeLauncherService.Start(9876, "127.0.0.1", proxyPort, preset.Name);
 				result = OfficialClientLauncher.Launch(proxyPort, (bindingRole.Length == 0) ? null : bindingRole, accountIndex2, (launchRoot.Length == 0) ? null : launchRoot, consoleJava: false, null, 2, fake.Port, bindingUid, null, (javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm);
 				if (!result.Ok)
 				{
@@ -1900,7 +1900,7 @@ public sealed partial class RoleLauncherPanel
 					return;
 				}
 				ResolveBindingRole(proxyPort, out var roleName, out var uid, out var accountIndex);
-				FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", proxyPort, preset.Name);
+				FakeLauncherService fake = FakeLauncherService.Start(9876, "127.0.0.1", proxyPort, preset.Name);
 				SetNotice("正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort + (bjdShared ? " · 布吉岛 A/B 会话共享" : "") + "）…", 8);
 				OfficialClientLaunchResult r = await Task.Run(() => OfficialClientLauncher.Launch(proxyPort, (roleName.Length == 0) ? null : roleName, accountIndex, (launchRoot.Length == 0) ? null : launchRoot, consoleJava: false, null, 2, fake.Port, uid, null, (javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm));
 				if (!r.Ok)

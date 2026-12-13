@@ -1840,7 +1840,9 @@ public sealed partial class InstancesViewPage : Page
 				{
 					stopped = ProxyCaptureService.DropNexusSessions(e.ListenPort, botUser) > 0;
 				}
-				if ((!stopped & releaseForRestart) && ProxyCaptureService.StopBindingForRole(e.ListenPort, botUser))
+				// 2026-12-13 恢复 12/8 修复：停止兜底不限重启路径——复用侧按同角色放行，
+				// 停止侧也必须同语义，否则 binding tag 非 nexus- 时点停止永远 stopped=False。
+				if (!stopped && ProxyCaptureService.StopBindingForRole(e.ListenPort, botUser))
 				{
 					stopped = true;
 					LogHelper.Log("[实例多开] 重启前释放端口 " + e.ListenPort + " 上的占位代理（角色 " + botUser + "）");

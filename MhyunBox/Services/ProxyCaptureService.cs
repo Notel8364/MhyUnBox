@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -1816,7 +1816,8 @@ public static class ProxyCaptureService
 				}
 				statusPing = handshakeNextState == 1;
 			}
-			if ((!IsNormalMode & statusPing) && IsProtectedTarget(targetHost, targetPort))
+			// 2026-12-13 恢复 12/8 修复：status ping 一律本地应答（MhyCPTD 2 秒扫描的探测面归零）。
+			if (statusPing && IsProtectedTarget(targetHost, targetPort))
 			{
 				await AnswerStatusLocallyAsync(client, handshake, targetHost, targetPort, sessionLabel, acceptCt);
 				return;
@@ -1930,6 +1931,21 @@ public static class ProxyCaptureService
 			if (session.ListenPort > 0)
 			{
 				LogHelper.Log("[代理画面] " + sessionLabel + " 本地通道 127.0.0.1:" + session.ListenPort + " 已建立（协议=" + clientProtocol + "），开始监听游戏画面 / 聊天 / 玩家出入数据");
+			}
+			// 2026-12-13 恢复 12/8 修复：机器人代理会话锁——同一监听端口只保留一个活跃会话，
+			// 新连接挤掉僵死旧会话，保证"游戏重连 -> 重新认证 -> 恢复进服"的自愈闭环。
+			if (session.ListenPort > 0)
+			{
+				var stale = Active.Values
+					.Where(x => x.ListenPort == session.ListenPort && !ReferenceEquals(x, session))
+					.ToList();
+				foreach (ActiveSession old in stale)
+				{
+					LogHelper.Log("[代理抓取] " + sessionLabel + " 会话锁：端口 " + session.ListenPort
+						+ " 上的旧会话 " + old.SessionLabel + " 已被新连接挤掉");
+					try { old.Client?.Close(); } catch { }
+					try { old.Upstream?.Close(); } catch { }
+				}
 			}
 			Active[id] = session;
 			if (handshake != null)
@@ -2648,12 +2664,19 @@ public static class ProxyCaptureService
 
 	private static byte[] BuildForwardHandshake(byte[] handshake, string targetHost, int targetPort, string label)
 	{
-		if (TryParseHandshake(handshake, out var host, out var port) && (port != targetPort || !string.Equals(host, targetHost, StringComparison.OrdinalIgnoreCase)))
+		// 2026-12-13 恢复 12/8 修复：三态观测日志（改写/无需改写/解析失败），host 伪装链路可观测。
+		if (TryParseHandshake(handshake, out var host, out var port))
 		{
-			byte[] payload = RewriteHandshakeHost(handshake, targetHost, targetPort);
-			LogHelper.Log($"[代理抓取] {label} 握手地址改写 {host}:{port} -> {targetHost}:{targetPort}（保留 FML 标识）");
-			return BuildPacket(payload);
+			if (port != targetPort || !string.Equals(host, targetHost, StringComparison.OrdinalIgnoreCase))
+			{
+				byte[] payload = RewriteHandshakeHost(handshake, targetHost, targetPort);
+				LogHelper.Log($"[代理抓取] {label} 握手地址改写 {host}:{port} -> {targetHost}:{targetPort}（保留 FML 标识）");
+				return BuildPacket(payload);
+			}
+			LogHelper.Log($"[代理抓取] {label} 握手地址无需改写（host={host}:{port}）");
+			return BuildPacket(handshake);
 		}
+		LogHelper.Log($"[代理抓取] {label} 握手解析失败（{handshake?.Length ?? 0}B），原样转发");
 		return BuildPacket(handshake);
 	}
 
@@ -2893,7 +2916,8 @@ public static class ProxyCaptureService
 				return false;
 			}
 			protocolVersion = NetShared.ReadVarInt(packet, ref pos);
-			nextState = NetShared.ReadVarInt(packet, ref pos);
+			// 2026-12-13 恢复 12/8 修复：MC 握手字段顺序为 protocol -> host(String) -> port(ushort)
+			// -> nextState。错序会导致握手解析失败、host 伪装失效、群组服按空 host 路由进 fallback。
 			host = NetShared.ReadString(packet, ref pos);
 			int num = host.IndexOf('\0');
 			if (num >= 0)
@@ -2905,6 +2929,8 @@ public static class ProxyCaptureService
 				return false;
 			}
 			port = (packet[pos] << 8) | packet[pos + 1];
+			pos += 2;
+			nextState = NetShared.ReadVarInt(packet, ref pos);
 			return true;
 		}
 		catch
