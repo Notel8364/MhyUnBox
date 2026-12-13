@@ -5,31 +5,31 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using MhyunBox.Services;
 using MhyunBox.Settings;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using WinRT;
 using WinRT.Interop;
+using WinRT.MhyunBoxVtableClasses;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 
 namespace MhyunBox.Pages;
 
-public sealed partial class ToolsPage : Page
+[WinRTRuntimeClassName("Microsoft.UI.Xaml.IUIElementOverrides")]
+public sealed partial class ToolsPage : Page, IComponentConnector
 {
 	private const string HiBitLocalPath = "F:\\Notel文件\\Fixtools\\HiBitUninstaller_87005\\HiBitUninstaller-Portable.exe";
 
 	private const int MaxLogChars = 24000;
 
-	// 卡片显示顺序（值为 ToolCardGrid.Children 的索引）：
-	// 2=恶意木马与威胁清理（扫描/应急，通栏置顶）、7=在线查杀与扫描工具折叠分区（通栏，紧随其后）、
-	// 1=电脑布防、6=自启动工具、0=安全防护工具下载、3=卸载工具、4=其他常用工具下载、5=硬件驱动下载。
 	private static readonly int[] DisplayOrder = new int[8] { 2, 7, 1, 6, 0, 3, 4, 5 };
 
 	private bool _killBusy;
@@ -46,8 +46,6 @@ public sealed partial class ToolsPage : Page
 
 	private bool _miningIsolationBusy;
 
-	// 四张「在线工具」动态卡片（在线查杀 / 在线沙箱 / 开源工具 / 超级工具箱），
-	// 由 BuildOnlineToolsSection 收进一个可折叠分区。
 	private Border? _onlineScannerCard;
 
 	private Border? _onlineSandboxCard;
@@ -115,6 +113,30 @@ public sealed partial class ToolsPage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private bool _contentLoaded;
 
+	private Button? _dragonTrimButton;
+
+	private Button? _dragonMergeButton;
+
+	private Button? _evoScanButton;
+
+	private Button? _guardOnButton;
+
+	private Button? _guardOffButton;
+
+	private Button? _emergencyStopButton;
+
+	private Button? _emergencyStandardButton;
+
+	private Button? _emergencyDeepButton;
+
+	private Button? _emergencyRestoreButton;
+
+	private Button? _threatRestoreButton;
+
+	private bool _parentDependentInitDone;
+
+	private bool _scanSectionExpanded;
+
 	public ToolsPage()
 	{
 		InitializeComponent();
@@ -123,20 +145,18 @@ public sealed partial class ToolsPage : Page
 		AddOpenSourceToolCard();
 		AddSuperToolkitCard();
 		BuildOnlineToolsSection();
-		base.Unloaded += delegate
+		Unloaded += delegate
 		{
 			DefenseService.Instance.FileModified -= OnHoneyPotTouched;
 			DefenseService.Instance.TamperDetected -= OnTamperDetected;
 		};
-		base.Loaded += delegate
+		Loaded += delegate
 		{
 			DefenseService.Instance.FileModified += OnHoneyPotTouched;
 			DefenseService.Instance.TamperDetected += OnTamperDetected;
-			// 依赖父级的初始化必须推迟到 Loaded：构造阶段 XAML 字段虽已连接，但元素尚未挂上父级
-			// （SilverFoxScanButton.Parent == null），在构造函数里按 Parent 插入按钮/进度条会全部静默失败。
 			EnsureParentDependentInit();
-			RelayoutTools(base.ActualWidth);
-			base.DispatcherQueue.TryEnqueue(delegate
+			RelayoutTools(ActualWidth);
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				RefreshDefenseUi();
 				LoadGuardAlerts();
@@ -159,7 +179,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "一键杀毒扫描（主力·发现威胁自动联动清理）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				button.Click += AntivirusScan_Click;
 				_antivirusScanButton = button;
@@ -167,7 +187,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "360 系统急救箱（SuperKiller）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				button2.Click += RescueKit_Click;
 				_rescueKitButton = button2;
@@ -182,10 +202,6 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	private Button? _dragonTrimButton;
-
-	private Button? _dragonMergeButton;
-
 	private void AddDragonCoreButtons()
 	{
 		try
@@ -196,7 +212,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "DragonCore 裁剪增量包（元素之诗服务器官方资源包：对比两个大体积文件夹 基准包 vs 最新包 → 产出小体积增量 zip）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				button.Click += DragonCoreTrim_Click;
 				_dragonTrimButton = button;
@@ -204,7 +220,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "DragonCore 合并增量包（选小体积增量 zip → 解压覆盖进本地的元素之诗服务器官方资源包）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				button2.Click += DragonCoreMerge_Click;
 				_dragonMergeButton = button2;
@@ -221,45 +237,47 @@ public sealed partial class ToolsPage : Page
 
 	private async void DragonCoreTrim_Click(object sender, RoutedEventArgs e)
 	{
-		if (DragonCoreTrimDialogs.Busy || _dragonTrimButton == null || _dragonTrimButton.IsEnabled == false)
+		if (DragonCoreTrimDialogs.Busy || _dragonTrimButton == null || !_dragonTrimButton.IsEnabled)
 		{
 			return;
 		}
-		SetDragonCoreBusy(true);
+		SetDragonCoreBusy(busy: true);
 		try
 		{
 			await DragonCoreTrimDialogs.ShowTrimFlowAsync(XamlRoot);
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "DragonCore 裁剪流程异常");
-			MainWindow.Instance?.ShowToast("裁剪流程异常：" + ex.Message, false);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "DragonCore 裁剪流程异常");
+			MainWindow.Instance?.ShowToast("裁剪流程异常：" + ex2.Message, false);
 		}
 		finally
 		{
-			SetDragonCoreBusy(false);
+			SetDragonCoreBusy(busy: false);
 		}
 	}
 
 	private async void DragonCoreMerge_Click(object sender, RoutedEventArgs e)
 	{
-		if (DragonCoreTrimDialogs.Busy || _dragonMergeButton == null || _dragonMergeButton.IsEnabled == false)
+		if (DragonCoreTrimDialogs.Busy || _dragonMergeButton == null || !_dragonMergeButton.IsEnabled)
 		{
 			return;
 		}
-		SetDragonCoreBusy(true);
+		SetDragonCoreBusy(busy: true);
 		try
 		{
 			await DragonCoreTrimDialogs.ShowMergeFlowAsync(XamlRoot);
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "DragonCore 合并流程异常");
-			MainWindow.Instance?.ShowToast("合并流程异常：" + ex.Message, false);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "DragonCore 合并流程异常");
+			MainWindow.Instance?.ShowToast("合并流程异常：" + ex2.Message, false);
 		}
 		finally
 		{
-			SetDragonCoreBusy(false);
+			SetDragonCoreBusy(busy: false);
 		}
 	}
 
@@ -275,36 +293,31 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	// TRAE 推荐在线查杀与排查工具卡片（插入到「安全防护工具下载」之后）
 	private void AddOnlineScannerCard()
 	{
 		try
 		{
-		Border card = new Border();
-		card.BorderThickness = new Thickness(1.0);
-		card.CornerRadius = new CornerRadius(12.0);
-		card.Padding = new Thickness(20.0);
-		// 主题切换时（即使页面实例被复用未重建）也自行刷新配色，避免深色下仍是白卡。
-		// 注意：不能对 Border 设置 TextElement.Foreground（那是 TextElement 拥有的附加属性，
-		// 在 Border 上走原生 ABI SetValue 会触发 AccessViolation 导致进程直接崩溃）。
-		// 文本前景统一交给 ApplyCardTheme 对卡片内的 TextBlock 设置。
-		card.ActualThemeChanged += (s, e) =>
-		{
-			if (s is Border b)
+			Border card = new Border();
+			card.BorderThickness = new Thickness(1.0);
+			card.CornerRadius = new CornerRadius(12.0);
+			card.Padding = new Thickness(20.0);
+			card.ActualThemeChanged += (FrameworkElement s, object e) =>
 			{
-				ApplyCardTheme(b);
-			}
-		};
+				if (s is Border card2)
+				{
+					ApplyCardTheme(card2);
+				}
+			};
 			card.Margin = new Thickness(0.0, 12.0, 0.0, 0.0);
 			StackPanel body = new StackPanel
 			{
-				Spacing = 10
+				Spacing = 10.0
 			};
 			body.Children.Add(new TextBlock
 			{
 				Text = "在线查杀与排查工具（TRAE 推荐）",
 				FontSize = 13.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+				FontWeight = FontWeights.SemiBold,
 				Opacity = 0.8
 			});
 			body.Children.Add(new TextBlock
@@ -341,10 +354,10 @@ public sealed partial class ToolsPage : Page
 			grid.Children.Add(left);
 			grid.Children.Add(right);
 			body.Children.Add(grid);
-		card.Child = body;
-		ApplyCardTheme(card);
-		ToolCardGrid.Children.Add(card);
-		_onlineScannerCard = card;
+			card.Child = body;
+			ApplyCardTheme(card);
+			ToolCardGrid.Children.Add(card);
+			_onlineScannerCard = card;
 		}
 		catch (Exception ex)
 		{
@@ -367,34 +380,31 @@ public sealed partial class ToolsPage : Page
 		panel.Children.Add(button);
 	}
 
-	// 在线扫描与行为分析沙箱卡片（插入到「在线查杀与排查工具」之后）
 	private void AddOnlineSandboxCard()
 	{
 		try
 		{
-		Border card = new Border();
-		card.BorderThickness = new Thickness(1.0);
-		card.CornerRadius = new CornerRadius(12.0);
-		card.Padding = new Thickness(20.0);
-		// 主题切换时（即使页面实例被复用未重建）也自行刷新配色，避免深色下仍是白卡。
-		// 文本前景统一交给 ApplyCardTheme 对卡片内的 TextBlock 设置（不应对 Border 设 TextElement.Foreground）。
-		card.ActualThemeChanged += (s, e) =>
-		{
-			if (s is Border b)
+			Border card = new Border();
+			card.BorderThickness = new Thickness(1.0);
+			card.CornerRadius = new CornerRadius(12.0);
+			card.Padding = new Thickness(20.0);
+			card.ActualThemeChanged += (FrameworkElement s, object e) =>
 			{
-				ApplyCardTheme(b);
-			}
-		};
+				if (s is Border card2)
+				{
+					ApplyCardTheme(card2);
+				}
+			};
 			card.Margin = new Thickness(0.0, 12.0, 0.0, 0.0);
 			StackPanel body = new StackPanel
 			{
-				Spacing = 10
+				Spacing = 10.0
 			};
 			body.Children.Add(new TextBlock
 			{
 				Text = "在线扫描与行为分析沙箱",
 				FontSize = 13.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+				FontWeight = FontWeights.SemiBold,
 				Opacity = 0.8
 			});
 			body.Children.Add(new TextBlock
@@ -429,10 +439,10 @@ public sealed partial class ToolsPage : Page
 			grid.Children.Add(left);
 			grid.Children.Add(right);
 			body.Children.Add(grid);
-		card.Child = body;
-		ApplyCardTheme(card);
-		ToolCardGrid.Children.Add(card);
-		_onlineSandboxCard = card;
+			card.Child = body;
+			ApplyCardTheme(card);
+			ToolCardGrid.Children.Add(card);
+			_onlineSandboxCard = card;
 		}
 		catch (Exception ex)
 		{
@@ -440,34 +450,31 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	// 开源 / GitHub 安全工具卡片（免费、可携带、杀软被禁用时的最后手段）
 	private void AddOpenSourceToolCard()
 	{
 		try
 		{
-		Border card = new Border();
-		card.BorderThickness = new Thickness(1.0);
-		card.CornerRadius = new CornerRadius(12.0);
-		card.Padding = new Thickness(20.0);
-		// 主题切换时（即使页面实例被复用未重建）也自行刷新配色，避免深色下仍是白卡。
-		// 文本前景统一交给 ApplyCardTheme 对卡片内的 TextBlock 设置（不应对 Border 设 TextElement.Foreground）。
-		card.ActualThemeChanged += (s, e) =>
-		{
-			if (s is Border b)
+			Border card = new Border();
+			card.BorderThickness = new Thickness(1.0);
+			card.CornerRadius = new CornerRadius(12.0);
+			card.Padding = new Thickness(20.0);
+			card.ActualThemeChanged += (FrameworkElement s, object e) =>
 			{
-				ApplyCardTheme(b);
-			}
-		};
+				if (s is Border card2)
+				{
+					ApplyCardTheme(card2);
+				}
+			};
 			card.Margin = new Thickness(0.0, 12.0, 0.0, 0.0);
 			StackPanel body = new StackPanel
 			{
-				Spacing = 10
+				Spacing = 10.0
 			};
 			body.Children.Add(new TextBlock
 			{
 				Text = "开源 / GitHub 安全工具（免费 · 可携带）",
 				FontSize = 13.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+				FontWeight = FontWeights.SemiBold,
 				Opacity = 0.8
 			});
 			body.Children.Add(new TextBlock
@@ -508,33 +515,16 @@ public sealed partial class ToolsPage : Page
 			grid.Children.Add(left);
 			grid.Children.Add(right);
 			body.Children.Add(grid);
-		card.Child = body;
-		ApplyCardTheme(card);
-		ToolCardGrid.Children.Add(card);
-		_openSourceCard = card;
+			card.Child = body;
+			ApplyCardTheme(card);
+			ToolCardGrid.Children.Add(card);
+			_openSourceCard = card;
 		}
 		catch (Exception ex)
 		{
 			LogHelper.LogError(ex, "初始化开源安全工具卡片失败");
 		}
 	}
-
-	// 下一代威胁检测与命令守卫按钮（插入到「恶意木马与威胁清理」卡片）
-	private Button? _evoScanButton;
-
-	private Button? _guardOnButton;
-
-	private Button? _guardOffButton;
-
-	private Button? _emergencyStopButton;
-
-	private Button? _emergencyStandardButton;
-
-	private Button? _emergencyDeepButton;
-
-	private Button? _emergencyRestoreButton;
-
-	private Button? _threatRestoreButton;
 
 	private void AddEvolutionGuardButtons()
 	{
@@ -546,7 +536,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "下一代威胁扫描（LOLBins/进程伪装/WMI 订阅/BYOVD 驱动）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				button.Click += EvoScan_Click;
 				_evoScanButton = button;
@@ -554,7 +544,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "异常命令监控 - 开启（检测到危险指令即置顶弹窗并击杀）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				button2.Click += CommandGuardOn_Click;
 				_guardOnButton = button2;
@@ -562,7 +552,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "异常命令监控 - 关闭",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				button3.Click += CommandGuardOff_Click;
 				_guardOffButton = button3;
@@ -570,13 +560,11 @@ public sealed partial class ToolsPage : Page
 				panel.Children.Insert(index, button);
 				panel.Children.Insert(index + 1, button2);
 				panel.Children.Insert(index + 2, button3);
-
-				// 应急响应（病毒泛滥/被入侵/未装防护软件时的一键止血）
 				Button stopBtn = new Button
 				{
-					Content = "🚨 一键应急止血（断网 + 强杀可疑进程 + 冻结自启动）",
+					Content = "\ud83d\udea8 一键应急止血（断网 + 强杀可疑进程 + 冻结自启动）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				stopBtn.Click += EmergencyStop_Click;
 				_emergencyStopButton = stopBtn;
@@ -584,7 +572,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "应急响应 - 标准（止血 + 全项威胁扫描）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				stdBtn.Click += EmergencyStandard_Click;
 				_emergencyStandardButton = stdBtn;
@@ -592,7 +580,7 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "应急响应 - 深度（+ 投放目录排查 + 取证打包）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
 				deepBtn.Click += EmergencyDeep_Click;
 				_emergencyDeepButton = deepBtn;
@@ -600,24 +588,23 @@ public sealed partial class ToolsPage : Page
 				{
 					Content = "应急恢复（恢复网络与启动项，停止守护）",
 					HorizontalAlignment = HorizontalAlignment.Stretch,
-					MinHeight = 40
+					MinHeight = 40.0
 				};
-			restoreBtn.Click += EmergencyRestore_Click;
-			_emergencyRestoreButton = restoreBtn;
-			// 威胁清理自身的还原入口：与「应急恢复」是两套状态，不能互相替代
-			Button threatRestoreBtn = new Button
-			{
-				Content = "威胁清理还原（回滚最近一次清理的备份）",
-				HorizontalAlignment = HorizontalAlignment.Stretch,
-				MinHeight = 40
-			};
-			threatRestoreBtn.Click += ThreatRestore_Click;
-			_threatRestoreButton = threatRestoreBtn;
-			panel.Children.Insert(index + 3, stopBtn);
-			panel.Children.Insert(index + 4, stdBtn);
-			panel.Children.Insert(index + 5, deepBtn);
-			panel.Children.Insert(index + 6, restoreBtn);
-			panel.Children.Insert(index + 7, threatRestoreBtn);
+				restoreBtn.Click += EmergencyRestore_Click;
+				_emergencyRestoreButton = restoreBtn;
+				Button threatRestoreBtn = new Button
+				{
+					Content = "威胁清理还原（回滚最近一次清理的备份）",
+					HorizontalAlignment = HorizontalAlignment.Stretch,
+					MinHeight = 40.0
+				};
+				threatRestoreBtn.Click += ThreatRestore_Click;
+				_threatRestoreButton = threatRestoreBtn;
+				panel.Children.Insert(index + 3, stopBtn);
+				panel.Children.Insert(index + 4, stdBtn);
+				panel.Children.Insert(index + 5, deepBtn);
+				panel.Children.Insert(index + 6, restoreBtn);
+				panel.Children.Insert(index + 7, threatRestoreBtn);
 			}
 		}
 		catch (Exception ex)
@@ -626,29 +613,19 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	// 依赖父级的初始化统一推迟到页面 Loaded 后执行。
-	// 背景：本工程 XAML 走预编译 .xbf，InitializeComponent 只连接字段；构造阶段元素虽已实例化
-	// 但尚未挂上父级（SilverFoxScanButton.Parent == null），原作者按 Parent 插入按钮的代码
-	// （一键杀毒/急救箱/DragonCore/下一代扫描/命令守卫/应急响应/扫描进度条）在构造函数里会全部
-	// 静默失败——按钮与进度条从来不会出现。改为 Loaded 后执行一次（页面实例复用/主题重建均有守卫）。
-	private bool _parentDependentInitDone;
-
 	private void EnsureParentDependentInit()
 	{
-		if (_parentDependentInitDone)
+		if (!_parentDependentInitDone)
 		{
-			return;
+			_parentDependentInitDone = true;
+			AddAntivirusButtons();
+			AddDragonCoreButtons();
+			EnsureScanProgressBar();
+			AddEvolutionGuardButtons();
+			BuildScanToolSections();
 		}
-		_parentDependentInitDone = true;
-		AddAntivirusButtons();
-		AddDragonCoreButtons();
-		EnsureScanProgressBar();
-		AddEvolutionGuardButtons();
-		BuildScanToolSections();
 	}
 
-	// 在线查杀/在线沙箱/开源工具/超级工具箱四张动态卡片 → 收进一个可折叠分区（默认收起），
-	// 作为一张通栏卡片插到 ToolCardGrid 末尾（DisplayOrder 第 2 位，宽屏通栏、窄屏第二张）。
 	private void BuildOnlineToolsSection()
 	{
 		try
@@ -691,22 +668,22 @@ public sealed partial class ToolsPage : Page
 				MinHeight = 46.0,
 				Padding = new Thickness(16.0, 0.0, 16.0, 0.0),
 				FontSize = 14.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+				FontWeight = FontWeights.SemiBold
 			};
 			StackPanel content = new StackPanel
 			{
 				Visibility = Visibility.Collapsed
 			};
-			foreach (Border card in cards)
+			foreach (Border card2 in cards)
 			{
-				card.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
-				content.Children.Add(card);
+				card2.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
+				content.Children.Add(card2);
 			}
 			header.Click += delegate
 			{
-				bool expanded = content.Visibility == Visibility.Collapsed;
-				content.Visibility = (expanded ? Visibility.Visible : Visibility.Collapsed);
-				header.Content = (expanded ? "▼  " : "▶  ") + "在线查杀与扫描工具（" + totalTools + " 项，" + (expanded ? "点击收起" : "点击展开") + "）";
+				bool flag = content.Visibility == Visibility.Collapsed;
+				content.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
+				header.Content = (flag ? "▼  " : "▶  ") + "在线查杀与扫描工具（" + totalTools + " 项，" + (flag ? "点击收起" : "点击展开") + "）";
 			};
 			StackPanel container = new StackPanel
 			{
@@ -725,7 +702,7 @@ public sealed partial class ToolsPage : Page
 	private static int CountButtonsInPanel(Panel panel)
 	{
 		int num = 0;
-		foreach (var child in panel.Children)
+		foreach (UIElement child in panel.Children)
 		{
 			if (child is Button)
 			{
@@ -739,33 +716,24 @@ public sealed partial class ToolsPage : Page
 		return num;
 	}
 
-	// 扫描与应急工具折叠分区：
-	// 「恶意木马与威胁清理」卡片里代码后置动态插入的按钮（一键杀毒/急救箱/DragonCore/下一代扫描/
-	// 命令守卫/应急响应共 11 项）原先因构造阶段元素未挂父级（Parent == null）而全部静默失败、
-	// 从未显示；现改为 Loaded 后插入，并按功能分组、各组带小标题，收进一个可折叠分区（默认收起）。
-	// XAML 原有的 4 个主按钮（火绒专杀/威胁清理/仅扫描/HEU）保持可见，主要入口不折叠；
-	// 扫描进度条与实时日志保留在折叠区外面，折叠状态下也能看到扫描进度。
-	private bool _scanSectionExpanded;
-
 	private void BuildScanToolSections()
 	{
 		try
 		{
-			if (SilverFoxScanButton?.Parent is not StackPanel panel)
+			if (!(SilverFoxScanButton?.Parent is StackPanel panel))
 			{
 				return;
 			}
-			// 只收纳代码后置动态插入的按钮；XAML 原有的 4 个主按钮保持可见
-			Button? heuButton = FindButtonByContent(panel, "HEU KMS");
-			List<(string Title, List<Button> Buttons)> groups = new List<(string, List<Button>)>();
+			Button heuButton = FindButtonByContent(panel, "HEU KMS");
+			List<(string, List<Button>)> groups = new List<(string, List<Button>)>();
 			groups.Add(MakeToolGroup("威胁扫描与清理", _antivirusScanButton, _rescueKitButton, _evoScanButton));
 			groups.Add(MakeToolGroup("应急响应（被入侵 / 病毒泛滥时一键止血）", _emergencyStopButton, _emergencyStandardButton, _emergencyDeepButton, _emergencyRestoreButton));
 			groups.Add(MakeToolGroup("异常命令监控", _guardOnButton, _guardOffButton));
 			groups.Add(MakeToolGroup("其他工具", _dragonTrimButton, _dragonMergeButton));
 			int total = 0;
-			foreach (var group in groups)
+			foreach (var item in groups)
 			{
-				foreach (Button button in group.Buttons)
+				foreach (Button button in item.Item2)
 				{
 					panel.Children.Remove(button);
 					total++;
@@ -783,7 +751,7 @@ public sealed partial class ToolsPage : Page
 				MinHeight = 44.0,
 				Padding = new Thickness(14.0, 0.0, 14.0, 0.0),
 				FontSize = 13.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+				FontWeight = FontWeights.SemiBold
 			};
 			StackPanel content = new StackPanel
 			{
@@ -793,21 +761,21 @@ public sealed partial class ToolsPage : Page
 			};
 			foreach (var group in groups)
 			{
-				if (group.Buttons.Count == 0)
+				if (group.Item2.Count == 0)
 				{
 					continue;
 				}
 				content.Children.Add(new TextBlock
 				{
-					Text = group.Title,
+					Text = group.Item1,
 					FontSize = 12.0,
-					FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+					FontWeight = FontWeights.SemiBold,
 					Opacity = 0.85,
 					Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
 				});
-				foreach (Button button in group.Buttons)
+				foreach (Button button2 in group.Item2)
 				{
-					content.Children.Add(button);
+					content.Children.Add(button2);
 				}
 			}
 			header.Click += delegate
@@ -816,7 +784,6 @@ public sealed partial class ToolsPage : Page
 				AnimateScanSection(content, _scanSectionExpanded);
 				header.Content = (_scanSectionExpanded ? "▼  " : "▶  ") + "扫描与应急工具（" + total + " 项，" + (_scanSectionExpanded ? "点击收起" : "点击展开") + "）";
 			};
-			// 插到 4 个主按钮之后、进度条/日志之前
 			int insertAt = panel.Children.Count;
 			if (heuButton != null)
 			{
@@ -835,43 +802,42 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	// 收缩栏展开/收起过渡动画：淡入淡出 + 轻微上下滑动（200ms，EaseOut）
 	private void AnimateScanSection(StackPanel content, bool expand)
 	{
 		try
 		{
 			content.Visibility = Visibility.Visible;
-			Microsoft.UI.Xaml.Media.TranslateTransform tt = content.RenderTransform as Microsoft.UI.Xaml.Media.TranslateTransform;
+			TranslateTransform tt = content.RenderTransform as TranslateTransform;
 			if (tt == null)
 			{
-				tt = new Microsoft.UI.Xaml.Media.TranslateTransform();
+				tt = new TranslateTransform();
 				content.RenderTransform = tt;
 			}
-			Microsoft.UI.Xaml.Media.Animation.Storyboard sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
-			Microsoft.UI.Xaml.Media.Animation.DoubleAnimation fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+			Storyboard sb = new Storyboard();
+			DoubleAnimation fade = new DoubleAnimation
 			{
 				From = (expand ? 0.0 : 1.0),
 				To = (expand ? 1.0 : 0.0),
-				Duration = new Microsoft.UI.Xaml.Duration(TimeSpan.FromMilliseconds(200.0)),
-				EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CircleEase
+				Duration = new Duration(TimeSpan.FromMilliseconds(200.0)),
+				EasingFunction = new CircleEase
 				{
-					EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
+					EasingMode = EasingMode.EaseOut
 				}
 			};
-			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, content);
-			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
-			Microsoft.UI.Xaml.Media.Animation.DoubleAnimation slide = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+			Storyboard.SetTarget(fade, content);
+			Storyboard.SetTargetProperty(fade, "Opacity");
+			DoubleAnimation slide = new DoubleAnimation
 			{
-				From = (expand ? -12.0 : 0.0),
-				To = (expand ? 0.0 : -8.0),
-				Duration = new Microsoft.UI.Xaml.Duration(TimeSpan.FromMilliseconds(200.0)),
-				EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CircleEase
+				From = (expand ? (-12.0) : 0.0),
+				To = (expand ? 0.0 : (-8.0)),
+				Duration = new Duration(TimeSpan.FromMilliseconds(200.0)),
+				EasingFunction = new CircleEase
 				{
-					EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
+					EasingMode = EasingMode.EaseOut
 				}
 			};
-			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(slide, content);
-			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(slide, "(UIElement.RenderTransform).(TranslateTransform.Y)");
+			Storyboard.SetTarget(slide, content);
+			Storyboard.SetTargetProperty(slide, "(UIElement.RenderTransform).(TranslateTransform.Y)");
 			sb.Children.Add(fade);
 			sb.Children.Add(slide);
 			if (!expand)
@@ -885,29 +851,28 @@ public sealed partial class ToolsPage : Page
 		}
 		catch
 		{
-			// 动画异常时退回直接显隐，不影响功能
-			content.Visibility = (expand ? Visibility.Visible : Visibility.Collapsed);
+			content.Visibility = ((!expand) ? Visibility.Collapsed : Visibility.Visible);
 		}
 	}
 
 	private static (string Title, List<Button> Buttons) MakeToolGroup(string title, params Button?[] buttons)
 	{
 		List<Button> list = new List<Button>();
-		foreach (Button? button in buttons)
+		foreach (Button button in buttons)
 		{
 			if (button != null)
 			{
 				list.Add(button);
 			}
 		}
-		return (title, list);
+		return (Title: title, Buttons: list);
 	}
 
 	private static Button? FindButtonByContent(StackPanel panel, string keyword)
 	{
 		foreach (UIElement child in panel.Children)
 		{
-			if (child is Button button && button.Content is string text && text.Contains(keyword))
+			if (child is Button { Content: string text } button && text.Contains(keyword))
 			{
 				return button;
 			}
@@ -917,18 +882,14 @@ public sealed partial class ToolsPage : Page
 
 	private async void EvoScan_Click(object sender, RoutedEventArgs e)
 	{
-		if (_killBusy)
-		{
-			return;
-		}
-		if (await new ContentDialog
+		if (!_killBusy && await new ContentDialog
 		{
 			Title = "下一代威胁扫描 (MhyUnBox)",
 			Content = "将执行下一代威胁扫描（仅检测，不修改系统）：\n1. LOLBins 滥用（powershell/mshta/rundll32/certutil 等被木马拿来用的合法程序）\n2. 进程伪装与异常亲缘（svchost 不在 System32、Office 拉起 powershell 等）\n3. WMI 持久化订阅、计划任务隐藏载荷、可疑启动项\n4. BYOVD 恶意驱动（带漏洞的第三方驱动被用来打穿内核防护）\n5. 系统 DLL 签名/注入、启动配置（bcdedit）与 hosts/DNS 劫持\n\n需要管理员权限（将弹出 UAC 授权）。是否继续？",
 			PrimaryButtonText = "开始扫描",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunEvoScanFlowAsync();
@@ -951,9 +912,9 @@ public sealed partial class ToolsPage : Page
 		KillLogBox.Text = string.Empty;
 		_antivirusThreatCount = 0;
 		AppendLog("== 开始下一代威胁扫描（仅检测，不修改系统）==");
-		Action<string> onLine = delegate(string s)
+		Action<string> onLine = (string s) =>
 		{
-			base.DispatcherQueue.TryEnqueue(delegate
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				if (s.Contains("[威胁] "))
 				{
@@ -969,8 +930,9 @@ public sealed partial class ToolsPage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "下一代威胁扫描执行失败");
-			AppendLog("【错误】" + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "下一代威胁扫描执行失败");
+			AppendLog("【错误】" + ex2.Message);
 			flag = false;
 		}
 		finally
@@ -996,8 +958,8 @@ public sealed partial class ToolsPage : Page
 			Content = "将注册开机自启的「命令守卫」计划任务（隐藏后台运行）：\n1. 实时监控全系统的进程创建与命令行\n2. 发现危险指令（加密/编码的 powershell、mshta 远程脚本、杀软对抗、删除卷影副本、高危 LOLBins 等）立即击杀进程树、隔离样本、防火墙阻断出网\n3. 同时弹出置顶警示对话框，需要你确认\n\n需要管理员权限（UAC）。监控日志会写入本机日志目录，可在「布防日志」查看告警。",
 			PrimaryButtonText = "开启监控",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunCommandGuardAsync("install");
@@ -1012,8 +974,8 @@ public sealed partial class ToolsPage : Page
 			Content = "将注销「命令守卫」计划任务并停止已在运行的监控进程。\n\n确定关闭吗？",
 			PrimaryButtonText = "关闭监控",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunCommandGuardAsync("uninstall");
@@ -1035,9 +997,9 @@ public sealed partial class ToolsPage : Page
 		try
 		{
 			AppendDefenseLog((mode == "install") ? "== 开启异常命令监控（置顶弹窗 + 自动拦截）==" : "== 关闭异常命令监控 ==");
-			await SilverFoxTool.RunCommandGuardAsync(mode, delegate(string s)
+			await SilverFoxTool.RunCommandGuardAsync(mode, (string s) =>
 			{
-				base.DispatcherQueue.TryEnqueue(delegate
+				DispatcherQueue.TryEnqueue(() =>
 				{
 					AppendDefenseLog(s);
 				});
@@ -1047,8 +1009,9 @@ public sealed partial class ToolsPage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "命令守卫执行失败");
-			AppendDefenseLog("【错误】" + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "命令守卫执行失败");
+			AppendDefenseLog("【错误】" + ex2.Message);
 		}
 		finally
 		{
@@ -1056,18 +1019,16 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	// ================= 应急响应（病毒泛滥 / 系统被入侵 / 未装防护软件） =================
-
 	private async void EmergencyStop_Click(object sender, RoutedEventArgs e)
 	{
 		if (await new ContentDialog
 		{
-			Title = "🚨 一键应急止血 (MhyUnBox)",
+			Title = "\ud83d\udea8 一键应急止血 (MhyUnBox)",
 			Content = "用于「已经中毒 / 木马正在运行 / 被入侵」的紧急场景，将立即执行：\n1. 防火墙阻断全部出站与入站（断网止血，阻止外联回传与横向扩散）\n2. 强杀全部可疑进程（随机名 / 伪装系统进程 / 诱导名 / 编码命令等），并隔离样本\n3. 冻结可疑自启动项与计划任务（之后可一键恢复）\n4. 挂载系统守护进程，防止桌面与关键服务被木马连带打崩导致系统崩溃\n\n安全说明：系统关键进程、微软签名文件、杀毒软件进程均有白名单保护，不会误杀；未安装任何杀毒软件的电脑同样可用。\n应急结束后请点「应急恢复」还原网络。需要管理员权限（UAC）。",
 			PrimaryButtonText = "立即止血",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunEmergencyFlowAsync("stop", "一键应急止血");
@@ -1082,8 +1043,8 @@ public sealed partial class ToolsPage : Page
 			Content = "在「一键止血」（断网 + 强杀 + 冻结自启动）之后追加：\n1. 全项下一代威胁扫描（LOLBins / 进程伪装 / WMI 订阅 / 计划任务 / 启动项 / BYOVD 驱动 / hosts 劫持）\n2. 若系统自带 Windows 安全中心可用，同时触发 Defender 快速扫描\n\n适合：怀疑中毒但不确定根因，想一次性查干净的场景。需要管理员权限（UAC）。",
 			PrimaryButtonText = "开始应急",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunEmergencyFlowAsync("standard", "应急响应-标准");
@@ -1098,8 +1059,8 @@ public sealed partial class ToolsPage : Page
 			Content = "在「标准」全部内容之外追加：\n1. 常见病毒投放目录（Temp / AppData / Public / Downloads / 桌面等）全枚举，列出所有未签名可执行与脚本\n2. 引导层检查（bcdedit 测试模式 / 关闭完整性检查）\n3. 取证信息打包：进程列表 / 网络连接 / 服务 / 启动项 / 计划任务，导出到\n   %LOCALAPPDATA%\\MhyunBox\\Incident_时间戳\\\n\n耗时较长（数分钟），适合感染严重、需要留痕排查的场景。需要管理员权限（UAC）。",
 			PrimaryButtonText = "开始深度应急",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunEmergencyFlowAsync("deep", "应急响应-深度");
@@ -1114,8 +1075,8 @@ public sealed partial class ToolsPage : Page
 			Content = "将还原应急响应期间的改动：\n1. 删除应急防火墙阻断规则，恢复原始出站/入站策略（恢复上网）\n2. 解冻被冻结的自启动项\n3. 停止后台系统守护进程\n\n注意：被强杀和隔离的样本不会自动恢复（这是有意为之，避免病毒复活）。确定恢复吗？",
 			PrimaryButtonText = "恢复",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunEmergencyFlowAsync("restore", "应急恢复");
@@ -1127,15 +1088,11 @@ public sealed partial class ToolsPage : Page
 		if (await new ContentDialog
 		{
 			Title = "威胁清理还原 (MhyUnBox)",
-			Content = "将从最近一次「威胁清理」的备份回滚：\n"
-				+ "1. 把被隔离的文件/目录搬回原位置，并恢复原 ACL\n"
-				+ "2. 还原注册表键值、服务启动类型、hosts、系统代理与端口转发\n"
-				+ "3. 恢复计划任务、WMI 订阅与 Defender 原始设置，移除本次新增的防火墙阻断规则\n\n"
-				+ "注意：这不会回滚「应急止血」的改动，也不会撤销用户之后手动做的修改。确定继续吗？",
+			Content = "将从最近一次「威胁清理」的备份回滚：\n1. 把被隔离的文件/目录搬回原位置，并恢复原 ACL\n2. 还原注册表键值、服务启动类型、hosts、系统代理与端口转发\n3. 恢复计划任务、WMI 订阅与 Defender 原始设置，移除本次新增的防火墙阻断规则\n\n注意：这不会回滚「应急止血」的改动，也不会撤销用户之后手动做的修改。确定继续吗？",
 			PrimaryButtonText = "开始还原",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunSilverFoxAsync("restore");
@@ -1157,9 +1114,9 @@ public sealed partial class ToolsPage : Page
 		try
 		{
 			AppendDefenseLog("== " + title + " 开始（后台静默执行，仅回传关键结果）==");
-			await SilverFoxTool.RunEmergencyAsync(mode, delegate(string s)
+			await SilverFoxTool.RunEmergencyAsync(mode, (string s) =>
 			{
-				base.DispatcherQueue.TryEnqueue(delegate
+				DispatcherQueue.TryEnqueue(() =>
 				{
 					AppendDefenseLog(s);
 				});
@@ -1168,8 +1125,9 @@ public sealed partial class ToolsPage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "应急响应执行失败");
-			AppendDefenseLog("【错误】" + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "应急响应执行失败");
+			AppendDefenseLog("【错误】" + ex2.Message);
 		}
 		finally
 		{
@@ -1185,9 +1143,6 @@ public sealed partial class ToolsPage : Page
 		ToolRoot.MaxWidth = (wide ? 1250 : 680);
 		ToolCardGrid.RowDefinitions.Clear();
 		ToolCardGrid.ColumnDefinitions.Clear();
-
-		// 按 DisplayOrder 收集卡片；未列入的（在线沙箱、开源工具等动态新增卡片）按自然顺序追加到末尾，
-		// 保证每一张卡片都被显式放置，在窄屏下也不会因为未分配行而叠到 Row0/Col0 上造成「混在一起」。
 		List<FrameworkElement> ordered = new List<FrameworkElement>();
 		HashSet<int> placed = new HashSet<int>();
 		for (int i = 0; i < DisplayOrder.Length && i < ToolCardGrid.Children.Count; i++)
@@ -1198,46 +1153,40 @@ public sealed partial class ToolsPage : Page
 				ordered.Add((FrameworkElement)ToolCardGrid.Children[idx]);
 			}
 		}
-		for (int i = 0; i < ToolCardGrid.Children.Count; i++)
+		for (int j = 0; j < ToolCardGrid.Children.Count; j++)
 		{
-			if (placed.Add(i))
+			if (placed.Add(j))
 			{
-				ordered.Add((FrameworkElement)ToolCardGrid.Children[i]);
+				ordered.Add((FrameworkElement)ToolCardGrid.Children[j]);
 			}
 		}
-
-	if (wide)
-	{
-		ToolCardGrid.ColumnDefinitions.Add(new ColumnDefinition());
-		ToolCardGrid.ColumnDefinitions.Add(new ColumnDefinition());
-		for (int r = 0; r < 7; r++)
+		if (wide)
 		{
-			ToolCardGrid.RowDefinitions.Add(new RowDefinition());
-		}
-		// 布局（下标为 DisplayOrder 中的位置）：
-		// pos0 恶意木马与威胁清理（通栏）、pos1 在线工具折叠分区（通栏）、
-		// pos2 电脑布防 + pos3 自启动工具（两列一行）、
-		// pos4 安全防护工具下载、pos5 卸载工具、pos6 其他常用工具下载、pos7 硬件驱动下载（各通栏）
-		int[] array = new int[8] { 0, 1, 2, 2, 3, 4, 5, 6 };
-		int[] array2 = new int[8] { 0, 0, 0, 1, 0, 0, 0, 0 };
-		int[] array3 = new int[8] { 2, 2, 1, 1, 2, 2, 2, 2 };
-		int n = Math.Min(ordered.Count, 8);
-		for (int j = 0; j < n; j++)
-		{
-			FrameworkElement element = ordered[j];
-			Grid.SetRow(element, array[j]);
-			Grid.SetColumn(element, array2[j]);
-			Grid.SetColumnSpan(element, array3[j]);
-		}
-		// 超出固定布局顺序的新增卡片：追加到新行并跨两列平铺
-		int extraRow = 7;
-			for (int k = n; k < ordered.Count; k++)
+			ToolCardGrid.ColumnDefinitions.Add(new ColumnDefinition());
+			ToolCardGrid.ColumnDefinitions.Add(new ColumnDefinition());
+			for (int r = 0; r < 7; r++)
+			{
+				ToolCardGrid.RowDefinitions.Add(new RowDefinition());
+			}
+			int[] array = new int[8] { 0, 1, 2, 2, 3, 4, 5, 6 };
+			int[] array2 = new int[8] { 0, 0, 0, 1, 0, 0, 0, 0 };
+			int[] array3 = new int[8] { 2, 2, 1, 1, 2, 2, 2, 2 };
+			int n = Math.Min(ordered.Count, 8);
+			for (int k = 0; k < n; k++)
+			{
+				FrameworkElement element = ordered[k];
+				Grid.SetRow(element, array[k]);
+				Grid.SetColumn(element, array2[k]);
+				Grid.SetColumnSpan(element, array3[k]);
+			}
+			int extraRow = 7;
+			for (int l = n; l < ordered.Count; l++)
 			{
 				while (extraRow >= ToolCardGrid.RowDefinitions.Count)
 				{
 					ToolCardGrid.RowDefinitions.Add(new RowDefinition());
 				}
-				FrameworkElement element2 = ordered[k];
+				FrameworkElement element2 = ordered[l];
 				Grid.SetRow(element2, extraRow);
 				Grid.SetColumn(element2, 0);
 				Grid.SetColumnSpan(element2, 2);
@@ -1247,21 +1196,17 @@ public sealed partial class ToolsPage : Page
 		else
 		{
 			ToolCardGrid.ColumnDefinitions.Add(new ColumnDefinition());
-			for (int k = 0; k < ordered.Count; k++)
+			for (int m = 0; m < ordered.Count; m++)
 			{
 				ToolCardGrid.RowDefinitions.Add(new RowDefinition());
-				FrameworkElement element2 = ordered[k];
-				Grid.SetRow(element2, k);
-				Grid.SetColumn(element2, 0);
-				Grid.SetColumnSpan(element2, 1);
+				FrameworkElement element3 = ordered[m];
+				Grid.SetRow(element3, m);
+				Grid.SetColumn(element3, 0);
+				Grid.SetColumnSpan(element3, 1);
 			}
 		}
 	}
 
-	// 给代码后置动态卡片按当前主题统一配色（背景/描边 + 卡片内文本前景）。
-	// 关键：绝不能用 TextElement.ForegroundProperty 给 Border 设前景——那是 TextElement 拥有的附加属性，
-	// 在 Border 上走原生 ABI SetValue 会触发 AccessViolation 直接崩进程（MhyUnBox 打开工具页闪退的根因）。
-	// 正确做法：Border 自身只设 Background/BorderBrush，文本前景逐个设到 TextBlock 上（按钮由框架自动跟随主题）。
 	private static void ApplyCardTheme(Border card)
 	{
 		card.Background = ThemeHelper.Resolve("CardBackgroundFillColorSecondaryBrush");
@@ -1287,18 +1232,17 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	// 超级工具箱：内置「压缩版」开源小工具，按需解压到本地再启动（清单驱动，见 SuperToolkit / BundledTools\tools.json）
 	private void AddSuperToolkitCard()
 	{
 		Border card = new Border();
 		card.BorderThickness = new Thickness(1.0);
 		card.CornerRadius = new CornerRadius(12.0);
 		card.Padding = new Thickness(20.0);
-		card.ActualThemeChanged += (s, e) =>
+		card.ActualThemeChanged += (FrameworkElement s, object e) =>
 		{
-			if (s is Border b)
+			if (s is Border card2)
 			{
-				ApplyCardTheme(b);
+				ApplyCardTheme(card2);
 			}
 		};
 		StackPanel body = new StackPanel
@@ -1309,7 +1253,7 @@ public sealed partial class ToolsPage : Page
 		{
 			Text = "超级工具箱（内置 · 按需解压）",
 			FontSize = 14.0,
-			FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+			FontWeight = FontWeights.SemiBold
 		});
 		body.Children.Add(new TextBlock
 		{
@@ -1339,21 +1283,21 @@ public sealed partial class ToolsPage : Page
 					HorizontalAlignment = HorizontalAlignment.Stretch,
 					MinHeight = 40.0
 				};
-				ToolTipService.SetToolTip(btn, captured.Desc + "\n许可证：" + captured.License + "　来源：" + captured.Home);
+				ToolTipService.SetToolTip(btn, captured.Desc + "\n许可证：" + captured.License + "\u3000来源：" + captured.Home);
 				TextBlock status = new TextBlock
 				{
 					Text = "",
 					FontSize = 12.0,
 					Opacity = 0.85,
 					TextWrapping = TextWrapping.Wrap,
-					Margin = new Thickness(0, 2, 0, 6)
+					Margin = new Thickness(0.0, 2.0, 0.0, 6.0)
 				};
-				btn.Click += async (s, e) =>
+				btn.Click += async (object s, RoutedEventArgs e) =>
 				{
 					btn.IsEnabled = false;
 					try
 					{
-						await SuperToolkit.RunToolAsync(captured, delegate(string msg)
+						await SuperToolkit.RunToolAsync(captured, (string msg) =>
 						{
 							status.Text = msg;
 						});
@@ -1378,9 +1322,6 @@ public sealed partial class ToolsPage : Page
 		_superToolkitCard = card;
 	}
 
-	// 扫描进度条：本工程运行时加载随工程预编译的 .xbf、.xaml 不参与编译（字段连接靠 XamlGenerated\*.g.cs），
-	// 因此不能在 XAML 里新增命名元素。这里在代码后置创建一个不确定(IsIndeterminate)进度条，
-	// 插入到「清理实时日志」滚动框之前，由 SetKillBusy 控制显隐——扫描时显示、结束隐藏。
 	private void EnsureScanProgressBar()
 	{
 		try
@@ -1389,14 +1330,13 @@ public sealed partial class ToolsPage : Page
 			{
 				return;
 			}
-			ProgressBar bar = new ProgressBar
+			ProgressBar bar = (KillScanProgress = new ProgressBar
 			{
 				IsIndeterminate = true,
 				Visibility = Visibility.Collapsed,
-				Margin = new Thickness(0, 2, 0, 0),
+				Margin = new Thickness(0.0, 2.0, 0.0, 0.0),
 				Height = 4.0
-			};
-			KillScanProgress = bar;
+			});
 			if (KillLogScroll.Parent is Panel parent)
 			{
 				int index = parent.Children.IndexOf(KillLogScroll);
@@ -1573,7 +1513,7 @@ public sealed partial class ToolsPage : Page
 		{
 			LogHelper.LogError(ex2, "自启动工具执行失败");
 		}
-		base.DispatcherQueue.TryEnqueue(delegate
+		DispatcherQueue.TryEnqueue(() =>
 		{
 			MainWindow.Instance?.ShowToast((started > 0) ? $"已启动 {started} 个自启动程序" : "没有可启动的自启动程序，请先设置");
 			RefreshAutoStartUi();
@@ -1711,17 +1651,11 @@ public sealed partial class ToolsPage : Page
 		if (await new ContentDialog
 		{
 			Title = "确认执行威胁清理 (MhyUnBox)",
-			Content = "即将执行银狐木马综合威胁清理（需要管理员权限，将弹出 UAC 授权）：\n\n"
-				+ "1. 扫描并解除杀毒软件禁用、清理可疑启动项与计划任务\n"
-				+ "2. 终止命中的可疑进程（系统/安全软件关键进程已有白名单保护）\n"
-				+ "3. 可疑文件一律先移入隔离备份区，不再直接物理删除\n"
-				+ "4. 注册表/服务/hosts/代理变更逐项留底，可点「威胁清理还原」回滚\n\n"
-				+ "高风险不可逆操作（WDAC 策略、驱动服务键、WMI 订阅、端口转发清空）默认跳过，程序内不会自动执行。\n"
-				+ "本工具会修改系统，请确认你的电脑感染了银狐木马。",
+			Content = "即将执行银狐木马综合威胁清理（需要管理员权限，将弹出 UAC 授权）：\n\n1. 扫描并解除杀毒软件禁用、清理可疑启动项与计划任务\n2. 终止命中的可疑进程（系统/安全软件关键进程已有白名单保护）\n3. 可疑文件一律先移入隔离备份区，不再直接物理删除\n4. 注册表/服务/hosts/代理变更逐项留底，可点「威胁清理还原」回滚\n\n高风险不可逆操作（WDAC 策略、驱动服务键、WMI 订阅、端口转发清空）默认跳过，程序内不会自动执行。\n本工具会修改系统，请确认你的电脑感染了银狐木马。",
 			PrimaryButtonText = "继续清理",
 			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunSilverFoxAsync("kill");
@@ -1742,15 +1676,25 @@ public sealed partial class ToolsPage : Page
 		_killBusy = true;
 		SetKillBusy(busy: true);
 		KillLogBox.Text = string.Empty;
-		AppendLog(mode switch
+		if (1 == 0)
 		{
-			"kill" => "== 开始银狐综合威胁清理（文件进入隔离区，注册表/服务变更留底）==",
-			"restore" => "== 开始威胁清理还原（读取最近一次备份）==",
-			_ => "== 开始扫描（仅检测，不修改系统）=="
-		});
-		Action<string> onLine = delegate(string s)
+		}
+		string line;
+		if (mode == "kill")
 		{
-			base.DispatcherQueue.TryEnqueue(delegate
+			line = "== 开始银狐综合威胁清理（文件进入隔离区，注册表/服务变更留底）==";
+		}
+		else
+		{
+			line = ((!(mode == "restore")) ? "== 开始扫描（仅检测，不修改系统）==" : "== 开始威胁清理还原（读取最近一次备份）==");
+		}
+		if (1 == 0)
+		{
+		}
+		AppendLog(line);
+		Action<string> onLine = (string s) =>
+		{
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				AppendLog(s);
 			});
@@ -1761,20 +1705,21 @@ public sealed partial class ToolsPage : Page
 			{
 				await SilverFoxTool.RunKillAsync(onLine);
 			}
-			else if (mode == "restore")
+			else if (!(mode == "restore"))
 			{
-				await SilverFoxTool.RunThreatRestoreAsync(onLine);
+				await SilverFoxTool.RunScanAsync(onLine);
 			}
 			else
 			{
-				await SilverFoxTool.RunScanAsync(onLine);
+				await SilverFoxTool.RunThreatRestoreAsync(onLine);
 			}
 		}
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
-			LogHelper.LogError(ex2, "银狐威胁清理执行失败");
-			AppendLog("【错误】" + ex2.Message);
+			Exception ex3 = ex2;
+			LogHelper.LogError(ex3, "银狐威胁清理执行失败");
+			AppendLog("【错误】" + ex3.Message);
 		}
 		finally
 		{
@@ -1812,35 +1757,32 @@ public sealed partial class ToolsPage : Page
 			_evoScanButton.IsEnabled = !busy;
 		}
 		KillStatusText.Text = (busy ? "正在执行中，请稍候..." : "");
-		// 扫描进行中在日志框上方显示不确定进度条，结束后隐藏（IsIndeterminate 由脚本驱动，无法取真实百分比）
 		if (KillScanProgress != null)
 		{
-			KillScanProgress.Visibility = (busy ? Visibility.Visible : Visibility.Collapsed);
+			KillScanProgress.Visibility = ((!busy) ? Visibility.Collapsed : Visibility.Visible);
 		}
 	}
 
 	private async void AntivirusScan_Click(object sender, RoutedEventArgs e)
 	{
-		if (_killBusy)
+		if (!_killBusy)
 		{
-			return;
-		}
-		if (!File.Exists(SilverFoxTool.AntivirusScanScriptPath))
-		{
-			MainWindow.Instance?.ShowToast("未找到内置杀毒扫描脚本：" + SilverFoxTool.AntivirusScanScriptPath);
-			return;
-		}
-		if (await new ContentDialog
-		{
-			Title = "开始主力杀毒扫描 (MhyUnBox)",
-			Content = "将执行主力杀毒扫描：\n1. Defender 病毒库更新 + 快速扫描（MpCmdRun）\n2. 自研特征扫描（随机名/乱码名进程、高占用与外联、可疑启动项与计划任务、载荷目录、特征库样本比对）\n\n发现威胁时会自动调用「威胁清理」脚本清理，清理环节需要管理员权限（将弹出 UAC 授权框）。是否继续？",
-			PrimaryButtonText = "开始扫描",
-			CloseButtonText = "取消",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-		}.ShowAsync() == ContentDialogResult.Primary)
-		{
-			await RunAntivirusScanFlowAsync();
+			if (!File.Exists(SilverFoxTool.AntivirusScanScriptPath))
+			{
+				MainWindow.Instance?.ShowToast("未找到内置杀毒扫描脚本：" + SilverFoxTool.AntivirusScanScriptPath);
+			}
+			else if (await new ContentDialog
+			{
+				Title = "开始主力杀毒扫描 (MhyUnBox)",
+				Content = "将执行主力杀毒扫描：\n1. Defender 病毒库更新 + 快速扫描（MpCmdRun）\n2. 自研特征扫描（随机名/乱码名进程、高占用与外联、可疑启动项与计划任务、载荷目录、特征库样本比对）\n\n发现威胁时会自动调用「威胁清理」脚本清理，清理环节需要管理员权限（将弹出 UAC 授权框）。是否继续？",
+				PrimaryButtonText = "开始扫描",
+				CloseButtonText = "取消",
+				XamlRoot = XamlRoot,
+				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
+			}.ShowAsync() == ContentDialogResult.Primary)
+			{
+				await RunAntivirusScanFlowAsync();
+			}
 		}
 	}
 
@@ -1855,9 +1797,9 @@ public sealed partial class ToolsPage : Page
 		KillLogBox.Text = string.Empty;
 		_antivirusThreatCount = 0;
 		AppendLog("== 开始主力杀毒扫描（发现威胁将自动联动威胁清理）==");
-		Action<string> onLine = delegate(string s)
+		Action<string> onLine = (string s) =>
 		{
-			base.DispatcherQueue.TryEnqueue(delegate
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				if (s.Contains("[威胁] "))
 				{
@@ -1873,8 +1815,9 @@ public sealed partial class ToolsPage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "杀毒扫描执行失败");
-			AppendLog("【错误】" + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "杀毒扫描执行失败");
+			AppendLog("【错误】" + ex2.Message);
 			flag = false;
 		}
 		finally
@@ -1908,9 +1851,9 @@ public sealed partial class ToolsPage : Page
 		KillLogBox.Text = string.Empty;
 		AppendLog("== 启动 360 系统急救箱（SuperKiller）==");
 		AppendLog("未以管理员运行时脚本会自动请求 UAC 提权，急救箱下载完成后窗口将自行打开。");
-		Action<string> onLine = delegate(string s)
+		Action<string> onLine = (string s) =>
 		{
-			base.DispatcherQueue.TryEnqueue(delegate
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				AppendLog(s);
 			});
@@ -1921,8 +1864,9 @@ public sealed partial class ToolsPage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "启动360系统急救箱失败");
-			AppendLog("【错误】" + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "启动360系统急救箱失败");
+			AppendLog("【错误】" + ex2.Message);
 		}
 		finally
 		{
@@ -2070,7 +2014,7 @@ public sealed partial class ToolsPage : Page
 			string text = string.Join("、", from a in list
 				where !a.Item2
 				select a.Item1);
-			AppendDefenseLog("已检测到杀毒软件：" + string.Join("、", list.Select<(string, bool), string>(((string Item1, bool Item2) a) => a.Item1)) + (string.IsNullOrEmpty(text) ? "" : ("；注意：" + text + " 处于禁用状态，请立即开启")));
+			AppendDefenseLog("已检测到杀毒软件：" + string.Join("、", list.Select(((string Item1, bool Item2) a) => a.Item1)) + (string.IsNullOrEmpty(text) ? "" : ("；注意：" + text + " 处于禁用状态，请立即开启")));
 		}
 		catch (Exception ex)
 		{
@@ -2104,8 +2048,9 @@ public sealed partial class ToolsPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
-			LogHelper.LogError(ex2, "检查防护状态失败");
-			DefenseStatusText.Text = "检查防护状态失败：" + ex2.Message;
+			Exception ex3 = ex2;
+			LogHelper.LogError(ex3, "检查防护状态失败");
+			DefenseStatusText.Text = "检查防护状态失败：" + ex3.Message;
 		}
 		finally
 		{
@@ -2129,8 +2074,8 @@ public sealed partial class ToolsPage : Page
 			PrimaryButtonText = "立即断网",
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			string line = DefenseService.Instance.DisconnectNetwork();
@@ -2148,8 +2093,8 @@ public sealed partial class ToolsPage : Page
 			PrimaryButtonText = "恢复网络",
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			string line = DefenseService.Instance.ReconnectNetwork();
@@ -2172,8 +2117,8 @@ public sealed partial class ToolsPage : Page
 			PrimaryButtonText = "开启",
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunMiningIsolationAsync("on");
@@ -2189,8 +2134,8 @@ public sealed partial class ToolsPage : Page
 			PrimaryButtonText = "关闭",
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			await RunMiningIsolationAsync("off");
@@ -2210,13 +2155,21 @@ public sealed partial class ToolsPage : Page
 		}
 		_miningIsolationBusy = true;
 		MiningIsolationOnButton.IsEnabled = false;
-		string line = ((!(mode == "on")) ? ((!(mode == "off")) ? "== 查看挖矿断网防护状态 ==" : "== 开始关闭挖矿断网防护 ==") : "== 开始开启挖矿断网防护（默认阻断全部出站）==");
+		string line;
+		if (mode == "on")
+		{
+			line = "== 开始开启挖矿断网防护（默认阻断全部出站）==";
+		}
+		else
+		{
+			line = ((!(mode == "off")) ? "== 查看挖矿断网防护状态 ==" : "== 开始关闭挖矿断网防护 ==");
+		}
 		AppendDefenseLog(line);
 		try
 		{
-			await SilverFoxTool.RunNetGuardAsync(mode, delegate(string s)
+			await SilverFoxTool.RunNetGuardAsync(mode, (string s) =>
 			{
-				base.DispatcherQueue.TryEnqueue(delegate
+				DispatcherQueue.TryEnqueue(() =>
 				{
 					AppendDefenseLog(s);
 				});
@@ -2225,8 +2178,9 @@ public sealed partial class ToolsPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
-			LogHelper.LogError(ex2, "挖矿断网防护执行失败");
-			AppendDefenseLog("【错误】" + ex2.Message);
+			Exception ex3 = ex2;
+			LogHelper.LogError(ex3, "挖矿断网防护执行失败");
+			AppendDefenseLog("【错误】" + ex3.Message);
 		}
 		finally
 		{
@@ -2246,14 +2200,15 @@ public sealed partial class ToolsPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
-			LogHelper.LogError(ex2, "读取挖矿断网防护状态失败");
-			MiningIsolationStatusText.Text = "读取挖矿断网防护状态失败：" + ex2.Message;
+			Exception ex3 = ex2;
+			LogHelper.LogError(ex3, "读取挖矿断网防护状态失败");
+			MiningIsolationStatusText.Text = "读取挖矿断网防护状态失败：" + ex3.Message;
 		}
 	}
 
 	private void OnHoneyPotTouched(string path, string kind)
 	{
-		base.DispatcherQueue.TryEnqueue(async delegate
+		DispatcherQueue.TryEnqueue(async () =>
 		{
 			if (_defenseBusy)
 			{
@@ -2279,7 +2234,7 @@ public sealed partial class ToolsPage : Page
 
 	private void OnTamperDetected(string title, string detail)
 	{
-		base.DispatcherQueue.TryEnqueue(async delegate
+		DispatcherQueue.TryEnqueue(async () =>
 		{
 			if (_defenseBusy)
 			{
@@ -2309,9 +2264,9 @@ public sealed partial class ToolsPage : Page
 		try
 		{
 			AppendDefenseLog("== 自动启动银狐扫描（仅检测，不修改系统）==");
-			await SilverFoxTool.RunScanAsync(delegate(string s)
+			await SilverFoxTool.RunScanAsync((string s) =>
 			{
-				base.DispatcherQueue.TryEnqueue(delegate
+				DispatcherQueue.TryEnqueue(() =>
 				{
 					AppendDefenseLog(s);
 					if (s.Contains("-可疑]", StringComparison.Ordinal) || s.Contains("木马特征", StringComparison.Ordinal))
@@ -2325,9 +2280,10 @@ public sealed partial class ToolsPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
+			Exception ex3 = ex2;
 			scanOk = false;
-			LogHelper.LogError(ex2, "布防自动扫描失败");
-			AppendDefenseLog("【错误】自动扫描失败：" + ex2.Message);
+			LogHelper.LogError(ex3, "布防自动扫描失败");
+			AppendDefenseLog("【错误】自动扫描失败：" + ex3.Message);
 		}
 		if (!scanOk)
 		{
@@ -2349,8 +2305,8 @@ public sealed partial class ToolsPage : Page
 			PrimaryButtonText = "运行威胁清理",
 			CloseButtonText = "暂不处理",
 			DefaultButton = ContentDialogButton.Primary,
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() != ContentDialogResult.Primary)
 		{
 			AppendDefenseLog("用户选择暂不处理，可稍后在「恶意木马与威胁清理」手动运行。");
@@ -2363,8 +2319,8 @@ public sealed partial class ToolsPage : Page
 			PrimaryButtonText = "我已了解，继续清理",
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
 			AppendDefenseLog("用户已二次确认，开始运行威胁清理...");
@@ -2376,12 +2332,185 @@ public sealed partial class ToolsPage : Page
 		}
 	}
 
-	
-	
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	[DebuggerNonUserCode]
 	public IComponentConnector GetBindingConnector(int connectionId, object target)
 	{
 		return null;
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void InitializeComponent()
+	{
+		if (!_contentLoaded)
+		{
+			_contentLoaded = true;
+			Uri resourceLocator = new Uri("ms-appx:///Pages/ToolsPage.xaml");
+			Application.LoadComponent(this, resourceLocator, ComponentResourceLocation.Application);
+		}
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void Connect(int connectionId, object target)
+	{
+		switch (connectionId)
+		{
+		case 1:
+			target.As<Page>().SizeChanged += Page_SizeChanged;
+			break;
+		case 2:
+			ToolRoot = target.As<StackPanel>();
+			break;
+		case 3:
+			ToolCardGrid = target.As<Grid>();
+			break;
+		case 4:
+			AutoStartFolderText = target.As<TextBlock>();
+			break;
+		case 5:
+			NapCatFilesText = target.As<TextBlock>();
+			break;
+		case 6:
+			target.As<Button>().Click += LaunchAutoStart_Click;
+			break;
+		case 7:
+			target.As<Button>().Click += ClearAutoStart_Click;
+			break;
+		case 8:
+			AutoStartHiddenToggle = target.As<ToggleButton>();
+			AutoStartHiddenToggle.Checked += AutoStartHiddenToggle_Checked;
+			AutoStartHiddenToggle.Unchecked += AutoStartHiddenToggle_Unchecked;
+			break;
+		case 9:
+			target.As<Button>().Click += PickAutoStartFolder_Click;
+			break;
+		case 10:
+			target.As<Button>().Click += PickNapCat_Click;
+			break;
+		case 11:
+			target.As<Button>().Click += OpenNvidiaDriver_Click;
+			break;
+		case 12:
+			target.As<Button>().Click += OpenAmdDriver_Click;
+			break;
+		case 13:
+			target.As<Button>().Click += OpenBandizip_Click;
+			break;
+		case 14:
+			target.As<Button>().Click += OpenDiskGenius_Click;
+			break;
+		case 15:
+			target.As<Button>().Click += Open7Zip_Click;
+			break;
+		case 16:
+			target.As<Button>().Click += OpenRadminLan_Click;
+			break;
+		case 17:
+			target.As<Button>().Click += OpenSteam_Click;
+			break;
+		case 18:
+			target.As<Button>().Click += OpenHiBitDownload_Click;
+			break;
+		case 19:
+			target.As<Button>().Click += LaunchHiBit_Click;
+			break;
+		case 20:
+			target.As<Button>().Click += LaunchHuoRongKiller_Click;
+			break;
+		case 21:
+			SilverFoxKillButton = target.As<Button>();
+			SilverFoxKillButton.Click += SilverFoxKill_Click;
+			break;
+		case 22:
+			SilverFoxScanButton = target.As<Button>();
+			SilverFoxScanButton.Click += SilverFoxScan_Click;
+			break;
+		case 23:
+			target.As<Button>().Click += LaunchKms_Click;
+			break;
+		case 24:
+			KillLogScroll = target.As<ScrollViewer>();
+			break;
+		case 25:
+			target.As<Button>().Click += ClearKillLog_Click;
+			break;
+		case 26:
+			KillStatusText = target.As<TextBlock>();
+			break;
+		case 27:
+			KillLogBox = target.As<TextBox>();
+			break;
+		case 28:
+			MiningIsolationStatusText = target.As<TextBlock>();
+			break;
+		case 29:
+			DefenseStatusText = target.As<TextBlock>();
+			break;
+		case 30:
+			DefenseLogScroll = target.As<ScrollViewer>();
+			break;
+		case 31:
+			target.As<Button>().Click += ClearDefenseLog_Click;
+			break;
+		case 32:
+			DefenseLogBox = target.As<TextBox>();
+			break;
+		case 33:
+			MiningIsolationOnButton = target.As<Button>();
+			MiningIsolationOnButton.Click += MiningIsolationOn_Click;
+			break;
+		case 34:
+			target.As<Button>().Click += MiningIsolationOff_Click;
+			break;
+		case 35:
+			target.As<Button>().Click += MiningIsolationStatus_Click;
+			break;
+		case 36:
+			target.As<Button>().Click += CheckDefenseStatus_Click;
+			break;
+		case 37:
+			target.As<Button>().Click += ApplyHardening_Click;
+			break;
+		case 38:
+			target.As<Button>().Click += DisconnectNetwork_Click;
+			break;
+		case 39:
+			target.As<Button>().Click += ReconnectNetwork_Click;
+			break;
+		case 40:
+			GuardAutoScanToggle = target.As<ToggleButton>();
+			GuardAutoScanToggle.Checked += GuardAutoScanToggle_Checked;
+			GuardAutoScanToggle.Unchecked += GuardAutoScanToggle_Unchecked;
+			break;
+		case 41:
+			target.As<Button>().Click += DeployHoneyPots_Click;
+			break;
+		case 42:
+			StartMonitorButton = target.As<Button>();
+			StartMonitorButton.Click += StartMonitor_Click;
+			break;
+		case 43:
+			StopMonitorButton = target.As<Button>();
+			StopMonitorButton.Click += StopMonitor_Click;
+			break;
+		case 44:
+			target.As<Button>().Click += OpenQQGuanjia_Click;
+			break;
+		case 45:
+			target.As<Button>().Click += OpenKaspersky_Click;
+			break;
+		case 46:
+			target.As<Button>().Click += Open360_Click;
+			break;
+		case 47:
+			target.As<Button>().Click += Open360Jijiu_Click;
+			break;
+		case 48:
+			target.As<Button>().Click += OpenHuoRong_Click;
+			break;
+		}
+		_contentLoaded = true;
 	}
 }

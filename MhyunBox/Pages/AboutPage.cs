@@ -1,10 +1,12 @@
-using System;
+﻿using System;
 using System.CodeDom.Compiler;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using MhyunBox.Services;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -13,6 +15,7 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WinRT;
+using WinRT.MhyunBoxVtableClasses;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -20,7 +23,8 @@ using Windows.UI;
 
 namespace MhyunBox.Pages;
 
-public sealed partial class AboutPage : Page
+[WinRTRuntimeClassName("Microsoft.UI.Xaml.IUIElementOverrides")]
+public sealed partial class AboutPage : Page, IComponentConnector
 {
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private StackPanel AboutRoot;
@@ -67,7 +71,6 @@ public sealed partial class AboutPage : Page
 			DonateQr.Visibility = Visibility.Visible;
 			DonateQrPlaceholder.Visibility = Visibility.Collapsed;
 		}
-		// 爱发电支持入口（收款码下方）
 		try
 		{
 			StackPanel stackPanel = DonateCard.Child as StackPanel;
@@ -86,7 +89,6 @@ public sealed partial class AboutPage : Page
 		{
 			LogHelper.LogError(ex, "添加爱发电支持入口失败");
 		}
-		// 开源版：移除版权信息卡片与署名文本
 		try
 		{
 			RightCol?.Children.Remove(CopyrightCard);
@@ -94,9 +96,16 @@ public sealed partial class AboutPage : Page
 			{
 				for (int i = AboutRoot.Children.Count - 1; i >= 0; i--)
 				{
-					if (AboutRoot.Children[i] is TextBlock tb && (tb.Text ?? "").StartsWith("Powered By", StringComparison.Ordinal))
+					if (AboutRoot.Children[i] is TextBlock { Text: var text3 })
 					{
-						AboutRoot.Children.RemoveAt(i);
+						if (text3 == null)
+						{
+							text3 = "";
+						}
+						if (text3.StartsWith("Powered By", StringComparison.Ordinal))
+						{
+							AboutRoot.Children.RemoveAt(i);
+						}
 					}
 				}
 			}
@@ -105,132 +114,145 @@ public sealed partial class AboutPage : Page
 		{
 			LogHelper.LogError(ex2, "关于页开源化调整失败");
 		}
-		// 「使用须知」整段去掉，只保留「反馈情况」（.xbf 里的内容运行时无法重编，这里在可视树上裁）
 		try
 		{
 			if (UsageCard?.Child is StackPanel usage)
 			{
 				int feedbackIdx = -1;
-				for (int i = 0; i < usage.Children.Count; i++)
+				for (int j = 0; j < usage.Children.Count; j++)
 				{
-					if (usage.Children[i] is TextBlock fb && fb.Text == "反馈情况")
+					if (usage.Children[j] is TextBlock { Text: "反馈情况" })
 					{
-						feedbackIdx = i;
+						feedbackIdx = j;
 						break;
 					}
 				}
 				if (feedbackIdx > 0)
 				{
-					for (int i = feedbackIdx - 1; i >= 0; i--)
+					for (int i2 = feedbackIdx - 1; i2 >= 0; i2--)
 					{
-						usage.Children.RemoveAt(i);
+						usage.Children.RemoveAt(i2);
 					}
 				}
-				// 反馈情况里补一行群号（.xbf 内容无法改，运行时追加）
 				bool hasGroup = false;
-				foreach (object child in usage.Children)
+				foreach (UIElement child in usage.Children)
 				{
-					if (child is TextBlock existing && (existing.Text ?? "").Contains(CommunityChannel.QqGroupNumber, StringComparison.Ordinal))
+					if (child is TextBlock { Text: var text4 })
 					{
-						hasGroup = true;
-						break;
+						if (text4 == null)
+						{
+							text4 = "";
+						}
+						if (text4.Contains("1124833900", StringComparison.Ordinal))
+						{
+							hasGroup = true;
+							break;
+						}
 					}
 				}
 				if (!hasGroup)
 				{
 					usage.Children.Add(new TextBlock
 					{
-						Text = "QQ 群：" + CommunityChannel.QqGroupNumber,
+						Text = "QQ 群：1124833900",
 						FontSize = 13.0,
-						FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+						FontWeight = FontWeights.SemiBold,
 						Margin = new Thickness(0.0, 6.0, 0.0, 0.0),
 						IsTextSelectionEnabled = true
 					});
 				}
-			// .xbf 里的 TextBlock 默认不可选中，QQ 号那行就是在 XAML 里写死的；
-			// 运行时把「反馈情况」整块的文字都开放选中，用户就能直接拖选 / Ctrl+C 复制。
-			foreach (object child in usage.Children)
-			{
-				if (child is TextBlock selectable)
+				foreach (UIElement child2 in usage.Children)
 				{
-					selectable.IsTextSelectionEnabled = true;
+					if (child2 is TextBlock selectable)
+					{
+						selectable.IsTextSelectionEnabled = true;
+					}
 				}
-			}
-			// 致谢名单（2026-11-20）：「反馈情况」下方追加；幂等（重复进入构造不重复加）。
-			bool hasThanks = false;
-			foreach (object child in usage.Children)
-			{
-				if (child is TextBlock t && ((t.Text ?? "") == "致谢名单" || (t.Text ?? "") == "致谢声明"))
+				bool hasThanks = false;
+				foreach (UIElement child3 in usage.Children)
 				{
-					hasThanks = true;
-					break;
+					if (child3 is TextBlock { Text: var text5 } t)
+					{
+						if (text5 == null)
+						{
+							text5 = "";
+						}
+						if (text5 == "致谢名单" || (t.Text ?? "") == "致谢声明")
+						{
+							hasThanks = true;
+							break;
+						}
+					}
 				}
-			}
-			if (!hasThanks)
-			{
-				usage.Children.Add(new TextBlock
+				if (!hasThanks)
 				{
-					Text = "致谢声明",
-					FontSize = 14.0,
-					FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-					Margin = new Thickness(0.0, 14.0, 0.0, 0.0)
-				});
-				usage.Children.Add(new TextBlock
-				{
-					Text = "感谢武士提供的Alane初始框架及404 Launcher的喵喵及其他制造者以及广大元批与失落世界的玩家群体给予的反馈，建议与支持",
-					FontSize = 13.0,
-					Opacity = 0.9,
-					TextWrapping = TextWrapping.Wrap,
-					IsTextSelectionEnabled = true,
-					Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
-				});
-			}
-			// 资助名单（2026-11-21）：致谢声明下方追加；名字来自仓库 funding 分支的 funding.txt。
-			// 幂等：重复构造/重新进入页面不会重复插入。
-			bool hasFunding = false;
-			foreach (object child in usage.Children)
-			{
-				if (child is TextBlock ft && (ft.Text ?? "") == "资助名单")
-				{
-					hasFunding = true;
-					break;
+					usage.Children.Add(new TextBlock
+					{
+						Text = "致谢声明",
+						FontSize = 14.0,
+						FontWeight = FontWeights.SemiBold,
+						Margin = new Thickness(0.0, 14.0, 0.0, 0.0)
+					});
+					usage.Children.Add(new TextBlock
+					{
+						Text = "感谢武士提供的Alane初始框架及404 Launcher的喵喵及其他制造者以及广大元批与失落世界的玩家群体给予的反馈，建议与支持",
+						FontSize = 13.0,
+						Opacity = 0.9,
+						TextWrapping = TextWrapping.Wrap,
+						IsTextSelectionEnabled = true,
+						Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
+					});
 				}
-			}
-			if (!hasFunding)
-			{
-				usage.Children.Add(new TextBlock
+				bool hasFunding = false;
+				foreach (UIElement child4 in usage.Children)
 				{
-					Text = "资助名单",
-					FontSize = 14.0,
-					FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-					Margin = new Thickness(0.0, 14.0, 0.0, 0.0)
-				});
-				usage.Children.Add(new TextBlock
+					if (child4 is TextBlock { Text: var text6 })
+					{
+						if (text6 == null)
+						{
+							text6 = "";
+						}
+						if (text6 == "资助名单")
+						{
+							hasFunding = true;
+							break;
+						}
+					}
+				}
+				if (!hasFunding)
 				{
-					Text = "（排名不分先后，感谢每一份支持）",
-					FontSize = 12.0,
-					Opacity = 0.65,
-					Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
-				});
-				var fundingNames = new TextBlock
-				{
-					Text = "加载中…",
-					FontSize = 13.0,
-					Opacity = 0.9,
-					TextWrapping = TextWrapping.Wrap,
-					IsTextSelectionEnabled = true,
-					Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
-				};
-				usage.Children.Add(fundingNames);
-				_ = LoadFundingAsync(fundingNames);
-			}
+					usage.Children.Add(new TextBlock
+					{
+						Text = "资助名单",
+						FontSize = 14.0,
+						FontWeight = FontWeights.SemiBold,
+						Margin = new Thickness(0.0, 14.0, 0.0, 0.0)
+					});
+					usage.Children.Add(new TextBlock
+					{
+						Text = "（排名不分先后，感谢每一份支持）",
+						FontSize = 12.0,
+						Opacity = 0.65,
+						Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
+					});
+					TextBlock fundingNames = new TextBlock
+					{
+						Text = "加载中…",
+						FontSize = 13.0,
+						Opacity = 0.9,
+						TextWrapping = TextWrapping.Wrap,
+						IsTextSelectionEnabled = true,
+						Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
+					};
+					usage.Children.Add(fundingNames);
+					LoadFundingAsync(fundingNames);
+				}
 			}
 		}
 		catch (Exception ex3)
 		{
 			LogHelper.LogError(ex3, "关于页使用须知裁剪失败");
 		}
-		// 底部署名：Powered By OpenCode & TRAE · AI IDE
 		try
 		{
 			StackPanel powered = new StackPanel
@@ -252,7 +274,7 @@ public sealed partial class AboutPage : Page
 				Content = "OpenCode",
 				NavigateUri = new Uri("https://opencode.ai/"),
 				FontSize = 12.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+				FontWeight = FontWeights.SemiBold,
 				Padding = new Thickness(2.0),
 				MinWidth = 0.0,
 				MinHeight = 0.0
@@ -285,21 +307,19 @@ public sealed partial class AboutPage : Page
 				Margin = new Thickness(2.0, 0.0, 2.0, 0.0),
 				VerticalAlignment = VerticalAlignment.Center
 			});
-			// WorkBuddy 署名：与前面两个 IDE 署名同排，用强调色+半粗体区分，点击跳转官网
 			HyperlinkButton workBuddyLink = new HyperlinkButton
 			{
 				Content = "WorkBuddy",
 				NavigateUri = new Uri("https://www.workbuddy.cn/"),
 				FontSize = 12.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+				FontWeight = FontWeights.SemiBold,
 				Padding = new Thickness(3.0, 2.0, 3.0, 2.0),
 				MinWidth = 0.0,
 				MinHeight = 0.0,
 				CornerRadius = new CornerRadius(4.0)
 			};
 			ToolTipService.SetToolTip(workBuddyLink, "WorkBuddy · AI 编程助手（本版本优化与维护）");
-			// 强调色资源在部分主题/运行时下可能缺失，取不到就用默认前景色，不因此丢掉整条署名
-			if (Application.Current?.Resources != null && Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out object accent) && accent is Microsoft.UI.Xaml.Media.Brush accentBrush)
+			if (Application.Current?.Resources != null && Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var accent) && accent is Brush accentBrush)
 			{
 				workBuddyLink.Foreground = accentBrush;
 			}
@@ -317,7 +337,6 @@ public sealed partial class AboutPage : Page
 		{
 			LogHelper.LogError(ex4, "关于页 Powered By 添加失败");
 		}
-		// 第二行署名：BJD Proxy Engine By DeepSeek Harness · 大肥鱼（点击「DeepSeek Harness」跳官网）
 		try
 		{
 			StackPanel poweredDsh = new StackPanel
@@ -339,14 +358,14 @@ public sealed partial class AboutPage : Page
 				Content = "DeepSeek Harness",
 				NavigateUri = new Uri("https://www.deepseek.com/harness/"),
 				FontSize = 12.0,
-				FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+				FontWeight = FontWeights.SemiBold,
 				Padding = new Thickness(3.0, 2.0, 3.0, 2.0),
 				MinWidth = 0.0,
 				MinHeight = 0.0,
 				CornerRadius = new CornerRadius(4.0)
 			};
 			ToolTipService.SetToolTip(dshLink, "DeepSeek Harness · 大肥鱼（官网 www.deepseek.com/harness）");
-			if (Application.Current?.Resources != null && Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out object accentDsh) && accentDsh is Microsoft.UI.Xaml.Media.Brush accentDshBrush)
+			if (Application.Current?.Resources != null && Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var accentDsh) && accentDsh is Brush accentDshBrush)
 			{
 				dshLink.Foreground = accentDshBrush;
 			}
@@ -360,31 +379,29 @@ public sealed partial class AboutPage : Page
 			});
 			AboutRoot?.Children.Add(poweredDsh);
 		}
-		catch (Exception exDsh)
+		catch (Exception ex5)
 		{
-			LogHelper.LogError(exDsh, "关于页 DeepSeek Harness 署名添加失败");
+			LogHelper.LogError(ex5, "关于页 DeepSeek Harness 署名添加失败");
 		}
-		base.Loaded += delegate
+		Loaded += delegate
 		{
 			AppVersion.ApplyTo(AboutRoot);
-			RelayoutAbout(base.ActualWidth);
+			RelayoutAbout(ActualWidth);
 		};
 	}
 
-	/// <summary>资助名单异步加载：远程分支读不到时显示本地兜底/空状态，不阻塞关于页。</summary>
 	private static async Task LoadFundingAsync(TextBlock target)
 	{
 		try
 		{
-			System.Collections.Generic.List<string> names = await FundingService.LoadAsync();
-			target.Text = (names.Count == 0)
-				? "暂无资助记录（欢迎通过爱发电支持）"
-				: string.Join("、", names);
+			List<string> names = await FundingService.LoadAsync();
+			target.Text = ((names.Count == 0) ? "暂无资助记录（欢迎通过爱发电支持）" : string.Join("、", names));
 		}
 		catch (Exception ex)
 		{
+			Exception ex2 = ex;
 			target.Text = "资助名单加载失败";
-			LogHelper.DebugError(ex, "[资助名单] 显示失败");
+			LogHelper.DebugError(ex2, "[资助名单] 显示失败");
 		}
 	}
 
@@ -428,10 +445,10 @@ public sealed partial class AboutPage : Page
 		{
 			double boxWidth = 560.0;
 			double boxHeight = 560.0;
-			if (base.XamlRoot != null && base.XamlRoot.Size.Width > 240.0 && base.XamlRoot.Size.Height > 240.0)
+			if (XamlRoot != null && XamlRoot.Size.Width > 240.0 && XamlRoot.Size.Height > 240.0)
 			{
-				boxWidth = Math.Min(560.0, Math.Max(200.0, base.XamlRoot.Size.Width - 140.0));
-				boxHeight = Math.Min(560.0, Math.Max(200.0, base.XamlRoot.Size.Height - 180.0));
+				boxWidth = Math.Min(560.0, Math.Max(200.0, XamlRoot.Size.Width - 140.0));
+				boxHeight = Math.Min(560.0, Math.Max(200.0, XamlRoot.Size.Height - 180.0));
 			}
 			ImageSource imageSource = await PrepareCrispQrAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "收款码.png"), boxWidth, boxHeight);
 			bool flag = imageSource != null;
@@ -552,17 +569,71 @@ public sealed partial class AboutPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
-			LogHelper.LogError(ex2, "收款码放大渲染失败");
+			Exception ex3 = ex2;
+			LogHelper.LogError(ex3, "收款码放大渲染失败");
 			return null;
 		}
 	}
 
-	
-	
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	[DebuggerNonUserCode]
 	public IComponentConnector GetBindingConnector(int connectionId, object target)
 	{
 		return null;
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void InitializeComponent()
+	{
+		if (!_contentLoaded)
+		{
+			_contentLoaded = true;
+			Uri resourceLocator = new Uri("ms-appx:///Pages/AboutPage.xaml");
+			Application.LoadComponent(this, resourceLocator, ComponentResourceLocation.Application);
+		}
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void Connect(int connectionId, object target)
+	{
+		switch (connectionId)
+		{
+		case 1:
+			target.As<Page>().SizeChanged += Page_SizeChanged;
+			break;
+		case 2:
+			AboutRoot = target.As<StackPanel>();
+			break;
+		case 3:
+			AboutCardGrid = target.As<Grid>();
+			break;
+		case 4:
+			UsageCard = target.As<Border>();
+			break;
+		case 5:
+			RightCol = target.As<StackPanel>();
+			break;
+		case 6:
+			CopyrightCard = target.As<Border>();
+			break;
+		case 7:
+			DonateCard = target.As<Border>();
+			break;
+		case 8:
+			target.As<Border>().Tapped += DonateQr_Tapped;
+			break;
+		case 9:
+			DonateQrPlaceholder = target.As<TextBlock>();
+			break;
+		case 10:
+			DonateQr = target.As<Image>();
+			break;
+		case 11:
+			AppIcon = target.As<Image>();
+			break;
+		}
+		_contentLoaded = true;
 	}
 }

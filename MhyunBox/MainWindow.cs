@@ -25,7 +25,8 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WinRT;
 using WinRT.Interop;
-using Windows.Graphics;
+using WinRT.MhyunBoxVtableClasses;
+using Windows.Foundation;
 using Windows.Media;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -35,7 +36,8 @@ using Windows.UI.Core;
 
 namespace MhyunBox;
 
-public sealed partial class MainWindow : Window
+[WinRTRuntimeClassName("Microsoft.UI.Xaml.Markup.IComponentConnector")]
+public sealed partial class MainWindow : Window, IComponentConnector
 {
 	private delegate nint WndProcDelegate(nint hWnd, uint msg, nint wParam, nint lParam);
 
@@ -116,18 +118,13 @@ public sealed partial class MainWindow : Window
 
 	private static MainWindow? _instance;
 
-	// 实例多开沉浸模式：隐藏左侧主导航，把功能移到页面右侧栏；标题栏给出「回到程序界面」入口
 	private bool _instancesMode;
 
 	private Button? _instancesBackButton;
 
-	// 页面切换动画：ContentCard 整体位移/缩放/透明度过渡（进入实例多开从右飞入，返回时反向）
-
-
 	private AppWindow? _appWindow;
 
 	private readonly List<FrameworkElement> _overlays = new List<FrameworkElement>();
-
 
 	private bool _mainNavigationInitialized;
 
@@ -139,16 +136,14 @@ public sealed partial class MainWindow : Window
 
 	private string _currentPageKey = "HomePage";
 
-	// 左侧导航长按拖动重排：350ms 判定长按，指针捕获后实时预览让位，松手写回顺序。
 	private NavigationViewItem? _navDragItem;
 
-	private Microsoft.UI.Xaml.Input.Pointer? _navPointer;
+	private Pointer? _navPointer;
 
 	private uint _navDragPointerId;
 
 	private int _navDragTargetIndex = -1;
 
-	/// <summary>拖动开始时锁定的各项中心 Y；不能用已带位移动画的实时位置，否则目标判定会自我反馈。</summary>
 	private readonly Dictionary<NavigationViewItem, double> _navItemCenters = new Dictionary<NavigationViewItem, double>();
 
 	private double _navDragStartX;
@@ -169,7 +164,7 @@ public sealed partial class MainWindow : Window
 
 	private const double NavDragMoveThreshold = 6.0;
 
-	private static readonly (Symbol Icon, string Key)[] DefaultNavItems = new (Symbol, string)[]
+	private static readonly (Symbol Icon, string Key)[] DefaultNavItems = new (Symbol, string)[13]
 	{
 		(Symbol.Home, "HomePage"),
 		(Symbol.People, "LoginPage"),
@@ -259,25 +254,7 @@ public sealed partial class MainWindow : Window
 
 	private static readonly uint _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
 
-	/// <summary>
-	/// 托盘回调消息改用全局唯一号，不再占用 WM_APP(=0x8000)：
-	/// WinUI3 框架自身也在 WM_APP 段发内部消息，手写 SetWindowLongPtr 子类化时
-	/// 两边容易互相吞消息，表现就是「图标和悬停都正常、左右键没反应」。
-	/// </summary>
 	private static readonly uint _trayCallbackMsg = RegisterTrayCallbackMessage();
-
-	private static uint RegisterTrayCallbackMessage()
-	{
-		try
-		{
-			uint value = RegisterWindowMessage("MhyUnBox_TrayCallback_V1");
-			return (value != 0) ? value : WmAppTray;
-		}
-		catch
-		{
-			return WmAppTray;
-		}
-	}
 
 	private const uint WmDestroy = 2u;
 
@@ -301,11 +278,6 @@ public sealed partial class MainWindow : Window
 
 	private const uint NifTip = 4u;
 
-	/// <summary>
-	/// NIF_SHOWTIP(0x80)：程序用 Shell_NotifyIcon(NIM_SETVERSION, uVersion=4) 打开了
-	/// NOTIFYICON_VERSION_4，而该版本默认**抑制标准悬停提示**（留给应用自绘浮层）。
-	/// 不带这一位时图标、左右键都正常，唯独鼠标悬停什么都不显示。
-	/// </summary>
 	private const uint NifShowTip = 128u;
 
 	private const uint MfString = 0u;
@@ -338,10 +310,10 @@ public sealed partial class MainWindow : Window
 
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _toastTimer;
 
-	// 顶层 Toast：C# 新建、追加到 RootGrid 末尾的元素（预编译 xbf 里的 ToastHost
-	// 排在 ContentCard 之前，黑底深色的不透明卡片会按绘制顺序把它盖住）。
 	private Border? _toastOverlay;
+
 	private TextBlock? _toastOverlayText;
+
 	private bool _toastOverlayAdded;
 
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _titleRevertTimer;
@@ -380,34 +352,6 @@ public sealed partial class MainWindow : Window
 
 	private static readonly Random BgRandom = new Random();
 
-	// 内容卡片背景：必须按当前主题实时解析。
-	// 旧实现用 Lazy 缓存 Application.Current.Resources 的查找结果（启动时主题），
-	// 用户中途切换深色后缓存不更新，整片内容区域保持浅色——这就是深色主题下发白的根因之一。
-	private static Brush ResolveCardBackground()
-	{
-		try
-		{
-			return ThemeHelper.CardBackground();
-		}
-		catch
-		{
-			return new SolidColorBrush(ThemeHelper.IsDark
-				? Color.FromArgb(byte.MaxValue, ThemeHelper.IsBlack ? (byte)12 : (byte)50, ThemeHelper.IsBlack ? (byte)12 : (byte)50, ThemeHelper.IsBlack ? (byte)12 : (byte)50)
-				: Color.FromArgb(byte.MaxValue, 243, 243, 243));
-		}
-	}
-
-	/// <summary>
-	/// 有壁纸（图片/视频）时内容卡用的半透明填充：让壁纸透出来，这是「透明深色/透明浅色」的核心观感。
-	/// 注意与内部面板区分——内部面板走 ThemeHelper.CardBackground() 的实色，不会被壁纸穿透。
-	/// </summary>
-	private static Brush TranslucentCardBackground(bool dark)
-	{
-		return dark
-			? new SolidColorBrush(Color.FromArgb(192, 14, 14, 14))
-			: new SolidColorBrush(Color.FromArgb(150, 247, 247, 247));
-	}
-
 	private MediaPlayerElement? _bgVideoElement;
 
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _scrollTimer;
@@ -418,8 +362,6 @@ public sealed partial class MainWindow : Window
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Grid RootGrid;
-
-	// Toast 直接挂在 RootGrid 末尾 + 高 ZIndex（见构造函数），不再使用独立 Popup。
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Grid ContentBackgroundHost;
@@ -436,10 +378,8 @@ public sealed partial class MainWindow : Window
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Frame ContentFrame;
 
-
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button MiniLibraryButton;
-
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button MiniPlayPauseButton;
@@ -480,16 +420,15 @@ public sealed partial class MainWindow : Window
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Image ContentBackground;
 
+	private static readonly Dictionary<DependencyObject, Storyboard> NavActiveBoards = new Dictionary<DependencyObject, Storyboard>();
+
+	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _simpleModeSettingsRestoreTimer;
+
+	private string _lastTrayTip = "";
 
 	private static string BackgroundsFolder => Path.Combine(AppContext.BaseDirectory, "Assets", "Backgrounds");
 
 	public static MainWindow? Instance => _instance;
-
-	/// <summary>主窗口的 AppWindow（供彩蛋效果移动/缩放窗口用）。</summary>
-	public AppWindow? GetAppWindow() => _appWindow;
-
-	/// <summary>窗口根容器（供彩蛋效果挂变换 / 覆盖彩虹层用）。</summary>
-	public Grid? GetRootGrid() => RootGrid;
 
 	public static Microsoft.UI.Dispatching.DispatcherQueue? UIQueue => _instance?.DispatcherQueue;
 
@@ -505,12 +444,47 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
+	public static event Action? SimpleModeHiddenChanged;
+
+	private static uint RegisterTrayCallbackMessage()
+	{
+		try
+		{
+			uint value = RegisterWindowMessage("MhyUnBox_TrayCallback_V1");
+			return (value != 0) ? value : 32768u;
+		}
+		catch
+		{
+			return 32768u;
+		}
+	}
+
+	private static Brush ResolveCardBackground()
+	{
+		try
+		{
+			return ThemeHelper.CardBackground();
+		}
+		catch
+		{
+			return new SolidColorBrush(ThemeHelper.IsDark ? Color.FromArgb(byte.MaxValue, (byte)(ThemeHelper.IsBlack ? 12 : 50), (byte)(ThemeHelper.IsBlack ? 12 : 50), (byte)(ThemeHelper.IsBlack ? 12 : 50)) : Color.FromArgb(byte.MaxValue, 243, 243, 243));
+		}
+	}
+
+	public AppWindow? GetAppWindow()
+	{
+		return _appWindow;
+	}
+
+	public Grid? GetRootGrid()
+	{
+		return RootGrid;
+	}
+
 	public MainWindow()
 	{
 		InitializeComponent();
 		_instance = this;
-		// 游戏实例监听：读各客户端 logs/latest.log 判断「游戏起来了 / 已经对上服务器」，
-		// 进服后自动把勾了自启动的机器人代理重启一遍、并把机器人代理卡片补写回客户端。
 		try
 		{
 			GameSessionWatcher.Start();
@@ -519,59 +493,54 @@ public sealed partial class MainWindow : Window
 		{
 			LogHelper.Log("[游戏监听] 启动失败：" + ex.Message);
 		}
-		// 首次启动把内置 MythosNexus 模组复制到桌面（之后可用实例多开页按钮手动复制）。
 		try
 		{
-			MhyunBox.Services.ModExporter.EnsureCopiedOnFirstRun();
+			ModExporter.EnsureCopiedOnFirstRun();
 		}
 		catch
 		{
 		}
-		// Toast 顶层化：预编译 xbf 里的 ToastHost 排在 ContentCard 之前，
-		// 黑底深色把 ContentCard 换成不透明纯黑后，只调 Canvas.ZIndex 仍会被
-		// Grid 的绘制顺序压住（实测 ZIndex 方案无效）。改用 C# 新建的提示层，
-		// 每次显示都重新追加到 RootGrid 末尾 —— 末尾元素天然最后绘制。
-		// 自己 new 的元素可以安全 Remove/Add，不会像 xbf 元素那样抛 COMException。
 		try
 		{
 			EnsureToastOverlay();
 			LogHelper.Log("[界面] Toast 顶层提示层已建立（RootGrid 末尾，不依赖 ZIndex）");
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			LogHelper.LogError(ex, "[界面] Toast 顶层提示层建立失败，退回 XAML ToastHost");
+			LogHelper.LogError(ex2, "[界面] Toast 顶层提示层建立失败，退回 XAML ToastHost");
 		}
-		base.ExtendsContentIntoTitleBar = true;
+		ExtendsContentIntoTitleBar = true;
 		SetTitleBar(AppTitleBar);
 		try
 		{
-			// 标题栏在 ContentCard 之上，避免被内容盖住
 			Canvas.SetZIndex(AppTitleBar, 100);
 		}
-		catch (Exception ex)
+		catch (Exception ex3)
 		{
-			LogHelper.LogError(ex, "[界面] 页面切换动画初始化失败");
+			LogHelper.LogError(ex3, "[界面] 页面切换动画初始化失败");
 		}
-		// 实例多开模式：标题栏（程序左上角）显示「回到程序界面」
 		try
 		{
 			_instancesBackButton = new Button
 			{
 				Content = "← 回到程序界面",
-				FontSize = 12,
-				Height = 30,
-				Padding = new Thickness(10, 0, 10, 0),
+				FontSize = 12.0,
+				Height = 30.0,
+				Padding = new Thickness(10.0, 0.0, 10.0, 0.0),
 				VerticalAlignment = VerticalAlignment.Center,
 				HorizontalAlignment = HorizontalAlignment.Left,
-				Margin = new Thickness(190, 0, 0, 0),
+				Margin = new Thickness(190.0, 0.0, 0.0, 0.0),
 				Visibility = Visibility.Collapsed
 			};
-			_instancesBackButton.Click += (_, _) => ExitInstancesMode();
+			_instancesBackButton.Click += (object _, RoutedEventArgs _) =>
+			{
+				ExitInstancesMode();
+			};
 			AppTitleBar.Children.Add(_instancesBackButton);
 		}
-		catch (Exception ex)
+		catch (Exception ex4)
 		{
-			LogHelper.LogError(ex, "[界面] 标题栏返回按钮创建失败");
+			LogHelper.LogError(ex4, "[界面] 标题栏返回按钮创建失败");
 		}
 		_appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(WindowNative.GetWindowHandle(this)));
 		_appWindow.Title = "BakaBox";
@@ -584,12 +553,12 @@ public sealed partial class MainWindow : Window
 		{
 			InitTrayIcon(windowHandle);
 		}
-		base.Closed += delegate
+		Closed += delegate
 		{
 			RemoveTrayIcon();
 		};
 		MusicService.StateChanged += OnMusicServiceStateChanged;
-		base.Closed += delegate
+		Closed += delegate
 		{
 			MusicService.StateChanged -= OnMusicServiceStateChanged;
 		};
@@ -600,7 +569,7 @@ public sealed partial class MainWindow : Window
 		{
 			_appWindow.SetIcon(text);
 		}
-		base.Activated += delegate
+		Activated += delegate
 		{
 			if (_iconRefreshPending)
 			{
@@ -620,48 +589,22 @@ public sealed partial class MainWindow : Window
 		LogHelper.Log("启动完成: AppDir=" + AppContext.BaseDirectory);
 		LogCleanup.RunScheduledCleanup();
 		InitializeMainNavigationIfNeeded();
-		// 诊断入口：--open-settings 直达设置页（验证卡片插入/排版用，正常启动无感知）。
-		try
-		{
-			if (Environment.GetCommandLineArgs().Any((string a) => string.Equals(a, "--open-settings", StringComparison.OrdinalIgnoreCase)))
-			{
-				base.DispatcherQueue.TryEnqueue(delegate
-				{
-					ShowPage(typeof(MhyunBox.Pages.SettingsPage));
-				});
-			}
-		}
-		catch
-		{
-		}
 	}
 
 	private void RootGrid_Loaded(object sender, RoutedEventArgs e)
 	{
 		ApplySettings();
-		// 2026-12-07 卡片颜色修复：主页卡片在导航初始化时构造（早于 ApplySettings），
-		// 构造时取色冻结在系统主题上（程序浅色 + 系统深色 → 反馈与更新卡黑底灰字）。
-		// 这里按已应用主题重建一次当前页缓存，所有构造时取色的卡片重新解析。
-		RefreshPagesForTheme();
-		LogHelper.Force("[主题自检] 启动时已按设置主题重建当前页（ThemeMode=" + SettingsManager.Instance.ThemeMode + "，IsDark=" + ThemeHelper.IsDark + "）");
 		CenterNavMenuItems();
 		CompositionTarget.Rendering += OnFirstRender;
-		base.DispatcherQueue.TryEnqueue(delegate
+		DispatcherQueue.TryEnqueue(() =>
 		{
 			AccountAutoLoginService.Start();
-			// 服务器列表自动发现：后台用已登录网易账号拉取服务器并自动注册预设（默认两个保留）
-			ServerAutoDiscovery.Start(8);
-			// DLL 构建时间校验：落后仓库或 DLL 与主程序不同批次时，提示加群换 DLL（每天最多一次）
+			ServerAutoDiscovery.Start();
 			BuildStampService.StartStartupCheck();
 			TryShowPendingNexusNotices();
-			// 用户定版（2026-11-01）：本机锁（程序账号/解锁弹窗）机制整体移除，启动不再要求解锁
 		});
 	}
 
-	/// <summary>
-	/// 启动时把会话多开的两条提示各弹一遍（验看文案用）。设置里的一次性开关，
-	/// 弹完立刻置回 false，正常使用不会重复打扰。
-	/// </summary>
 	private void TryShowPendingNexusNotices()
 	{
 		try
@@ -673,39 +616,39 @@ public sealed partial class MainWindow : Window
 			}
 			cfg.ShowNexusNoticesOnStartup = false;
 			SettingsManager.Save(cfg);
-			_ = DispatcherQueue.TryEnqueue(async () =>
+			DispatcherQueue.TryEnqueue(async () =>
 			{
 				try
 				{
 					await Task.Delay(900);
-					if (Content?.XamlRoot == null)
+					if (!(Content?.XamlRoot == null))
 					{
-						return;
+						ContentDialog agreement = new ContentDialog
+						{
+							Title = "使用会话多开 / 机器人号代理",
+							Content = NexusNotice.BuildAgreementContent(),
+							PrimaryButtonText = "我已了解，继续",
+							CloseButtonText = "暂不使用",
+							DefaultButton = ContentDialogButton.Primary,
+							XamlRoot = Content.XamlRoot
+						};
+						await DialogGate.ShowAsync(agreement);
+						ContentDialog poetry = new ContentDialog
+						{
+							Title = "元素之诗 · 机器人代理数量提醒",
+							Content = NexusNotice.BuildElementPoetryContent(6),
+							PrimaryButtonText = "知道了",
+							CloseButtonText = "继续启动",
+							DefaultButton = ContentDialogButton.Primary,
+							XamlRoot = Content.XamlRoot
+						};
+						await DialogGate.ShowAsync(poetry);
 					}
-					var agreement = new ContentDialog
-					{
-						Title = "使用会话多开 / 机器人号代理",
-						Content = MhyunBox.Pages.NexusNotice.BuildAgreementContent(),
-						PrimaryButtonText = "我已了解，继续",
-						CloseButtonText = "暂不使用",
-						DefaultButton = ContentDialogButton.Primary,
-						XamlRoot = Content.XamlRoot
-					};
-					await DialogGate.ShowAsync(agreement);
-					var poetry = new ContentDialog
-					{
-						Title = "元素之诗 · 机器人代理数量提醒",
-						Content = MhyunBox.Pages.NexusNotice.BuildElementPoetryContent(6),
-						PrimaryButtonText = "知道了",
-						CloseButtonText = "继续启动",
-						DefaultButton = ContentDialogButton.Primary,
-						XamlRoot = Content.XamlRoot
-					};
-					await DialogGate.ShowAsync(poetry);
 				}
-				catch (Exception ex)
+				catch (Exception ex2)
 				{
-					LogHelper.Log("[界面] 文案预览弹窗失败：" + ex.Message);
+					Exception ex3 = ex2;
+					LogHelper.Log("[界面] 文案预览弹窗失败：" + ex3.Message);
 				}
 			});
 		}
@@ -735,22 +678,17 @@ public sealed partial class MainWindow : Window
 	public void ApplySettings()
 	{
 		AppSettings instance = SettingsManager.Instance;
-		string themeMode = instance.ThemeMode;
-		// light-glass（透明浅色）归入 light 族：浅色控件/白字逻辑按 Light 渲染，
-		// 「透明感」只体现在 ContentCard 浮在壁纸上，内部面板仍走实色不穿透。
-		string text = themeMode switch
+		string text = instance.ThemeMode switch
 		{
-			"dark" => "dark",
-			"light" => "light",
-			"light-glass" => "light-glass",
-			"black" => "black",
-			_ => "system"
+			"dark" => "dark", 
+			"light" => "light", 
+			"black" => "black", 
+			_ => "system", 
 		};
 		bool flag = text != _lastTheme;
 		if (flag)
 		{
-			// black（黑底深色）按深色主题渲染（白字/深色控件），差异只在背景不透明度
-			ElementTheme elementTheme = (text == "light" || text == "light-glass") ? ElementTheme.Light : ElementTheme.Dark;
+			ElementTheme elementTheme = ((text == "light") ? ElementTheme.Light : ElementTheme.Dark);
 			try
 			{
 				RootGrid.RequestedTheme = elementTheme;
@@ -763,7 +701,7 @@ public sealed partial class MainWindow : Window
 			ElementTheme elementTheme4 = elementTheme3;
 			try
 			{
-				if (elementTheme4 != ElementTheme.Default)
+				if (elementTheme4 == ElementTheme.Default)
 				{
 				}
 			}
@@ -772,11 +710,6 @@ public sealed partial class MainWindow : Window
 			}
 			UpdateCaptionButtons();
 			_lastTheme = text;
-			// 主题切换后重建全局弹层字典：ContentDialog/Flyout/NavigationView 的实色
-			// 随主题变化（尤其黑底深色要纯黑），否则沿用启动时的那套会穿透或配色不一致。
-			ThemeHelper.ApplySolidComboPopup();
-			// 主题切换后重建页面缓存：页面是缓存复用的，代码后置构建的卡片背景
-			// 只在构造时取一次色，不重建的话切到深色内容页还是旧的浅色卡片
 			if (_appliedBefore)
 			{
 				RefreshPagesForTheme();
@@ -789,19 +722,26 @@ public sealed partial class MainWindow : Window
 			ContentBackground.Visibility = Visibility.Collapsed;
 			_bgVideoOpacity = Math.Clamp(instance.BackgroundOpacity, 0.0, 1.0);
 			EnsureBackgroundVideo().Opacity = _bgVideoOpacity;
-			bool flag2 = text == "dark" || text == "black" || (text == "system" && RootGrid.ActualTheme == ElementTheme.Dark);
-			// 黑底深色：内容卡也是实黑（不透明），与半透明壁纸彻底隔开，白色文字清晰
-			ContentCard.Background = (text == "black")
-				? new SolidColorBrush(Color.FromArgb(255, 12, 12, 12))
-				: TranslucentCardBackground(flag2);
+			int num;
+			switch (text)
+			{
+			case "system":
+				num = ((RootGrid.ActualTheme == ElementTheme.Dark) ? 1 : 0);
+				break;
+			default:
+				num = 0;
+				break;
+			case "dark":
+			case "black":
+				num = 1;
+				break;
+			}
+			bool flag2 = (byte)num != 0;
+			ContentCard.Background = ((text == "black") ? new SolidColorBrush(Color.FromArgb(byte.MaxValue, 12, 12, 12)) : new SolidColorBrush(flag2 ? Color.FromArgb(192, 14, 14, 14) : Color.FromArgb(150, 247, 247, 247)));
 		}
 		else if (text2 != null && File.Exists(text2))
 		{
-			// 图片壁纸：内容卡同样半透明让壁纸透出；内部面板仍是实色（ThemeHelper 已改）。
-			bool flag2 = text == "dark" || text == "black" || (text == "system" && RootGrid.ActualTheme == ElementTheme.Dark);
-			ContentCard.Background = (text == "black")
-				? new SolidColorBrush(Color.FromArgb(255, 12, 12, 12))
-				: TranslucentCardBackground(flag2);
+			ContentCard.Background = ResolveCardBackground();
 			ContentBackground.Source = new BitmapImage(new Uri("file:///" + text2.Replace('\\', '/')));
 			ContentBackground.Opacity = Math.Clamp(instance.BackgroundOpacity, 0.0, 1.0);
 			ContentBackground.Visibility = Visibility.Visible;
@@ -966,8 +906,6 @@ public sealed partial class MainWindow : Window
 		catch
 		{
 		}
-		// 2026-11-07 修复：旧实现无条件按文件名排序，完全忽略设置页拖拽保存的 MusicOrder，
-		// 导致「音乐列表顺序」与「背景视频轮播顺序」不一致。改为保存顺序优先 + 新文件按文件名排序追加。
 		List<string> scanned = new List<string>(_bgVideoPlaylist);
 		List<string> savedOrder = SettingsManager.Instance.MusicOrder ?? new List<string>();
 		HashSet<string> remaining = new HashSet<string>(scanned, StringComparer.OrdinalIgnoreCase);
@@ -1007,7 +945,6 @@ public sealed partial class MainWindow : Window
 		string mode = SettingsManager.Instance.PlaybackMode;
 		if (mode == "loop")
 		{
-			// 单曲循环：保持当前视频，由播放器 IsLoopingEnabled 负责重播，绝不换片。
 			_bgIndex = Math.Clamp(_bgIndex, 0, _bgVideoPlaylist.Count - 1);
 		}
 		else if (mode == "sequential")
@@ -1016,7 +953,6 @@ public sealed partial class MainWindow : Window
 		}
 		else if (_bgVideoPlaylist.Count > 1)
 		{
-			// 随机播放不重复当前片，避免「随机了两下又回到同一首」。
 			int previous = _bgIndex;
 			do
 			{
@@ -1033,16 +969,15 @@ public sealed partial class MainWindow : Window
 		{
 			return;
 		}
-		base.DispatcherQueue.TryEnqueue(delegate
+		DispatcherQueue.TryEnqueue(() =>
 		{
 			if (_bgCycleMode)
 			{
 				string text = PickNextBackgroundVideo();
 				if (text != null)
 				{
-					// loop（单曲循环）模式下让播放器自行循环，MediaEnded 后不再换片。
-					bool singleLoop = _bgVideoPlaylist.Count <= 1 || SettingsManager.Instance.PlaybackMode == "loop";
-					PlayBackgroundVideo(text, singleLoop);
+					bool loop = _bgVideoPlaylist.Count <= 1 || SettingsManager.Instance.PlaybackMode == "loop";
+					PlayBackgroundVideo(text, loop);
 				}
 			}
 		});
@@ -1086,7 +1021,7 @@ public sealed partial class MainWindow : Window
 			}
 			if (!_bgStateSubscribed)
 			{
-				player.PlaybackSession.PlaybackStateChanged += delegate(MediaPlaybackSession s, object _)
+				player.PlaybackSession.PlaybackStateChanged += (MediaPlaybackSession s, object _) =>
 				{
 					LogHelper.Log($"背景视频状态: {s.PlaybackState}");
 					try
@@ -1141,8 +1076,6 @@ public sealed partial class MainWindow : Window
 			systemMediaTransportControls.IsPreviousEnabled = false;
 			systemMediaTransportControls.PlaybackStatus = ((player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing) ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused);
 			systemMediaTransportControls.DisplayUpdater.Type = MediaPlaybackType.Music;
-			// 上行：视频文件名（去后缀 + 去 4K/30fps/60帧 之类的画质帧率标记），
-			// 不再是笼统的「视频背景播放」；下行：完整路径
 			string rawVideoTitle = Path.GetFileNameWithoutExtension(path);
 			string videoTitle = MusicService.CleanQualityTags(rawVideoTitle);
 			if (string.IsNullOrWhiteSpace(videoTitle))
@@ -1192,7 +1125,7 @@ public sealed partial class MainWindow : Window
 	private void OnBackgroundVideoOpened(MediaPlayer sender, object args)
 	{
 		MediaSource bgPendingSource = _bgPendingSource;
-		if (!(bgPendingSource == null) && ReferenceEquals(sender.Source, bgPendingSource))
+		if (!(bgPendingSource == null) && sender.Source == bgPendingSource)
 		{
 			string bgPendingPath = _bgPendingPath;
 			_bgPendingPath = null;
@@ -1262,7 +1195,7 @@ public sealed partial class MainWindow : Window
 	{
 		if (_bgVideoElement == null)
 		{
-			MediaPlayerElement item = (_bgVideoElement = new MediaPlayerElement
+			MediaPlayerElement mediaPlayerElement = new MediaPlayerElement
 			{
 				HorizontalAlignment = HorizontalAlignment.Stretch,
 				VerticalAlignment = VerticalAlignment.Stretch,
@@ -1271,7 +1204,10 @@ public sealed partial class MainWindow : Window
 				IsHitTestVisible = false,
 				AreTransportControlsEnabled = false,
 				AutoPlay = false
-			});
+			};
+			MediaPlayerElement mediaPlayerElement2 = mediaPlayerElement;
+			_bgVideoElement = mediaPlayerElement;
+			MediaPlayerElement item = mediaPlayerElement2;
 			ContentBackgroundGrid.Children.Insert(0, item);
 		}
 		return _bgVideoElement;
@@ -1371,8 +1307,7 @@ public sealed partial class MainWindow : Window
 		if ((object)_appWindow != null)
 		{
 			AppWindowTitleBar titleBar = _appWindow.TitleBar;
-			bool darkBar = RootGrid.ActualTheme == ElementTheme.Dark;
-			if (darkBar)
+			if (RootGrid.ActualTheme == ElementTheme.Dark)
 			{
 				titleBar.ButtonForegroundColor = Colors.White;
 				titleBar.ButtonBackgroundColor = Color.FromArgb(38, 0, 0, 0);
@@ -1421,7 +1356,6 @@ public sealed partial class MainWindow : Window
 
 	private void ShowPage(Type pageType)
 	{
-		// 「实例多开管理」独立弹窗已移除（2026-11-18），页面切换不再需要任何沉浸模式分支。
 		ApplyPageContent(pageType);
 	}
 
@@ -1432,24 +1366,22 @@ public sealed partial class MainWindow : Window
 			value = (Page)Activator.CreateInstance(pageType);
 			_pageCache[pageType] = value;
 		}
-		if (!ReferenceEquals(ContentFrame.Content, value))
+		if (ContentFrame.Content != value)
 		{
 			ContentFrame.Content = value;
 		}
 	}
 
-	/// <summary>回到程序界面：恢复左侧主导航并切回首页（带反向过渡动画）。</summary>
 	public void ExitInstancesMode()
 	{
 		NavigateTo("HomePage");
 	}
 
-	/// <summary>主题切换后刷新页面：清空页面缓存并按新主题重建当前页，使代码后置的界面立即跟随主题。</summary>
 	private void RefreshPagesForTheme()
 	{
 		try
 		{
-			Type? currentType = null;
+			Type currentType = null;
 			if (ContentFrame?.Content is Page current)
 			{
 				foreach (KeyValuePair<Type, Page> kv in _pageCache)
@@ -1475,7 +1407,6 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
-	/// <summary>设置变化后按当前主题重建缓存页面（客户端配置卡显示位置等即时生效）。</summary>
 	public void ReloadCachedPages()
 	{
 		RefreshPagesForTheme();
@@ -1489,11 +1420,9 @@ public sealed partial class MainWindow : Window
 		}
 		_mainNavigationInitialized = true;
 		NavView.MenuItems.Clear();
-		// 拖动开始后指针可能移出原导航项：由 NavView 兜底接收移动/抬起/取消。
-		NavView.AddHandler(UIElement.PointerMovedEvent, (PointerEventHandler)NavItem_PointerMoved, handledEventsToo: true);
-		NavView.AddHandler(UIElement.PointerReleasedEvent, (PointerEventHandler)NavItem_PointerReleased, handledEventsToo: true);
-		NavView.AddHandler(UIElement.PointerCanceledEvent, (PointerEventHandler)NavItem_PointerCanceled, handledEventsToo: true);
-		// 先按用户保存的顺序排，缺省/新增页面再按默认顺序补到末尾（兼容旧配置）。
+		NavView.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(NavItem_PointerMoved), handledEventsToo: true);
+		NavView.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(NavItem_PointerReleased), handledEventsToo: true);
+		NavView.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(NavItem_PointerCanceled), handledEventsToo: true);
 		List<string> savedOrder = SettingsManager.Instance.NavOrder ?? new List<string>();
 		HashSet<string> added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (string key in savedOrder)
@@ -1503,11 +1432,13 @@ public sealed partial class MainWindow : Window
 				AddNavItem(NavIconFor(key), key);
 			}
 		}
-		foreach ((Symbol icon, string key) in DefaultNavItems)
+		(Symbol, string)[] defaultNavItems = DefaultNavItems;
+		for (int i = 0; i < defaultNavItems.Length; i++)
 		{
-			if (added.Add(key))
+			var (icon, key2) = defaultNavItems[i];
+			if (added.Add(key2))
 			{
-				AddNavItem(icon, key);
+				AddNavItem(icon, key2);
 			}
 		}
 		ApplySimpleModeToNav();
@@ -1516,8 +1447,6 @@ public sealed partial class MainWindow : Window
 			navigationViewItem.FontWeight = FontWeights.SemiBold;
 			navigationViewItem.MinHeight = 48.0;
 		}
-		// 「黑屏(Esc)」固定放在设置项正上方：FooterMenuItems 在 WinUI3 中渲染于 SettingsItem 之上。
-		// 不进 Pages 字典（不切页）、不进 NavOrder（拖动排序只管 MenuItems），Tag 用于选中时拦截。
 		NavView.FooterMenuItems.Clear();
 		NavView.FooterMenuItems.Add(new NavigationViewItem
 		{
@@ -1527,7 +1456,6 @@ public sealed partial class MainWindow : Window
 			MinHeight = 48.0,
 			FontWeight = FontWeights.SemiBold
 		});
-		// 用户定版（2026-11-01）：导航栏底部「退出程序」项移除（程序退出走窗口关闭/托盘）
 		foreach (object menuItem in NavView.MenuItems)
 		{
 			if (menuItem is NavigationViewItem { Tag: string tag } navigationViewItem2 && tag == "HomePage")
@@ -1542,8 +1470,10 @@ public sealed partial class MainWindow : Window
 
 	private static Symbol NavIconFor(string key)
 	{
-		foreach ((Symbol icon, string itemKey) in DefaultNavItems)
+		(Symbol, string)[] defaultNavItems = DefaultNavItems;
+		for (int i = 0; i < defaultNavItems.Length; i++)
 		{
+			var (icon, itemKey) = defaultNavItems[i];
 			if (string.Equals(itemKey, key, StringComparison.OrdinalIgnoreCase))
 			{
 				return icon;
@@ -1564,11 +1494,10 @@ public sealed partial class MainWindow : Window
 				MinHeight = 48.0,
 				FontWeight = FontWeights.SemiBold
 			};
-			// handledEventsToo：NavigationView 内部会处理指针事件，必须显式接收才能做长按拖动。
-			item.AddHandler(UIElement.PointerPressedEvent, (PointerEventHandler)NavItem_PointerPressed, handledEventsToo: true);
-			item.AddHandler(UIElement.PointerMovedEvent, (PointerEventHandler)NavItem_PointerMoved, handledEventsToo: true);
-			item.AddHandler(UIElement.PointerReleasedEvent, (PointerEventHandler)NavItem_PointerReleased, handledEventsToo: true);
-			item.AddHandler(UIElement.PointerCanceledEvent, (PointerEventHandler)NavItem_PointerCanceled, handledEventsToo: true);
+			item.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(NavItem_PointerPressed), handledEventsToo: true);
+			item.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(NavItem_PointerMoved), handledEventsToo: true);
+			item.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(NavItem_PointerReleased), handledEventsToo: true);
+			item.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(NavItem_PointerCanceled), handledEventsToo: true);
 			NavView.MenuItems.Add(item);
 		}
 	}
@@ -1583,29 +1512,31 @@ public sealed partial class MainWindow : Window
 	{
 		try
 		{
-			if (sender is not NavigationViewItem item || item.Visibility != Visibility.Visible)
+			if (!(sender is NavigationViewItem { Visibility: <=Visibility.Visible } item))
 			{
 				return;
 			}
-			Windows.Foundation.Point local = e.GetCurrentPoint(item).Position;
-			if (!e.GetCurrentPoint(item).Properties.IsLeftButtonPressed)
+			Point local = e.GetCurrentPoint(item).Position;
+			if (e.GetCurrentPoint(item).Properties.IsLeftButtonPressed)
 			{
-				return;
+				CancelNavLongPressTimer();
+				_navDragItem = item;
+				_navPointer = e.Pointer;
+				_navDragPointerId = e.Pointer.PointerId;
+				_navDragStartX = local.X;
+				_navDragStartY = local.Y;
+				_navDragStartNavY = e.GetCurrentPoint(NavView).Position.Y;
+				_navDragActive = false;
+				_navDragTargetIndex = -1;
+				_navLongPressTimer = DispatcherQueue.CreateTimer();
+				_navLongPressTimer.Interval = TimeSpan.FromMilliseconds(200.0);
+				_navLongPressTimer.IsRepeating = false;
+				_navLongPressTimer.Tick += delegate
+				{
+					BeginNavDrag();
+				};
+				_navLongPressTimer.Start();
 			}
-			CancelNavLongPressTimer();
-			_navDragItem = item;
-			_navPointer = e.Pointer;
-			_navDragPointerId = e.Pointer.PointerId;
-			_navDragStartX = local.X;
-			_navDragStartY = local.Y;
-			_navDragStartNavY = e.GetCurrentPoint(NavView).Position.Y;
-			_navDragActive = false;
-			_navDragTargetIndex = -1;
-			_navLongPressTimer = DispatcherQueue.CreateTimer();
-			_navLongPressTimer.Interval = TimeSpan.FromMilliseconds(NavLongPressMs);
-			_navLongPressTimer.IsRepeating = false;
-			_navLongPressTimer.Tick += delegate { BeginNavDrag(); };
-			_navLongPressTimer.Start();
 		}
 		catch (Exception ex)
 		{
@@ -1626,18 +1557,14 @@ public sealed partial class MainWindow : Window
 			_navSelectionBeforeDrag = NavView.SelectedItem;
 			_suppressNavSelection = true;
 			_navDragTargetIndex = VisibleNavItems().IndexOf(_navDragItem);
-			// 锁定原始中心线：拖动过程中其他项会被让位动画移动，
-			// 若继续用实时 TransformToVisual 计算命中，目标会不断自增，导致项叠在一起。
 			_navItemCenters.Clear();
 			foreach (NavigationViewItem item in VisibleNavItems())
 			{
-				if (ReferenceEquals(item, _navDragItem) || item.ActualWidth <= 0.0 || item.ActualHeight <= 0.0)
+				if ((object)item != _navDragItem && !(item.ActualWidth <= 0.0) && !(item.ActualHeight <= 0.0))
 				{
-					continue;
+					Rect bounds = item.TransformToVisual(NavView).TransformBounds(new Rect(0.0, 0.0, item.ActualWidth, item.ActualHeight));
+					_navItemCenters[item] = bounds.Top + bounds.Height / 2.0;
 				}
-				Windows.Foundation.Rect bounds = item.TransformToVisual(NavView)
-					.TransformBounds(new Windows.Foundation.Rect(0.0, 0.0, item.ActualWidth, item.ActualHeight));
-				_navItemCenters[item] = bounds.Top + bounds.Height / 2.0;
 			}
 			if (_navPointer != null)
 			{
@@ -1657,9 +1584,9 @@ public sealed partial class MainWindow : Window
 
 	private List<NavigationViewItem> VisibleNavItems()
 	{
-		return NavView.MenuItems.OfType<NavigationViewItem>()
-			.Where((NavigationViewItem item) => item.Visibility == Visibility.Visible)
-			.ToList();
+		return (from item in NavView.MenuItems.OfType<NavigationViewItem>()
+			where item.Visibility == Visibility.Visible
+			select item).ToList();
 	}
 
 	private int NavDropIndexFor(double pointerY)
@@ -1667,20 +1594,17 @@ public sealed partial class MainWindow : Window
 		int index = 0;
 		foreach (NavigationViewItem item in VisibleNavItems())
 		{
-			if (ReferenceEquals(item, _navDragItem) || item.ActualWidth <= 0.0 || item.ActualHeight <= 0.0)
+			if ((object)item != _navDragItem && !(item.ActualWidth <= 0.0) && !(item.ActualHeight <= 0.0))
 			{
-				continue;
-			}
-			double centerY;
-			if (!_navItemCenters.TryGetValue(item, out centerY))
-			{
-				Windows.Foundation.Rect bounds = item.TransformToVisual(NavView)
-					.TransformBounds(new Windows.Foundation.Rect(0.0, 0.0, item.ActualWidth, item.ActualHeight));
-				centerY = bounds.Top + bounds.Height / 2.0;
-			}
-			if (pointerY > centerY)
-			{
-				index++;
+				if (!_navItemCenters.TryGetValue(item, out var centerY))
+				{
+					Rect bounds = item.TransformToVisual(NavView).TransformBounds(new Rect(0.0, 0.0, item.ActualWidth, item.ActualHeight));
+					centerY = bounds.Top + bounds.Height / 2.0;
+				}
+				if (pointerY > centerY)
+				{
+					index++;
+				}
 			}
 		}
 		return index;
@@ -1694,12 +1618,11 @@ public sealed partial class MainWindow : Window
 		}
 		try
 		{
-			Windows.Foundation.Point local = e.GetCurrentPoint(_navDragItem).Position;
-			Windows.Foundation.Point navPoint = e.GetCurrentPoint(NavView).Position;
+			Point local = e.GetCurrentPoint(_navDragItem).Position;
+			Point navPoint = e.GetCurrentPoint(NavView).Position;
 			if (!_navDragActive)
 			{
-				if (Math.Abs(local.X - _navDragStartX) > NavDragMoveThreshold
-					|| Math.Abs(local.Y - _navDragStartY) > NavDragMoveThreshold)
+				if (Math.Abs(local.X - _navDragStartX) > 6.0 || Math.Abs(local.Y - _navDragStartY) > 6.0)
 				{
 					CancelNavLongPressTimer();
 				}
@@ -1708,11 +1631,16 @@ public sealed partial class MainWindow : Window
 			e.Handled = true;
 			if (_navDragItem.RenderTransform is CompositeTransform dragTransform)
 			{
-				// 跟随幅度略小于指针位移并限幅，避免拖得太快时越过让位槽位造成视觉重叠
 				double travel = navPoint.Y - _navDragStartNavY;
-				double limit = Math.Max(NavItemMinHeight, (VisibleNavItems().Count - 1) * NavItemMinHeight);
-				if (travel > limit) travel = limit;
-				if (travel < -limit) travel = -limit;
+				double limit = Math.Max(48.0, (double)(VisibleNavItems().Count - 1) * 48.0);
+				if (travel > limit)
+				{
+					travel = limit;
+				}
+				if (travel < 0.0 - limit)
+				{
+					travel = 0.0 - limit;
+				}
 				dragTransform.TranslateY = travel * 0.92;
 			}
 			int target = NavDropIndexFor(navPoint.Y);
@@ -1726,21 +1654,20 @@ public sealed partial class MainWindow : Window
 			for (int i = 0; i < visible.Count; i++)
 			{
 				NavigationViewItem item = visible[i];
-				if (ReferenceEquals(item, _navDragItem))
+				if ((object)item != _navDragItem)
 				{
-					continue;
+					int otherIndex = ((i > source) ? (i - 1) : i);
+					double shift = 0.0;
+					if (target > source && otherIndex >= source && otherIndex < target)
+					{
+						shift = -48.0;
+					}
+					else if (target < source && otherIndex >= target && otherIndex < source)
+					{
+						shift = 48.0;
+					}
+					SetNavTranslateY(item, shift);
 				}
-				int otherIndex = i > source ? i - 1 : i;
-				double shift = 0.0;
-				if (target > source && otherIndex >= source && otherIndex < target)
-				{
-					shift = -NavItemMinHeight;
-				}
-				else if (target < source && otherIndex >= target && otherIndex < source)
-				{
-					shift = NavItemMinHeight;
-				}
-				SetNavTranslateY(item, shift);
 			}
 		}
 		catch (Exception ex)
@@ -1767,7 +1694,7 @@ public sealed partial class MainWindow : Window
 
 	private void FinishNavDrag(bool commit)
 	{
-		NavigationViewItem? item = _navDragItem;
+		NavigationViewItem item = _navDragItem;
 		if (item == null)
 		{
 			return;
@@ -1777,28 +1704,33 @@ public sealed partial class MainWindow : Window
 		CancelNavLongPressTimer();
 		try
 		{
-			if (wasActive)
+			if (!wasActive)
 			{
-				if (_navPointer != null)
+				return;
+			}
+			if (_navPointer != null)
+			{
+				try
 				{
-					try { item.ReleasePointerCapture(_navPointer); } catch { }
+					item.ReleasePointerCapture(_navPointer);
 				}
-				_suppressNavSelection = true;
-				if (commit && _navDragTargetIndex >= 0 && _navDragTargetIndex != VisibleNavItems().IndexOf(item))
+				catch
 				{
-					// 让位预览的位移本就是在模拟重排后的新槽位：提交时必须同步清零再重排，
-					// 同帧渲染，视觉连续（位移动画已到位时跳变恰好为 0）。
-					foreach (NavigationViewItem visible in NavView.MenuItems.OfType<NavigationViewItem>())
-					{
-						ResetNavTranslateY(visible);
-					}
-					reordered = true;
-					CommitNavReorder(item, _navDragTargetIndex);
 				}
-				if (_navSelectionBeforeDrag is NavigationViewItem previous && NavView.MenuItems.Contains(previous))
+			}
+			_suppressNavSelection = true;
+			if (commit && _navDragTargetIndex >= 0 && _navDragTargetIndex != VisibleNavItems().IndexOf(item))
+			{
+				foreach (NavigationViewItem visible in NavView.MenuItems.OfType<NavigationViewItem>())
 				{
-					NavView.SelectedItem = previous;
+					ResetNavTranslateY(visible);
 				}
+				reordered = true;
+				CommitNavReorder(item, _navDragTargetIndex);
+			}
+			if (_navSelectionBeforeDrag is NavigationViewItem previous && NavView.MenuItems.Contains(previous))
+			{
+				NavView.SelectedItem = previous;
 			}
 		}
 		catch (Exception ex)
@@ -1807,24 +1739,21 @@ public sealed partial class MainWindow : Window
 		}
 		finally
 		{
-			// 收尾：未重排（取消/落回原位）时让位项从当前位移平滑滑回 0；
-			// 已重排时上面已同步清零，这里只兜底；被拖项始终同步清零。
 			if (!reordered)
 			{
-				foreach (NavigationViewItem visible in NavView.MenuItems.OfType<NavigationViewItem>())
+				foreach (NavigationViewItem visible2 in NavView.MenuItems.OfType<NavigationViewItem>())
 				{
-					if (ReferenceEquals(visible, item))
+					if ((object)visible2 != item)
 					{
-						continue;
+						SettleNavTranslateY(visible2);
 					}
-					SettleNavTranslateY(visible);
 				}
 			}
 			else
 			{
-				foreach (NavigationViewItem visible in NavView.MenuItems.OfType<NavigationViewItem>())
+				foreach (NavigationViewItem visible3 in NavView.MenuItems.OfType<NavigationViewItem>())
 				{
-					ResetNavTranslateY(visible);
+					ResetNavTranslateY(visible3);
 				}
 			}
 			ResetNavTranslateY(item);
@@ -1836,30 +1765,36 @@ public sealed partial class MainWindow : Window
 			item.Opacity = 1.0;
 			_navDragItem = null;
 			_navPointer = null;
-			_navDragPointerId = 0;
+			_navDragPointerId = 0u;
 			_navDragTargetIndex = -1;
 			_navItemCenters.Clear();
 			_navDragActive = false;
 			_navSelectionBeforeDrag = null;
-			DispatcherQueue.TryEnqueue(() => _suppressNavSelection = false);
+			DispatcherQueue.TryEnqueue(() =>
+			{
+				_suppressNavSelection = false;
+			});
 		}
 	}
 
-	/// <summary>让位项收尾：仍有位移就播放短动画滑回 0（平滑复位）；没位移就确保同步清零。</summary>
 	private static void SettleNavTranslateY(FrameworkElement element)
 	{
-		switch (element.RenderTransform)
+		Transform renderTransform = element.RenderTransform;
+		Transform transform = renderTransform;
+		if (!(transform is TranslateTransform translate))
 		{
-		case TranslateTransform translate when Math.Abs(translate.Y) > 0.5:
-			AnimateNavTransform(translate, "Y", translate.Y, 0.0);
-			break;
-		case CompositeTransform composite when Math.Abs(composite.TranslateY) > 0.5:
-			AnimateNavTransform(composite, "TranslateY", composite.TranslateY, 0.0);
-			break;
-		default:
-			ResetNavTranslateY(element);
-			break;
+			if (transform is CompositeTransform composite && Math.Abs(composite.TranslateY) > 0.5)
+			{
+				AnimateNavTransform(composite, "TranslateY", composite.TranslateY, 0.0);
+				return;
+			}
 		}
+		else if (Math.Abs(translate.Y) > 0.5)
+		{
+			AnimateNavTransform(translate, "Y", translate.Y, 0.0);
+			return;
+		}
+		ResetNavTranslateY(element);
 	}
 
 	private void CommitNavReorder(NavigationViewItem item, int visibleTarget)
@@ -1870,9 +1805,6 @@ public sealed partial class MainWindow : Window
 		{
 			return;
 		}
-		// 关键：清掉内部菜单 ListView 的默认容器过渡（ReorderThemeTransition 等）。
-		// 重排 RemoveAt+Insert 会触发这些内置动画，让被影响的项在松手后
-		// 再用约 200ms 自带动画滑向新槽位，与我们的位移清零叠加 = 复位漂移。
 		try
 		{
 			List<object> hosts = new List<object>();
@@ -1881,21 +1813,20 @@ public sealed partial class MainWindow : Window
 			{
 				if (host is ListView listView)
 				{
-					// WinUI3 的 TransitionCollection 在 Media.Animation 命名空间
-					listView.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
-					listView.Transitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
+					listView.ItemContainerTransitions = new TransitionCollection();
+					listView.Transitions = new TransitionCollection();
 				}
 			}
 		}
 		catch
 		{
 		}
-		List<NavigationViewItem> others = visible.Where((NavigationViewItem n) => !ReferenceEquals(n, item)).ToList();
+		List<NavigationViewItem> others = visible.Where((NavigationViewItem n) => (object)n != item).ToList();
 		int insertAt;
 		if (visibleTarget >= others.Count)
 		{
-			NavigationViewItem? last = others.LastOrDefault();
-			insertAt = (last != null) ? (NavView.MenuItems.IndexOf(last) + 1) : NavView.MenuItems.Count;
+			NavigationViewItem last = others.LastOrDefault();
+			insertAt = ((last != null) ? (NavView.MenuItems.IndexOf(last) + 1) : NavView.MenuItems.Count);
 		}
 		else
 		{
@@ -1909,30 +1840,32 @@ public sealed partial class MainWindow : Window
 		}
 		NavView.MenuItems.Insert(Math.Max(0, Math.Min(insertAt, NavView.MenuItems.Count)), item);
 		AppSettings settings = SettingsManager.Instance;
-		settings.NavOrder = NavView.MenuItems.OfType<NavigationViewItem>()
-			.Where((NavigationViewItem n) => n.Tag is string)
-			.Select((NavigationViewItem n) => (string)n.Tag!)
-			.ToList();
+		settings.NavOrder = (from n in NavView.MenuItems.OfType<NavigationViewItem>()
+			where n.Tag is string
+			select (string)n.Tag).ToList();
 		SettingsManager.Save(settings);
 		ApplySimpleModeToNav();
 		CenterNavMenuItems();
-		ShowToast("导航顺序已保存", ok: true);
+		ShowToast("导航顺序已保存", true);
 		LogHelper.Log("[导航] 顺序已保存：" + string.Join(" > ", settings.NavOrder));
 	}
 
-	/// <summary>同步清零位移（不带动画）：先停掉持有中的动画再赋值，否则 HoldEnd 会盖掉新值造成重叠。</summary>
 	private static void ResetNavTranslateY(FrameworkElement element)
 	{
-		switch (element.RenderTransform)
+		Transform renderTransform = element.RenderTransform;
+		Transform transform = renderTransform;
+		if (!(transform is TranslateTransform translate))
 		{
-		case TranslateTransform translate:
+			if (transform is CompositeTransform composite)
+			{
+				StopNavBoard(composite);
+				composite.TranslateY = 0.0;
+			}
+		}
+		else
+		{
 			StopNavBoard(translate);
 			translate.Y = 0.0;
-			break;
-		case CompositeTransform composite:
-			StopNavBoard(composite);
-			composite.TranslateY = 0.0;
-			break;
 		}
 	}
 
@@ -1941,32 +1874,30 @@ public sealed partial class MainWindow : Window
 		if (element.RenderTransform is TranslateTransform translate)
 		{
 			AnimateNavTransform(translate, "Y", translate.Y, y);
-			return;
 		}
-		if (element.RenderTransform is CompositeTransform composite)
+		else if (element.RenderTransform is CompositeTransform composite)
 		{
 			AnimateNavTransform(composite, "TranslateY", composite.TranslateY, y);
-			return;
 		}
-		if (y == 0.0)
+		else if (y != 0.0)
 		{
-			return;
+			TranslateTransform created = (TranslateTransform)(element.RenderTransform = new TranslateTransform());
+			AnimateNavTransform(created, "Y", 0.0, y);
 		}
-		TranslateTransform created = new TranslateTransform();
-		element.RenderTransform = created;
-		AnimateNavTransform(created, "Y", 0.0, y);
 	}
-
-	/// <summary>按目标对象记录在播/持有中的 Storyboard。HoldEnd 动画完成后仍占用属性值，
-	/// 直接赋值会被覆盖（表现为项停在 ±48px 位移上与邻居重叠），所以赋值前必须先 Stop。</summary>
-	private static readonly Dictionary<DependencyObject, Storyboard> NavActiveBoards = new Dictionary<DependencyObject, Storyboard>();
 
 	private static void StopNavBoard(DependencyObject target)
 	{
-		if (NavActiveBoards.TryGetValue(target, out Storyboard? board))
+		if (NavActiveBoards.TryGetValue(target, out var board))
 		{
 			NavActiveBoards.Remove(target);
-			try { board.Stop(); } catch { }
+			try
+			{
+				board.Stop();
+			}
+			catch
+			{
+			}
 		}
 	}
 
@@ -1974,14 +1905,16 @@ public sealed partial class MainWindow : Window
 	{
 		try
 		{
-			// 同一目标同一属性只允许一个动画在播：先停掉旧的（含 HoldEnd 持有），避免互相抢占。
 			StopNavBoard(target);
 			DoubleAnimation animation = new DoubleAnimation
 			{
 				From = from,
 				To = to,
 				Duration = new Duration(TimeSpan.FromMilliseconds(160.0)),
-				EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+				EasingFunction = new CubicEase
+				{
+					EasingMode = EasingMode.EaseOut
+				}
 			};
 			Storyboard.SetTarget(animation, target);
 			Storyboard.SetTargetProperty(animation, property);
@@ -1996,13 +1929,6 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
-	/// <summary>简易模式隐藏页配置已变化（勾选项增删或设置入口自动复原），供设置页刷新勾选框。</summary>
-	public static event Action? SimpleModeHiddenChanged;
-
-	/// <summary>设置入口隐藏后的 5 秒自动复原定时器（简易模式不允许把「设置」永久藏起来）。</summary>
-	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _simpleModeSettingsRestoreTimer;
-
-	/// <summary>设置入口被隐藏时启动 5 秒倒计时；到点后把「SettingsPage」从隐藏清单移除、恢复导航并通知设置页刷新勾选框。</summary>
 	private void ScheduleSimpleModeSettingsRestore(bool settingsHidden)
 	{
 		if (!settingsHidden)
@@ -2013,7 +1939,7 @@ public sealed partial class MainWindow : Window
 		if (_simpleModeSettingsRestoreTimer == null)
 		{
 			_simpleModeSettingsRestoreTimer = DispatcherQueue.CreateTimer();
-			_simpleModeSettingsRestoreTimer.Interval = TimeSpan.FromSeconds(5);
+			_simpleModeSettingsRestoreTimer.Interval = TimeSpan.FromSeconds(5.0);
 			_simpleModeSettingsRestoreTimer.IsRepeating = false;
 			_simpleModeSettingsRestoreTimer.Tick += delegate
 			{
@@ -2030,9 +1956,9 @@ public sealed partial class MainWindow : Window
 					SimpleModeHiddenChanged?.Invoke();
 					ShowToast("设置入口已自动恢复显示（简易模式不会隐藏「设置」）");
 				}
-				catch (Exception exRestore)
+				catch (Exception ex)
 				{
-					LogHelper.LogError(exRestore, "[简易模式] 设置入口自动复原失败");
+					LogHelper.LogError(ex, "[简易模式] 设置入口自动复原失败");
 				}
 			};
 		}
@@ -2040,33 +1966,31 @@ public sealed partial class MainWindow : Window
 		_simpleModeSettingsRestoreTimer.Start();
 	}
 
-	/// <summary>把简易模式状态应用到左侧导航（按设置里勾选的隐藏页隐藏对应项；当前选中项被隐藏时切到快速启动）。</summary>
 	public void ApplySimpleModeToNav()
 	{
 		try
 		{
 			bool simple = SettingsManager.Instance.SimpleMode;
 			List<string> hiddenPages = SettingsManager.Instance.SimpleHiddenPages ?? new List<string>();
-			NavigationViewItem? selectedItem = null;
+			NavigationViewItem selectedItem = null;
 			foreach (object item in NavView.MenuItems)
 			{
-				if (item is NavigationViewItem nvi && nvi.Tag is string tag)
+				if (item is NavigationViewItem { Tag: string tag } nvi)
 				{
 					bool hidden = simple && hiddenPages.Contains(tag);
-					nvi.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
-					if (ReferenceEquals(NavView.SelectedItem, nvi))
+					nvi.Visibility = (hidden ? Visibility.Collapsed : Visibility.Visible);
+					if (NavView.SelectedItem == nvi)
 					{
 						selectedItem = nvi;
 					}
 				}
 			}
-			// 「设置」入口（NavView 底部 SettingsItem）：勾选后简易模式临时隐藏，5 秒后自动复原
 			bool settingsHidden = false;
 			if (NavView.SettingsItem is NavigationViewItem settingsItem)
 			{
 				settingsHidden = simple && hiddenPages.Contains("SettingsPage");
-				settingsItem.Visibility = settingsHidden ? Visibility.Collapsed : Visibility.Visible;
-				if (settingsHidden && ReferenceEquals(NavView.SelectedItem, settingsItem))
+				settingsItem.Visibility = (settingsHidden ? Visibility.Collapsed : Visibility.Visible);
+				if (settingsHidden && NavView.SelectedItem == settingsItem)
 				{
 					NavigateTo("GroupsQuickPage");
 				}
@@ -2089,7 +2013,7 @@ public sealed partial class MainWindow : Window
 		{
 			return;
 		}
-		// 「黑屏(Esc)」不是页面：触发黑幕后把选中态还原到原页面，避免页面被换成空内容。
+		(Type, string) value;
 		if (args.SelectedItem is NavigationViewItem { Tag: string blackTag } && blackTag == "BlackScreen")
 		{
 			BlackScreenService.Start();
@@ -2102,11 +2026,12 @@ public sealed partial class MainWindow : Window
 			{
 				NavView.SelectedItem = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault();
 			}
-			DispatcherQueue.TryEnqueue(() => _suppressNavSelection = false);
-			return;
+			DispatcherQueue.TryEnqueue(() =>
+			{
+				_suppressNavSelection = false;
+			});
 		}
-		(Type, string) value;
-		if (args.IsSettingsSelected)
+		else if (args.IsSettingsSelected)
 		{
 			RecordNavigation("Settings");
 			_lastNavSelection = sender.SettingsItem;
@@ -2126,13 +2051,13 @@ public sealed partial class MainWindow : Window
 		{
 			return;
 		}
-		base.DispatcherQueue.TryEnqueue(delegate
+		DispatcherQueue.TryEnqueue(() =>
 		{
 			RecordNavigation(key);
 			ShowPage(value.Item1);
-			foreach (object menuItem in NavView.MenuItems)
+			foreach (object current in NavView.MenuItems)
 			{
-				if (menuItem is NavigationViewItem { Tag: string tag } navigationViewItem && tag == key)
+				if (current is NavigationViewItem { Tag: string tag } navigationViewItem && tag == key)
 				{
 					NavView.SelectedItem = navigationViewItem;
 					_lastNavSelection = navigationViewItem;
@@ -2193,7 +2118,6 @@ public sealed partial class MainWindow : Window
 
 	private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
 	{
-		// 黑屏期间 Esc 只用于撤黑幕/恢复亮度，绝不能穿透到「打开设置 / 退出程序」分支
 		if (BlackScreenService.IsActive && e.Key == VirtualKey.Escape)
 		{
 			BlackScreenService.Stop();
@@ -2272,8 +2196,7 @@ public sealed partial class MainWindow : Window
 		}
 		else if (e.Key == VirtualKey.Z && IsCtrlDown())
 		{
-			// 快速启动页 = 撤销上次删除；其他页 = 返回上一页（页面级加速键已移除，避免 WinUI 悬停显示「Ctrl+Z」提示）
-			if (ContentFrame.Content is Pages.GroupsQuickPage quick)
+			if (ContentFrame.Content is GroupsQuickPage quick)
 			{
 				quick.RequestUndoLastDelete();
 			}
@@ -2309,7 +2232,7 @@ public sealed partial class MainWindow : Window
 		{
 			_scrollDirection = direction;
 			_scrollTimer?.Stop();
-			_scrollTimer = base.DispatcherQueue.CreateTimer();
+			_scrollTimer = DispatcherQueue.CreateTimer();
 			_scrollTimer.Interval = TimeSpan.FromMilliseconds(24.0);
 			_scrollTimer.IsRepeating = true;
 			int dir = direction;
@@ -2425,7 +2348,6 @@ public sealed partial class MainWindow : Window
 
 	private static nint WndProc(nint hWnd, uint msg, nint wParam, nint lParam)
 	{
-		// 托盘回调走独立消息号，先于 switch 处理，避免被框架内部消息挤掉。
 		if (msg == _trayCallbackMsg)
 		{
 			_instance?.HandleTrayMessage(lParam);
@@ -2508,7 +2430,7 @@ public sealed partial class MainWindow : Window
 		{
 			double left = paneLength - 3.0;
 			ContentBackgroundClipper.Margin = new Thickness(left, -2.0, -1.0, -3.0);
-			PaneBackdrop.Width = _instancesMode ? 0.0 : paneLength;
+			PaneBackdrop.Width = (_instancesMode ? 0.0 : paneLength);
 		}
 	}
 
@@ -2519,14 +2441,18 @@ public sealed partial class MainWindow : Window
 
 	private static void SetTranslateX(FrameworkElement element, double x)
 	{
-		switch (element.RenderTransform)
+		Transform renderTransform = element.RenderTransform;
+		Transform transform = renderTransform;
+		if (!(transform is TranslateTransform translateTransform))
 		{
-		case TranslateTransform translateTransform:
+			if (transform is CompositeTransform compositeTransform)
+			{
+				compositeTransform.TranslateX = x;
+			}
+		}
+		else
+		{
 			translateTransform.X = x;
-			break;
-		case CompositeTransform compositeTransform:
-			compositeTransform.TranslateX = x;
-			break;
 		}
 	}
 
@@ -2574,7 +2500,7 @@ public sealed partial class MainWindow : Window
 				_centerAttempts++;
 				if (_centerRetryTimer == null)
 				{
-					_centerRetryTimer = base.DispatcherQueue.CreateTimer();
+					_centerRetryTimer = DispatcherQueue.CreateTimer();
 					_centerRetryTimer.Interval = TimeSpan.FromMilliseconds(100.0);
 					_centerRetryTimer.Tick += delegate
 					{
@@ -2656,16 +2582,12 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
-	/// <summary>
-	/// 托盘悬浮提示（用户定版）：第一行 MhyUnBox-Notel，第二行「正在播放:音乐文件名」。
-	/// szTip 是 WCHAR[128]，留一个字符给结尾 \0；曲目名沿用媒体卡的去后缀/去画质标记规则。
-	/// </summary>
 	private static string BuildTrayTip()
 	{
 		string title;
 		try
 		{
-			string? path = MusicService.CurrentPath;
+			string path = MusicService.CurrentPath;
 			if (string.IsNullOrWhiteSpace(path))
 			{
 				title = "无";
@@ -2674,7 +2596,7 @@ public sealed partial class MainWindow : Window
 			{
 				string raw = Path.GetFileNameWithoutExtension(path);
 				string name = MusicService.CleanQualityTags(raw);
-				title = string.IsNullOrWhiteSpace(name) ? raw : name;
+				title = (string.IsNullOrWhiteSpace(name) ? raw : name);
 			}
 		}
 		catch
@@ -2682,10 +2604,9 @@ public sealed partial class MainWindow : Window
 			title = "无";
 		}
 		string tip = "MhyUnBox-Notel\n正在播放:" + title;
-		return tip.Length > 127 ? tip.Substring(0, 127) : tip;
+		return (tip.Length > 127) ? tip.Substring(0, 127) : tip;
 	}
 
-	/// <summary>曲目/播放状态变化时刷新托盘悬浮提示（内容没变就不打扰 shell）。</summary>
 	private void UpdateTrayTip()
 	{
 		if (_trayIcon == IntPtr.Zero)
@@ -2695,32 +2616,27 @@ public sealed partial class MainWindow : Window
 		try
 		{
 			string tip = BuildTrayTip();
-			if (string.Equals(tip, _lastTrayTip, StringComparison.Ordinal))
+			if (!string.Equals(tip, _lastTrayTip, StringComparison.Ordinal))
 			{
-				return;
+				_lastTrayTip = tip;
+				NotifyIconData data = new NotifyIconData
+				{
+					cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
+					hWnd = WindowNative.GetWindowHandle(this),
+					uID = 1u,
+					uFlags = 133u,
+					uCallbackMessage = _trayCallbackMsg,
+					szTip = tip
+				};
+				bool ok = Shell_NotifyIcon(1u, ref data);
+				LogHelper.Force("[托盘] 提示已刷新 ok=" + ok + " [" + tip.Replace("\n", " | ") + "]");
 			}
-			_lastTrayTip = tip;
-			NotifyIconData data = new NotifyIconData
-			{
-				cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
-				hWnd = WindowNative.GetWindowHandle(this),
-				uID = TrayIconId,
-				// NIM_MODIFY 必须把 NIF_MESSAGE / NIF_SHOWTIP 一起带上：
-				// 少了前者会把回调冲掉（左右键失灵），少了后者会把标准悬停提示关掉。
-				uFlags = NifMessage | NifTip | NifShowTip,
-				uCallbackMessage = _trayCallbackMsg,
-				szTip = tip
-			};
-			bool ok = Shell_NotifyIcon(NimModify, ref data);
-			LogHelper.Force("[托盘] 提示已刷新 ok=" + ok + " [" + tip.Replace("\n", " | ") + "]");
 		}
 		catch (Exception ex)
 		{
 			LogHelper.LogError(ex, "更新托盘悬浮提示失败");
 		}
 	}
-
-	private string _lastTrayTip = "";
 
 	private void InitTrayIcon(nint hwnd)
 	{
@@ -2737,8 +2653,8 @@ public sealed partial class MainWindow : Window
 			{
 				cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
 				hWnd = hwnd,
-				uID = TrayIconId,
-				uFlags = NifMessage | NifIcon | NifTip | NifShowTip,
+				uID = 1u,
+				uFlags = 135u,
 				uCallbackMessage = _trayCallbackMsg,
 				hIcon = num,
 				szTip = BuildTrayTip()
@@ -2748,9 +2664,7 @@ public sealed partial class MainWindow : Window
 			Shell_NotifyIcon(2u, ref lpdata2);
 			_trayIcon = num;
 			bool flag = Shell_NotifyIcon(0u, ref lpdata);
-			LogHelper.Force("[托盘] NIM_ADD added=" + flag + " cbSize=" + lpdata.cbSize
-				+ " flags=0x" + lpdata.uFlags.ToString("X") + " callback=" + lpdata.uCallbackMessage
-				+ " tip=[" + lpdata.szTip.Replace("\n", " | ") + "]");
+			LogHelper.Force("[托盘] NIM_ADD added=" + flag + " cbSize=" + lpdata.cbSize + " flags=0x" + lpdata.uFlags.ToString("X") + " callback=" + lpdata.uCallbackMessage + " tip=[" + lpdata.szTip.Replace("\n", " | ") + "]");
 			string[] array = new string[6]
 			{
 				"托盘图标初始化: added=",
@@ -2767,9 +2681,9 @@ public sealed partial class MainWindow : Window
 			LogHelper.Log(string.Concat(array));
 			if (!flag)
 			{
-				base.DispatcherQueue.TryEnqueue(delegate
+				DispatcherQueue.TryEnqueue(() =>
 				{
-					Microsoft.UI.Dispatching.DispatcherQueueTimer timer = base.DispatcherQueue.CreateTimer();
+					Microsoft.UI.Dispatching.DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
 					int attempts = 0;
 					timer.Interval = TimeSpan.FromSeconds(1.0);
 					timer.Tick += delegate
@@ -2783,20 +2697,17 @@ public sealed partial class MainWindow : Window
 					timer.Start();
 				});
 			}
-			// NIM_SETVERSION 同样传完整结构：部分 shell 实现会按这次的 uFlags 重设登记项，
-			// 若这里 uFlags=0 可能把刚加上的 NIF_SHOWTIP / 回调消息抹掉。
 			NotifyIconData lpdata3 = new NotifyIconData
 			{
 				cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
 				hWnd = hwnd,
-				uID = TrayIconId,
-				uFlags = NifMessage | NifTip | NifShowTip,
+				uID = 1u,
+				uFlags = 133u,
 				uCallbackMessage = _trayCallbackMsg,
 				szTip = lpdata.szTip,
 				uTimeoutOrVersion = 4u
 			};
-			LogHelper.Force("[托盘] NIM_SETVERSION ok=" + Shell_NotifyIcon(4u, ref lpdata3)
-				+ " flags=0x" + lpdata3.uFlags.ToString("X"));
+			LogHelper.Force("[托盘] NIM_SETVERSION ok=" + Shell_NotifyIcon(4u, ref lpdata3) + " flags=0x" + lpdata3.uFlags.ToString("X"));
 		}
 		catch (Exception ex)
 		{
@@ -2861,27 +2772,19 @@ public sealed partial class MainWindow : Window
 
 	private void HandleTrayMessage(nint lParam)
 	{
-		// lParam 低位是鼠标消息（WM_LBUTTONUP / WM_RBUTTONUP …），高位是图标 ID。
-		long raw = ((nint)lParam).ToInt64();
-		uint mouseMsg = (uint)(raw & 0xFFFFL);
-		// VERSION_4 下 shell 在光标停留期间会每几毫秒发一条 WM_MOUSEMOVE(512)，
-		// 全量记会把日志刷爆（实测一秒上百条），只记会触发动作的消息。
-		if (mouseMsg != 512u)
+		nint num = lParam;
+		long raw = ((IntPtr)num).ToInt64();
+		uint mouseMsg = (uint)(raw & 0xFFFF);
+		if (mouseMsg != 512)
 		{
-			LogHelper.Force("[托盘] 回调 msg=" + mouseMsg + " lParam=0x" + raw.ToString("X")
-				+ " 距隐藏=" + (DateTime.UtcNow - _lastHideUtc).TotalMilliseconds.ToString("F0") + "ms");
+			LogHelper.Force("[托盘] 回调 msg=" + mouseMsg + " lParam=0x" + raw.ToString("X") + " 距隐藏=" + (DateTime.UtcNow - _lastHideUtc).TotalMilliseconds.ToString("F0") + "ms");
 		}
 		switch (mouseMsg)
 		{
-		case WmLButtonUp:
-		case WmLButtonDblClk:
+		case 514u:
+		case 515u:
 		{
 			DateTime utcNow = DateTime.UtcNow;
-			// 旧实现有两道闸门会让点击「静默失效」：
-			//  ① GetDoubleClickTime() 下限 650ms 的节流，单击后双击被整段吞掉；
-			//  ② IsCursorOverTrayIcon() 用 Shell_NotifyIconGetRect 的矩形做 PtInRect，
-			//     本机该矩形 y=1598~1670 落在 1600 高的屏幕之外，光标永远判 false。
-			// 与 Miku Music 的 NotifyIcon.MouseUp / DoubleClick 对齐：左键只管把窗口叫回来。
 			if ((utcNow - _lastTrayClickTime).TotalMilliseconds >= 220.0)
 			{
 				_lastTrayClickTime = utcNow;
@@ -2889,7 +2792,7 @@ public sealed partial class MainWindow : Window
 			}
 			break;
 		}
-		case WmRButtonUp:
+		case 517u:
 			ShowTrayMenu();
 			break;
 		}
@@ -2932,8 +2835,6 @@ public sealed partial class MainWindow : Window
 			_trayHidden = true;
 			_lastHideUtc = DateTime.UtcNow;
 			LogHelper.Log("已最小化到托盘");
-			// 托盘后修剪工作集（WinUI 原生占用是大头，空转到后台时把物理页交还系统）。
-			MemoryDiagnosticsService.TrimWorkingSet();
 		}
 	}
 
@@ -2945,8 +2846,6 @@ public sealed partial class MainWindow : Window
 		AppendMenuW(hMenu, 0u, 2u, "打开");
 		AppendMenuW(hMenu, 0u, 3u, "设置");
 		AppendMenuW(hMenu, 0u, 4u, "退出");
-		// Win11 托盘菜单标准流程：先把回调窗口推到前台（否则菜单会瞬间消失，
-		// 看起来就是「右键没反应」），弹完再补一条 WM_NULL 让 shell 正常收尾。
 		SetForegroundWindow(windowHandle);
 		GetCursorPos(out var pt);
 		int num = (int)TrackPopupMenu(hMenu, 386u, pt.X, pt.Y, 0, windowHandle, IntPtr.Zero);
@@ -2981,7 +2880,7 @@ public sealed partial class MainWindow : Window
 			}
 			return;
 		}
-		base.DispatcherQueue.TryEnqueue(delegate
+		DispatcherQueue.TryEnqueue(() =>
 		{
 			NavView.SelectedItem = NavView.SettingsItem;
 			if (NavView.SelectedItem == null)
@@ -3079,7 +2978,7 @@ public sealed partial class MainWindow : Window
 	{
 		if (Environment.CurrentManagedThreadId != _uiThreadId)
 		{
-			base.DispatcherQueue.TryEnqueue(delegate
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				FadeInWindowCore();
 			});
@@ -3141,7 +3040,7 @@ public sealed partial class MainWindow : Window
 
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateTopMostTimer()
 	{
-		Microsoft.UI.Dispatching.DispatcherQueueTimer timer = base.DispatcherQueue.CreateTimer();
+		Microsoft.UI.Dispatching.DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
 		timer.Interval = TimeSpan.FromMilliseconds(700.0);
 		timer.Tick += delegate
 		{
@@ -3157,9 +3056,6 @@ public sealed partial class MainWindow : Window
 		return timer;
 	}
 
-	// 结构体是 CharSet.Unicode（szTip 为 WCHAR[128]），这里必须显式走 W 版：
-	// 默认 CharSet.Ansi 会解析到 Shell_NotifyIconA，UTF-16 的提示文本被当成 ANSI 读，
-	// 第一个字符后面就是 \0 —— 悬浮提示只剩一个「N」。
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW")]
 	private static extern bool Shell_NotifyIcon(uint dwMessage, ref NotifyIconData lpdata);
 
@@ -3187,7 +3083,6 @@ public sealed partial class MainWindow : Window
 	[DllImport("user32.dll")]
 	private static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
-	/// <summary>托盘右键菜单收尾：向回调窗口投递 WM_NULL，避免 Win11 菜单焦点悬挂。</summary>
 	[DllImport("user32.dll")]
 	private static extern bool PostMessage(nint hWnd, uint msg, nint wParam, nint lParam);
 
@@ -3211,51 +3106,93 @@ public sealed partial class MainWindow : Window
 
 	public void ShowToast(string message, bool? ok = null)
 	{
-		// 中性提示跟随主题：浅色=纯白底+灰边+深字、深色=深底白字；
-		// 成功/失败固定绿/红底白字（两种主题下都高对比）
-		byte bgA, bgR, bgG, bgB, fgR, fgG, fgB, bdR, bdG, bdB, bdA;
+		byte bgA;
+		byte bgR;
+		byte bgG;
+		byte bgB;
+		byte fgR;
+		byte fgG;
+		byte fgB;
+		byte bdA;
+		byte bdR;
+		byte bdG;
+		byte bdB;
 		if (ok == true)
 		{
-			(bgA, bgR, bgG, bgB) = (255, 21, 122, 57);
-			(fgR, fgG, fgB) = (255, 255, 255);
-			(bdA, bdR, bdG, bdB) = (90, 10, 70, 35);
+			bgA = byte.MaxValue;
+			bgR = 21;
+			bgG = 122;
+			bgB = 57;
+			fgR = byte.MaxValue;
+			fgG = byte.MaxValue;
+			fgB = byte.MaxValue;
+			bdA = 90;
+			bdR = 10;
+			bdG = 70;
+			bdB = 35;
 		}
 		else if (ok == false)
 		{
-			(bgA, bgR, bgG, bgB) = (255, 179, 38, 30);
-			(fgR, fgG, fgB) = (255, 255, 255);
-			(bdA, bdR, bdG, bdB) = (90, 110, 22, 18);
+			bgA = byte.MaxValue;
+			bgR = 179;
+			bgG = 38;
+			bgB = 30;
+			fgR = byte.MaxValue;
+			fgG = byte.MaxValue;
+			fgB = byte.MaxValue;
+			bdA = 90;
+			bdR = 110;
+			bdG = 22;
+			bdB = 18;
 		}
 		else if (ThemeHelper.IsDark)
 		{
-			// 用 ThemeHelper 判断而不是 ToastHost 自己的 ActualTheme：Toast 挂在独立 Popup 树里，
-			// ActualTheme 不一定跟随 RootGrid。黑底深色下提高背景亮度与边框对比，避免与纯黑背景糊在一起。
 			if (ThemeHelper.IsBlack)
 			{
-				(bgA, bgR, bgG, bgB) = (255, 38, 38, 38);
-				(bdA, bdR, bdG, bdB) = (140, 255, 255, 255);
+				bgA = byte.MaxValue;
+				bgR = 38;
+				bgG = 38;
+				bgB = 38;
+				bdA = 140;
+				bdR = byte.MaxValue;
+				bdG = byte.MaxValue;
+				bdB = byte.MaxValue;
 			}
 			else
 			{
-				(bgA, bgR, bgG, bgB) = (250, 28, 28, 28);
-				(bdA, bdR, bdG, bdB) = (70, 255, 255, 255);
+				bgA = 250;
+				bgR = 28;
+				bgG = 28;
+				bgB = 28;
+				bdA = 70;
+				bdR = byte.MaxValue;
+				bdG = byte.MaxValue;
+				bdB = byte.MaxValue;
 			}
-			(fgR, fgG, fgB) = (255, 255, 255);
+			fgR = byte.MaxValue;
+			fgG = byte.MaxValue;
+			fgB = byte.MaxValue;
 		}
 		else
 		{
-			(bgA, bgR, bgG, bgB) = (255, 255, 255, 255);
-			(fgR, fgG, fgB) = (10, 10, 10);
-			(bdA, bdR, bdG, bdB) = (80, 0, 0, 0);
+			bgA = byte.MaxValue;
+			bgR = byte.MaxValue;
+			bgG = byte.MaxValue;
+			bgB = byte.MaxValue;
+			fgR = 10;
+			fgG = 10;
+			fgB = 10;
+			bdA = 80;
+			bdR = 0;
+			bdG = 0;
+			bdB = 0;
 		}
-		// 用 C# 新建的顶层提示层；建立/挂载失败才退回预编译 xbf 的 ToastHost。
 		Border host;
 		TextBlock textBlock;
 		try
 		{
 			host = EnsureToastOverlay();
-			textBlock = _toastOverlayText!;
-			// 每次显示重新追加到末尾：期间新建的内容/弹层再多，也压不住最后绘制的这一层。
+			textBlock = _toastOverlayText;
 			if (_toastOverlayAdded)
 			{
 				try
@@ -3264,12 +3201,11 @@ public sealed partial class MainWindow : Window
 				}
 				catch
 				{
-					// 元素已经不在树里，直接重新 Add
 				}
 			}
 			RootGrid.Children.Add(host);
 			_toastOverlayAdded = true;
-			Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(host, 32767);
+			Canvas.SetZIndex(host, 32767);
 		}
 		catch (Exception ex)
 		{
@@ -3277,9 +3213,9 @@ public sealed partial class MainWindow : Window
 			host = ToastHost;
 			textBlock = ToastText;
 		}
-		host.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(bgA, bgR, bgG, bgB));
-		host.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(bdA, bdR, bdG, bdB));
-		textBlock.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, fgR, fgG, fgB));
+		host.Background = new SolidColorBrush(Color.FromArgb(bgA, bgR, bgG, bgB));
+		host.BorderBrush = new SolidColorBrush(Color.FromArgb(bdA, bdR, bdG, bdB));
+		textBlock.Foreground = new SolidColorBrush(Color.FromArgb(byte.MaxValue, fgR, fgG, fgB));
 		textBlock.Text = message;
 		host.Visibility = Visibility.Visible;
 		if ((object)_toastTimer == null)
@@ -3290,7 +3226,6 @@ public sealed partial class MainWindow : Window
 		_toastTimer.Start();
 	}
 
-	/// <summary>建立 Toast 顶层元素（只建一次，显示时反复追加到 RootGrid 末尾）。</summary>
 	private Border EnsureToastOverlay()
 	{
 		if (_toastOverlay != null)
@@ -3303,7 +3238,7 @@ public sealed partial class MainWindow : Window
 			TextWrapping = TextWrapping.Wrap,
 			VerticalAlignment = VerticalAlignment.Center
 		};
-		Border overlay = new Border
+		Border overlay = (_toastOverlay = new Border
 		{
 			HorizontalAlignment = HorizontalAlignment.Center,
 			VerticalAlignment = VerticalAlignment.Top,
@@ -3316,15 +3251,14 @@ public sealed partial class MainWindow : Window
 			IsHitTestVisible = false,
 			Visibility = Visibility.Collapsed,
 			Child = text
-		};
-		_toastOverlay = overlay;
+		});
 		_toastOverlayText = text;
 		return overlay;
 	}
 
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateToastTimer()
 	{
-		Microsoft.UI.Dispatching.DispatcherQueueTimer timer = base.DispatcherQueue.CreateTimer();
+		Microsoft.UI.Dispatching.DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
 		timer.Interval = TimeSpan.FromMilliseconds(2600.0);
 		timer.Tick += delegate
 		{
@@ -3341,7 +3275,7 @@ public sealed partial class MainWindow : Window
 	private void StartTitleRevertTimer()
 	{
 		_titleRevertTimer?.Stop();
-		Microsoft.UI.Dispatching.DispatcherQueueTimer timer = base.DispatcherQueue.CreateTimer();
+		Microsoft.UI.Dispatching.DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
 		timer.Interval = TimeSpan.FromMinutes(1.0);
 		timer.Tick += delegate
 		{
@@ -3358,7 +3292,7 @@ public sealed partial class MainWindow : Window
 	{
 		try
 		{
-			base.DispatcherQueue.TryEnqueue(delegate
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				UpdateMiniPlayer();
 				UpdateTrayTip();
@@ -3371,7 +3305,6 @@ public sealed partial class MainWindow : Window
 		}
 	}
 
-	/// <summary>播放模式变更后即时刷新迷你播放器与背景视频循环状态（设置页与迷你按钮共用）。</summary>
 	public void ApplyPlaybackMode()
 	{
 		UpdateMiniPlayer();
@@ -3383,7 +3316,19 @@ public sealed partial class MainWindow : Window
 		MiniPlayPauseButton.Content = (MusicService.IsPlaying ? "暂停" : "播放");
 		MiniPlayModeButton.Content = PlayModeLabel(SettingsManager.Instance.PlaybackMode);
 		string currentPath = MusicService.CurrentPath;
-		string text = (MusicService.NoMusicMode ? "不播放任何音乐（仅背景视频）" : ((!string.IsNullOrWhiteSpace(currentPath)) ? (MusicService.IsPlaying ? ("当前正在播放: " + Path.GetFileName(currentPath)) : ("已暂停: " + Path.GetFileName(currentPath))) : "未在播放"));
+		string text;
+		if (MusicService.NoMusicMode)
+		{
+			text = "不播放任何音乐（仅背景视频）";
+		}
+		else if (string.IsNullOrWhiteSpace(currentPath))
+		{
+			text = "未在播放";
+		}
+		else
+		{
+			text = (MusicService.IsPlaying ? ("当前正在播放: " + Path.GetFileName(currentPath)) : ("已暂停: " + Path.GetFileName(currentPath)));
+		}
 		if (MiniTrackText.Text != text)
 		{
 			MiniTrackText.Text = text;
@@ -3466,7 +3411,7 @@ public sealed partial class MainWindow : Window
 				IsEnabled = false
 			});
 		}
-		listView.ItemClick += delegate(object _, ItemClickEventArgs args)
+		listView.ItemClick += (object _, ItemClickEventArgs args) =>
 		{
 			MusicService.LastFlyoutClickTicks = Environment.TickCount64;
 			if (args.ClickedItem is ListViewItem { Tag: string tag })
@@ -3475,7 +3420,7 @@ public sealed partial class MainWindow : Window
 			}
 			flyout.Hide();
 		};
-		listView.RightTapped += delegate(object _, RightTappedRoutedEventArgs args)
+		listView.RightTapped += (object _, RightTappedRoutedEventArgs args) =>
 		{
 			ListViewItem listViewItem = FindLibraryItemContainer(args.OriginalSource as DependencyObject);
 			if ((object)listViewItem != null && listViewItem.Tag is string path)
@@ -3616,10 +3561,17 @@ public sealed partial class MainWindow : Window
 	{
 		AppSettings instance = SettingsManager.Instance;
 		string playbackMode = instance.PlaybackMode;
-		string playbackMode2 = ((!(playbackMode == "random")) ? ((!(playbackMode == "sequential")) ? "random" : "loop") : "sequential");
+		string playbackMode2;
+		if (playbackMode == "random")
+		{
+			playbackMode2 = "sequential";
+		}
+		else
+		{
+			playbackMode2 = ((!(playbackMode == "sequential")) ? "random" : "loop");
+		}
 		instance.PlaybackMode = playbackMode2;
 		SettingsManager.Save(instance);
-		// 立即把新模式应用到迷你播放器与背景视频循环状态，避免要等下一曲才生效。
 		ApplyPlaybackMode();
 		ShowToast("播放模式：" + PlayModeLabel(instance.PlaybackMode));
 	}
@@ -3646,7 +3598,7 @@ public sealed partial class MainWindow : Window
 		}
 		LogHelper.Log("[进程检测] 已调度：8 秒后执行本次开机进程检测");
 		_gameDetectionTimer?.Stop();
-		_gameDetectionTimer = base.DispatcherQueue.CreateTimer();
+		_gameDetectionTimer = DispatcherQueue.CreateTimer();
 		_gameDetectionTimer.Interval = TimeSpan.FromSeconds(8.0);
 		_gameDetectionTimer.IsRepeating = false;
 		_gameDetectionTimer.Tick += async delegate
@@ -3683,14 +3635,14 @@ public sealed partial class MainWindow : Window
 				CloseButtonText = "忽略",
 				DefaultButton = ContentDialogButton.Primary,
 				RequestedTheme = AppElementTheme,
-				XamlRoot = RootGrid.XamlRoot,
+				XamlRoot = RootGrid.XamlRoot
 			}.ShowAsync() == ContentDialogResult.Primary)
 			{
-				await Task.Run(delegate
+				await Task.Run(() =>
 				{
-					foreach (GameProcessDetector.FoundGroup item in found)
+					foreach (GameProcessDetector.FoundGroup current in found)
 					{
-						GameProcessDetector.Kill(item.Processes);
+						GameProcessDetector.Kill(current.Processes);
 					}
 				});
 				LogHelper.Log("[进程检测] 用户选择结束进程：" + names);
@@ -3716,16 +3668,39 @@ public sealed partial class MainWindow : Window
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
-			LogHelper.LogError(ex2, "[进程检测] 失败");
+			Exception ex3 = ex2;
+			LogHelper.LogError(ex3, "[进程检测] 失败");
 		}
 	}
 
-	
-	
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	[DebuggerNonUserCode]
 	public IComponentConnector GetBindingConnector(int connectionId, object target)
 	{
 		return null;
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void InitializeComponent()
+	{
+		Uri resourceLocator = new Uri("ms-appx:///MainWindow.xaml");
+		Application.LoadComponent(this, resourceLocator, ComponentResourceLocation.Application);
+		XamlScope.Bind(this);
+		XamlScope.Wire(XamlScope.Find(this, "RootGrid"), "KeyUp", this, "RootGrid_KeyUp");
+		XamlScope.Wire(XamlScope.Find(this, "RootGrid"), "KeyDown", this, "RootGrid_KeyDown");
+		XamlScope.Wire(XamlScope.Find(this, "RootGrid"), "Loaded", this, "RootGrid_Loaded");
+		XamlScope.Wire(XamlScope.Find(this, "MiniPlayPauseButton"), "Click", this, "MiniPlayPauseButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "MiniLibraryButton"), "Click", this, "MiniLibraryButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "MiniPlayModeButton"), "Click", this, "MiniPlayModeButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "MiniReloadButton"), "Click", this, "MiniReloadButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "NavView"), "SelectionChanged", this, "NavView_SelectionChanged");
+		XamlScope.Wire(XamlScope.Find(this, "MiniVolumeSlider"), "ValueChanged", this, "MiniVolumeSlider_ValueChanged");
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void Connect(int connectionId, object target)
+	{
 	}
 }

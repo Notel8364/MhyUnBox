@@ -859,10 +859,8 @@ internal class XamlTypeInfoProvider
 			break;
 		}
 		case 46:
-		{
 			result = null;
 			break;
-		}
 		case 47:
 		{
 			XamlUserType xamlUserType3 = new XamlUserType(this, fullName, type, GetXamlTypeByName("Microsoft.UI.Xaml.Controls.Page"));

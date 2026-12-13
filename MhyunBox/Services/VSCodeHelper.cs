@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 
 namespace MhyunBox.Services;
@@ -25,5 +24,4 @@ public static class VSCodeHelper
 		}
 		return null;
 	}
-
 }

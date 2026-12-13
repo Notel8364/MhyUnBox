@@ -3,14 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using MhyunBox.Settings;
+using Microsoft.Win32;
 
 namespace MhyunBox.Services;
 
-// PCL 启动器定位（原代理启动页私有逻辑，抽出来供更新页第二合并路径复用）。
-// 查找顺序：代理页记住的 PCL 路径 → G:\PCL\PCL2.exe → 注册表卸载项 + 全盘浅扫。
 internal static class PclLocator
 {
-	/// <summary>按代理启动页同样的规则解析 PCL 启动器 exe 路径（找不到返回空串）。</summary>
 	public static string ResolvePclExePath()
 	{
 		string text = SettingsManager.Instance.PclPath?.Trim() ?? "";
@@ -30,11 +28,32 @@ internal static class PclLocator
 		return "";
 	}
 
-	/// <summary>从 PCL 启动器 exe 推导 .minecraft 根目录列表（按优先级）。</summary>
-	/// <remarks>PCL 约定 .minecraft 与启动器放同一目录；也兼容 versions 就在 exe 旁的布局。</remarks>
 	public static List<string> GetMinecraftRoots()
 	{
 		List<string> list = new List<string>();
+		string[] array = new string[3] { "E:", "G:", "D:" };
+		string[] array2 = array;
+		foreach (string text in array2)
+		{
+			AddRoot(text + "\\PCL\\.minecraft");
+		}
+		string text2 = ResolvePclExePath();
+		if (!string.IsNullOrEmpty(text2))
+		{
+			try
+			{
+				string dirName = Path.GetDirectoryName(Path.GetFullPath(text2));
+				if (!string.IsNullOrEmpty(dirName))
+				{
+					AddRoot(Path.Combine(dirName, ".minecraft"));
+					AddRoot(dirName);
+				}
+			}
+			catch
+			{
+			}
+		}
+		return list;
 		void AddRoot(string? dir)
 		{
 			try
@@ -52,94 +71,67 @@ internal static class PclLocator
 			{
 			}
 		}
-		// 固定候选（E:/G:/D:\PCL）与代理页保持一致
-		string[] array = new string[3] { "E:", "G:", "D:" };
-		foreach (string text in array)
-		{
-			AddRoot(text + "\\PCL\\.minecraft");
-		}
-		// 代理页记住的 / 自动找到的 PCL 启动器 → 同目录推导
-		string text2 = ResolvePclExePath();
-		if (!string.IsNullOrEmpty(text2))
-		{
-			try
-			{
-				string? dirName = Path.GetDirectoryName(Path.GetFullPath(text2));
-				if (!string.IsNullOrEmpty(dirName))
-				{
-					AddRoot(Path.Combine(dirName, ".minecraft"));
-					// exe 直接放在 .minecraft 里的布局
-					AddRoot(dirName);
-				}
-			}
-			catch
-			{
-			}
-		}
-		return list;
 	}
 
-	/// <summary>快速候选：注册表卸载项 + 各固定盘根目录两层浅扫（深度扫描留给手动「查找」按钮）。</summary>
 	public static List<string> FindPclCandidatesFast()
 	{
 		List<string> list = new List<string>();
-		string[] uninstallKeys = new string[2]
+		string[] uninstallKeys = new string[2] { "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall" };
+		RegistryKey[] roots = new RegistryKey[2]
 		{
-			"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-			"Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+			Registry.CurrentUser,
+			Registry.LocalMachine
 		};
-		Microsoft.Win32.RegistryKey[] roots = new Microsoft.Win32.RegistryKey[2]
+		RegistryKey[] array = roots;
+		foreach (RegistryKey root in array)
 		{
-			Microsoft.Win32.Registry.CurrentUser,
-			Microsoft.Win32.Registry.LocalMachine
-		};
-		foreach (Microsoft.Win32.RegistryKey root in roots)
-		{
-			string[] array = uninstallKeys;
-			foreach (string keyName in array)
+			string[] array2 = uninstallKeys;
+			string[] array3 = array2;
+			foreach (string keyName in array3)
 			{
 				try
 				{
-					using Microsoft.Win32.RegistryKey uninstallKey = root.OpenSubKey(keyName);
+					using RegistryKey uninstallKey = root.OpenSubKey(keyName);
 					if (uninstallKey == null)
 					{
 						continue;
 					}
 					string[] subKeyNames = uninstallKey.GetSubKeyNames();
-					foreach (string subName in subKeyNames)
+					string[] array4 = subKeyNames;
+					foreach (string subName in array4)
 					{
 						try
 						{
-							using Microsoft.Win32.RegistryKey entryKey = uninstallKey.OpenSubKey(subName);
+							using RegistryKey entryKey = uninstallKey.OpenSubKey(subName);
 							if (entryKey == null)
 							{
 								continue;
 							}
-							string raw = ((entryKey.GetValue("InstallLocation") as string) ?? "") + ";" + ((entryKey.GetValue("DisplayIcon") as string) ?? "") + ";" + ((entryKey.GetValue("UninstallString") as string) ?? "");
+							string raw = (entryKey.GetValue("InstallLocation") as string) + ";" + (entryKey.GetValue("DisplayIcon") as string) + ";" + (entryKey.GetValue("UninstallString") as string);
 							if (!raw.Contains("PCL", StringComparison.OrdinalIgnoreCase))
 							{
 								continue;
 							}
-							string[] array2 = raw.Split(';');
-							foreach (string item in array2)
+							string[] array5 = raw.Split(';');
+							string[] array6 = array5;
+							for (int l = 0; l < array6.Length; l++)
 							{
-								string text2 = item?.Trim().Trim('"');
-								int num = text2?.IndexOf(',') ?? -1;
+								string text2 = array6[l]?.Trim().Trim('"');
+								int num = text2?.IndexOf(',') ?? (-1);
 								if (num > 0)
 								{
 									text2 = text2.Substring(0, num);
 								}
-								if (string.IsNullOrWhiteSpace(text2))
+								if (!string.IsNullOrWhiteSpace(text2))
 								{
-									continue;
-								}
-								if (File.Exists(text2) && Path.GetFileName(text2).StartsWith("PCL", StringComparison.OrdinalIgnoreCase))
-								{
-									list.Add(text2);
-								}
-								else
-								{
-									TryAddPclFromDir(Directory.Exists(text2) ? text2 : Path.GetDirectoryName(text2), list);
+									if (File.Exists(text2) && Path.GetFileName(text2).StartsWith("PCL", StringComparison.OrdinalIgnoreCase))
+									{
+										list.Add(text2);
+									}
+									else
+									{
+										TryAddPclFromDir(Directory.Exists(text2) ? text2 : Path.GetDirectoryName(text2), list);
+									}
 								}
 							}
 						}
@@ -156,7 +148,8 @@ internal static class PclLocator
 		try
 		{
 			DriveInfo[] drives = DriveInfo.GetDrives();
-			foreach (DriveInfo driveInfo in drives)
+			DriveInfo[] array7 = drives;
+			foreach (DriveInfo driveInfo in array7)
 			{
 				if (driveInfo.IsReady && driveInfo.DriveType == DriveType.Fixed)
 				{
@@ -167,12 +160,10 @@ internal static class PclLocator
 		catch
 		{
 		}
-		// 已知位置定向扫描：用户目录（Desktop/Downloads/Documents 浅层）+ QQ FileRecv（PCL 常见落地位置）
 		ScanKnownLocations(list);
 		return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 	}
 
-	/// <summary>定向扫描用户常见目录：浅层扫 Desktop/Downloads/Documents，并对 Documents\Tencent Files\*\FileRecv 做一层枚举。</summary>
 	private static void ScanKnownLocations(List<string> result)
 	{
 		try
@@ -185,45 +176,46 @@ internal static class PclLocator
 				Path.Combine(profile, "Documents")
 			};
 			string[] array = dirs;
-			foreach (string text in array)
+			string[] array2 = array;
+			foreach (string text in array2)
 			{
 				if (Directory.Exists(text))
 				{
-					ScanShallowForPcl(new DirectoryInfo(text), 0, result, maxDepth: 3);
+					ScanShallowForPcl(new DirectoryInfo(text), 0, result, 3);
 				}
 			}
 			string tencentFiles = Path.Combine(profile, "Documents", "Tencent Files");
-			if (Directory.Exists(tencentFiles))
+			if (!Directory.Exists(tencentFiles))
 			{
-				foreach (DirectoryInfo qqDir in new DirectoryInfo(tencentFiles).EnumerateDirectories())
+				return;
+			}
+			foreach (DirectoryInfo qqDir in new DirectoryInfo(tencentFiles).EnumerateDirectories())
+			{
+				try
 				{
-					try
+					string fileRecv = Path.Combine(qqDir.FullName, "FileRecv");
+					if (!Directory.Exists(fileRecv))
 					{
-						string fileRecv = Path.Combine(qqDir.FullName, "FileRecv");
-						if (!Directory.Exists(fileRecv))
+						continue;
+					}
+					TryAddPclFromDir(fileRecv, result);
+					foreach (DirectoryInfo sub in new DirectoryInfo(fileRecv).EnumerateDirectories())
+					{
+						TryAddPclFromDir(sub.FullName, result);
+						try
 						{
-							continue;
-						}
-						TryAddPclFromDir(fileRecv, result);
-						foreach (DirectoryInfo sub in new DirectoryInfo(fileRecv).EnumerateDirectories())
-						{
-							TryAddPclFromDir(sub.FullName, result);
-							// FileRecv\<某目录>\ 下再找一层 .minecraft 同级的启动器
-							try
+							foreach (DirectoryInfo sub2 in sub.EnumerateDirectories())
 							{
-								foreach (DirectoryInfo sub2 in sub.EnumerateDirectories())
-								{
-									TryAddPclFromDir(sub2.FullName, result);
-								}
-							}
-							catch
-							{
+								TryAddPclFromDir(sub2.FullName, result);
 							}
 						}
+						catch
+						{
+						}
 					}
-					catch
-					{
-					}
+				}
+				catch
+				{
 				}
 			}
 		}
@@ -241,13 +233,14 @@ internal static class PclLocator
 				return;
 			}
 			string[] array = new string[4] { "PCL2.exe", "PCL.exe", "PCLCE.exe", "Plain Craft Launcher.exe" };
-			foreach (string text in array)
+			string[] array2 = array;
+			foreach (string text in array2)
 			{
 				string path = Path.Combine(dir, text);
 				if (File.Exists(path))
 				{
 					result.Add(path);
-					return;
+					break;
 				}
 			}
 		}
@@ -271,7 +264,6 @@ internal static class PclLocator
 					result.Add(item2.FullName);
 				}
 			}
-			// PCL 完整名（Plain Craft Launcher.exe 不匹配 PCL* 通配）
 			foreach (FileInfo item3 in dir.EnumerateFiles("Plain*.exe"))
 			{
 				if (item3.Name.StartsWith("Plain Craft Launcher", StringComparison.OrdinalIgnoreCase))

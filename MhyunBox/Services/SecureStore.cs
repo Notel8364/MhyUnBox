@@ -25,11 +25,8 @@ public static class SecureStore
 
 	private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("MhyunBox.SecureStore.v1");
 
-	// 设备指纹文件可能是旧版 DPAPI blob / 半损坏数据。Load 侧用宽松 UTF-8 解码，
-	// 避免单个坏字节把「读取设备状态」整段抛成异常；JSON 解析失败由各调用方自行兜底。
 	private static readonly Encoding TolerantUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
-	/// <summary>把外部传入的存储名限制在 RootDir 内，防止 ../ 或绝对路径把敏感文件写到目录外。</summary>
 	private static string? GetStorePath(string name)
 	{
 		if (!IsSafeStoreName(name))
@@ -68,8 +65,7 @@ public static class SecureStore
 		}
 		foreach (char c in name)
 		{
-			bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
-			if (!ok)
+			if ((c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' && c != '.')
 			{
 				return false;
 			}
@@ -84,7 +80,7 @@ public static class SecureStore
 
 	public static void SaveBytes(string name, byte[] content)
 	{
-		string? text = null;
+		string text = null;
 		try
 		{
 			Directory.CreateDirectory(RootDir);
@@ -103,8 +99,6 @@ public static class SecureStore
 				{
 				}
 			}
-			// 用户定版（2026-11-01）：去掉 DPAPI 加密，账号/凭据明文落盘。
-			// Load 侧保留旧加密文件兼容迁移（识别 DPAPI blob 魔数先解密返回），下次保存即为明文。
 			string text2 = text + ".tmp";
 			File.WriteAllBytes(text2, content);
 			File.Move(text2, text, overwrite: true);
@@ -145,13 +139,12 @@ public static class SecureStore
 	{
 		try
 		{
-			string? path = GetStorePath(name);
+			string path = GetStorePath(name);
 			if (path == null || !File.Exists(path))
 			{
 				return null;
 			}
 			byte[] raw = File.ReadAllBytes(path);
-			// 旧版本 DPAPI 加密文件：按魔数识别，解密后返回（读取方下次保存即迁移为明文）
 			if (LooksLikeDpapiBlob(raw))
 			{
 				try
@@ -175,25 +168,23 @@ public static class SecureStore
 	{
 		try
 		{
-			string? path = GetStorePath(name);
-			if (path == null)
+			string path = GetStorePath(name);
+			if (path != null)
 			{
-				return;
-			}
-			if (File.Exists(path))
-			{
-				File.Delete(path);
-			}
-			// Save 时会先备份 .bak；删除本体时把备份一并清掉，避免敏感数据残留
-			string bak = path + ".bak";
-			if (File.Exists(bak))
-			{
-				File.Delete(bak);
-			}
-			string tmp = path + ".tmp";
-			if (File.Exists(tmp))
-			{
-				File.Delete(tmp);
+				if (File.Exists(path))
+				{
+					File.Delete(path);
+				}
+				string bak = path + ".bak";
+				if (File.Exists(bak))
+				{
+					File.Delete(bak);
+				}
+				string tmp = path + ".tmp";
+				if (File.Exists(tmp))
+				{
+					File.Delete(tmp);
+				}
 			}
 		}
 		catch
@@ -201,14 +192,17 @@ public static class SecureStore
 		}
 	}
 
-	// DPAPI PROTECTED_DATA blob 固定前缀（provider GUID 0xDF9D8CD0-...）
 	private static bool LooksLikeDpapiBlob(byte[] data)
 	{
 		if (data == null || data.Length < 20)
 		{
 			return false;
 		}
-		byte[] magic = new byte[20] { 1, 0, 0, 0, 208, 140, 157, 223, 1, 21, 209, 17, 140, 122, 0, 192, 79, 194, 151, 235 };
+		byte[] magic = new byte[20]
+		{
+			1, 0, 0, 0, 208, 140, 157, 223, 1, 21,
+			209, 17, 140, 122, 0, 192, 79, 194, 151, 235
+		};
 		for (int i = 0; i < magic.Length; i++)
 		{
 			if (data[i] != magic[i])
@@ -223,7 +217,7 @@ public static class SecureStore
 	{
 		DATA_BLOB pDataIn = new DATA_BLOB(encrypted);
 		DATA_BLOB pOptionalEntropy = new DATA_BLOB(Entropy);
-		DATA_BLOB pDataOut = default(DATA_BLOB);
+		DATA_BLOB pDataOut = default;
 		try
 		{
 			if (!CryptUnprotectData(ref pDataIn, IntPtr.Zero, ref pOptionalEntropy, IntPtr.Zero, IntPtr.Zero, 1, ref pDataOut))

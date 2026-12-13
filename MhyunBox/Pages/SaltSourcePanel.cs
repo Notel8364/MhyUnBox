@@ -3,29 +3,27 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using MhyunBox.Services;
 using MhyunBox.Settings;
-using Microsoft.UI;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
+using Windows.UI;
 
 namespace MhyunBox.Pages;
 
-/// <summary>
-/// 首页「盐值与版本」卡片（代码后置构建，不依赖 XAML 编译）。
-/// 功能：盐值/版本填入框（默认 = 最早第一次成功会话的值）、Alane 地址框（首位默认地址）、
-/// 404 授权服地址框 + 账号登录 + 三层加密原理、HWID 设备限制解除模式、官方启动器扫描状态、
-/// 按优先级链立即获取盐值、各输入框下方可用性反馈。
-/// </summary>
-public sealed class SaltSourcePanel : StackPanel
+public sealed partial class SaltSourcePanel : StackPanel
 {
-	private readonly DispatcherQueue _queue;
+	private readonly Microsoft.UI.Dispatching.DispatcherQueue _queue;
 
 	private TextBox _saltBox;
 
@@ -93,11 +91,10 @@ public sealed class SaltSourcePanel : StackPanel
 
 	public SaltSourcePanel()
 	{
-		_queue = DispatcherQueue.GetForCurrentThread();
+		_queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
 		Orientation = Orientation.Vertical;
 		Spacing = 12.0;
-		Margin = new Thickness(0, 12, 0, 24);
-		// 与代理功能一致：未激活（卡密）时不暴露盐值 / 版本这块内容
+		Margin = new Thickness(0.0, 12.0, 0.0, 24.0);
 		try
 		{
 			ActivationService.StateChanged += OnActivationChanged;
@@ -105,11 +102,10 @@ public sealed class SaltSourcePanel : StackPanel
 		catch
 		{
 		}
-		base.Unloaded += OnUnloaded;
+		Unloaded += OnUnloaded;
 		RebuildForActivation();
 	}
 
-	/// <summary>按激活状态重建：未激活时只给一句提示，激活后才构建真正的面板。</summary>
 	private void RebuildForActivation()
 	{
 		Children.Clear();
@@ -121,7 +117,7 @@ public sealed class SaltSourcePanel : StackPanel
 				FontSize = 12.0,
 				Opacity = 0.85,
 				TextWrapping = TextWrapping.Wrap,
-				Margin = new Thickness(0, 12, 0, 12)
+				Margin = new Thickness(0.0, 12.0, 0.0, 12.0)
 			});
 			return;
 		}
@@ -147,8 +143,6 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	// ---------- UI 构建 ----------
-
 	private void Build()
 	{
 		Border card = new Border
@@ -159,9 +153,6 @@ public sealed class SaltSourcePanel : StackPanel
 			CornerRadius = new CornerRadius(12.0),
 			Padding = new Thickness(20.0)
 		};
-		// 卡片背景/描边只在构建时取过一次色。若构建时主题尚未生效（如启动早期或激活态在主题切换后才刷新），
-		// 会拿到浅色画笔且之后切深色不会自动刷新（XAML 用 {ThemeResource} 会自适应，代码后置的固定画笔不会）。
-		// 这里订阅 ActualThemeChanged：主题一变立即按“当前生效主题”重新取色，避免深色下这张卡仍是白的。
 		if (_card != null)
 		{
 			_card.ActualThemeChanged -= Card_ActualThemeChanged;
@@ -176,7 +167,7 @@ public sealed class SaltSourcePanel : StackPanel
 		{
 			Text = "盐值与版本（CrcSalt 获取）",
 			FontSize = 14.0,
-			FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+			FontWeight = FontWeights.SemiBold
 		});
 		root.Children.Add(new TextBlock
 		{
@@ -185,7 +176,6 @@ public sealed class SaltSourcePanel : StackPanel
 			Opacity = 0.8,
 			TextWrapping = TextWrapping.Wrap
 		});
-		// —— 当前盐值 / 版本 ——
 		root.Children.Add(SectionHeader("当前盐值 / 启动器版本"));
 		Grid saltGrid = new Grid
 		{
@@ -224,28 +214,26 @@ public sealed class SaltSourcePanel : StackPanel
 		root.Children.Add(saltGrid);
 		_saltFeedback = FeedbackText();
 		root.Children.Add(_saltFeedback);
-		// —— Alane ——
 		root.Children.Add(SectionHeader("Alane 盐值请求地址（首位）"));
 		_alaneBox = new TextBox
 		{
-			PlaceholderText = CrcSaltSourceManager.DefaultAlaneAddress
+			PlaceholderText = "http://191.40.41.220/api/crc_salt.txt"
 		};
 		_alaneBox.LostFocus += AlaneBox_LostFocus;
 		root.Children.Add(_alaneBox);
 		_alaneFeedback = FeedbackText();
 		root.Children.Add(_alaneFeedback);
-		// —— 404 ——
 		root.Children.Add(SectionHeader("404盐值请求"));
 		_auth404Box = new TextBox
 		{
-			PlaceholderText = Auth404Client.DefaultBaseUrl + "（备用 " + Auth404Client.DefaultBackupUrl + " 自动回退）"
+			PlaceholderText = "https://404.xthdx.wiki（备用 http://39.105.154.212:6669 自动回退）"
 		};
 		_auth404Box.LostFocus += Auth404Box_LostFocus;
 		root.Children.Add(_auth404Box);
 		Grid loginGrid = new Grid
 		{
 			ColumnSpacing = 8.0,
-			Margin = new Thickness(0, 4, 0, 0)
+			Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
 		};
 		loginGrid.ColumnDefinitions.Add(new ColumnDefinition
 		{
@@ -260,14 +248,12 @@ public sealed class SaltSourcePanel : StackPanel
 		{
 			PlaceholderText = "404 账号（回车 → 密码）"
 		};
-		// 与账号绑定那里一致：输完账号按回车跳到密码框
 		_auth404UserBox.KeyDown += Auth404UserBox_KeyDown;
 		SetColumn(_auth404UserBox, 0);
 		_auth404PassBox = new PasswordBox
 		{
 			PlaceholderText = "密码（回车 → 登录）"
 		};
-		// 密码框里按回车直接响应登录按钮
 		_auth404PassBox.KeyDown += Auth404PassBox_KeyDown;
 		SetColumn(_auth404PassBox, 1);
 		Button loginBtn = new Button
@@ -283,7 +269,6 @@ public sealed class SaltSourcePanel : StackPanel
 		root.Children.Add(loginGrid);
 		_auth404Feedback = FeedbackText();
 		root.Children.Add(_auth404Feedback);
-		// —— HWID 设备限制解除 ——
 		Grid hwidGrid = new Grid
 		{
 			ColumnSpacing = 8.0
@@ -305,7 +290,6 @@ public sealed class SaltSourcePanel : StackPanel
 		});
 		_hwidModeBox = new ComboBox
 		{
-			// 默认 = 真实 HWID
 			SelectedIndex = 0
 		};
 		ThemeHelper.SolidComboPopup(_hwidModeBox);
@@ -336,9 +320,7 @@ public sealed class SaltSourcePanel : StackPanel
 			Opacity = 0.8,
 			TextWrapping = TextWrapping.Wrap
 		});
-		// —— 官方启动器 ——
 		root.Children.Add(SectionHeader("网易官方启动器（DLL 逆向索取，无效）"));
-		// 三个按钮合并为一个：内部按「拉起发烧平台 → 拉起我的世界启动器 → 取盐」顺序自动走
 		Button officialBtn = new Button
 		{
 			Content = "一键：平台→启动器→取盐"
@@ -346,7 +328,6 @@ public sealed class SaltSourcePanel : StackPanel
 		officialBtn.Click += OfficialOneClick_Click;
 		ToolTipService.SetToolTip(officialBtn, "游戏已在跑就直接取盐；否则依次拉起发烧游戏平台与我的世界启动器");
 		root.Children.Add(officialBtn);
-		// 守候抢连：控制端口只在游戏启动瞬间监听，必须在进程出现的第一时间去连
 		_watchBtn = new Button
 		{
 			Content = "守候+抓包取盐（先点我，再去启动游戏）"
@@ -362,23 +343,16 @@ public sealed class SaltSourcePanel : StackPanel
 			TextWrapping = TextWrapping.Wrap
 		};
 		root.Children.Add(_officialStatusText);
-
-		// ---- 内存扫描（独立于调试模式，随时可用）----
 		root.Children.Add(SectionHeader("内存扫盐值(需下载网易发烧我的世界启动器启动游戏)"));
 		root.Children.Add(new TextBlock
 		{
-			Text = "※ 网易启动器普遍会掉线（一般只能存活 2~3 分钟），但这段时间**足够扫到盐值**——"
-				+ "只要游戏已经完全进入服务器、角色可以活动，就立刻点「开始扫描」。"
-				+ "还在加载/排队阶段扫到的不算。",
+			Text = "※ 网易启动器普遍会掉线（一般只能存活 2~3 分钟），但这段时间**足够扫到盐值**——只要游戏已经完全进入服务器、角色可以活动，就立刻点「开始扫描」。还在加载/排队阶段扫到的不算。",
 			FontSize = 12.0,
 			Opacity = 0.85,
 			TextWrapping = TextWrapping.Wrap,
-			Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 183, 77)),
-			Margin = new Thickness(0, 0, 0, 4)
+			Foreground = new SolidColorBrush(Color.FromArgb(byte.MaxValue, byte.MaxValue, 183, 77)),
+			Margin = new Thickness(0.0, 0.0, 0.0, 4.0)
 		});
-		// 用 StackPanel 而不是 Grid：Grid 的 Auto 列在父容器变窄时会挤压按钮，
-		// 导致文字被裁掉（此前「扫描游戏内存取盐」就糊成一片）。
-		// 另外按钮文案不要和分区标题重复——标题已经说了"内存扫描"，按钮就该短。
 		StackPanel memBar = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -421,33 +395,28 @@ public sealed class SaltSourcePanel : StackPanel
 			Text = "",
 			FontSize = 12.0,
 			TextWrapping = TextWrapping.Wrap,
-			Margin = new Thickness(0, 4, 0, 0)
+			Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
 		};
 		root.Children.Add(_memStatusText);
-		// 扫描命中的候选会渲染到这里，每条带一个「应用」按钮 ——
-		// 扫出来不能只是看着，得能直接填进程序里生效。
 		_memCandidates = new StackPanel
 		{
 			Spacing = 4.0,
-			Margin = new Thickness(0, 6, 0, 0)
+			Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
 		};
 		root.Children.Add(_memCandidates);
-
-		// ---- 盐值名单（黑名单 / 待试盐值）----
 		root.Children.Add(new TextBlock
 		{
-			Text = "盐值名单：扫出来的候选会先过这里。用途是**没有 Alane/404 可对比时**，"
-				+ "把这些候选逐个拿去进服试，试过了不好使就加进来排除掉，下次不再试。",
+			Text = "盐值名单：扫出来的候选会先过这里。用途是**没有 Alane/404 可对比时**，把这些候选逐个拿去进服试，试过了不好使就加进来排除掉，下次不再试。",
 			FontSize = 12.0,
 			Opacity = 0.8,
 			TextWrapping = TextWrapping.Wrap,
-			Margin = new Thickness(0, 6, 0, 0)
+			Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
 		});
 		StackPanel blBar = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
 			Spacing = 8.0,
-			Margin = new Thickness(0, 4, 0, 0)
+			Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
 		};
 		_blacklistAddBox = new TextBox
 		{
@@ -473,92 +442,15 @@ public sealed class SaltSourcePanel : StackPanel
 		blBar.Children.Add(blOpenBtn);
 		blBar.Children.Add(_blacklistCountText);
 		root.Children.Add(blBar);
-
-		// 抓包功能已停用（控制端口已被证实不下发盐值，见逆向文档 §37/§38）
-		/*
-		Grid capGrid = new Grid
-		{
-			ColumnSpacing = 8.0
-		};
-		capGrid.ColumnDefinitions.Add(new ColumnDefinition
-		{
-			Width = GridLength.Auto
-		});
-		capGrid.ColumnDefinitions.Add(new ColumnDefinition
-		{
-			Width = GridLength.Auto
-		});
-		capGrid.ColumnDefinitions.Add(new ColumnDefinition
-		{
-			Width = GridLength.Auto
-		});
-		_captureBtn = new Button
-		{
-			Content = "调试：抓回环流量"
-		};
-		_captureBtn.Click += CaptureTraffic_Click;
-		SetColumn(_captureBtn, 0);
-		ToolTipService.SetToolTip(_captureBtn, "仅调试模式可用：抓 Npcap 回环适配器上的报文。想抓首条登录帧就先开抓、再启动游戏进服务器");
-		_captureStopBtn = new Button
-		{
-			Content = "停止抓取",
-			IsEnabled = false
-		};
-		_captureStopBtn.Click += StopCapture_Click;
-		SetColumn(_captureStopBtn, 1);
-		ToolTipService.SetToolTip(_captureStopBtn, "立即结束抓取并解析已抓到的部分（不必等满时长）");
-		_captureSecondsBox = new ComboBox
-		{
-			MinWidth = 110.0
-		};
-		ThemeHelper.SolidComboPopup(_captureSecondsBox);
-		_captureSecondsBox.Items.Add(new ComboBoxItem
-		{
-			Content = "1 分钟",
-			Tag = 60
-		});
-		_captureSecondsBox.Items.Add(new ComboBoxItem
-		{
-			Content = "3 分钟",
-			Tag = 180
-		});
-		_captureSecondsBox.Items.Add(new ComboBoxItem
-		{
-			Content = "5 分钟",
-			Tag = 300
-		});
-		_captureSecondsBox.Items.Add(new ComboBoxItem
-		{
-			Content = "10 分钟",
-			Tag = 600
-		});
-		// 默认 5 分钟：官方启动器常在启动后数分钟才走完整流程，短了抓不全
-		_captureSecondsBox.SelectedIndex = 2;
-		SetColumn(_captureSecondsBox, 2);
-		ToolTipService.SetToolTip(_captureSecondsBox, "抓取时长。游戏启动/更新的流程较长，建议 5 分钟起；随时可点「停止抓取」提前结束");
-		capGrid.Children.Add(_captureBtn);
-		capGrid.Children.Add(_captureStopBtn);
-		capGrid.Children.Add(_captureSecondsBox);
-		root.Children.Add(capGrid);
-		_captureText = new TextBlock
-		{
-			Text = "",
-			FontSize = 12.0,
-			TextWrapping = TextWrapping.Wrap,
-			Margin = new Thickness(0, 4, 0, 0)
-		};
-		root.Children.Add(_captureText);
-		*/
 		root.Children.Add(new TextBlock
 		{
-			Text = "取盐前提：" + LauncherScanner.NeedGameProcessHint,
+			Text = "取盐前提：未发现运行中的游戏进程，需要先让游戏真正跑起来：打开官方启动器 → 游戏中心 → 选一个服务器 → 点「跳转运行游戏」。注意：不要点启动器左下角的「开始游戏」，那样会直接和服务器断开连接。",
 			FontSize = 12.0,
 			Opacity = 0.8,
 			TextWrapping = TextWrapping.Wrap,
-			Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 183, 77)),
-			Margin = new Thickness(0, 4, 0, 0)
+			Foreground = new SolidColorBrush(Color.FromArgb(byte.MaxValue, byte.MaxValue, 183, 77)),
+			Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
 		});
-		// —— 操作区 ——
 		Grid opGrid = new Grid
 		{
 			ColumnSpacing = 8.0
@@ -575,8 +467,6 @@ public sealed class SaltSourcePanel : StackPanel
 		{
 			Width = GridLength.Auto
 		});
-		// 原来「立即获取盐值」（应用）与「对比三源盐值」（只读诊断）合并成一个：
-		// 一次跑完三个源，既给出对比诊断，也把可用的盐值应用生效。
 		_fetchButton = new Button
 		{
 			Content = "获取盐值（含三源对比）"
@@ -612,7 +502,6 @@ public sealed class SaltSourcePanel : StackPanel
 		Children.Add(card);
 	}
 
-	// 主题切换时按当前主题重新取卡片背景/描边色（见 Build() 内订阅处说明）
 	private void Card_ActualThemeChanged(FrameworkElement sender, object args)
 	{
 		try
@@ -634,8 +523,8 @@ public sealed class SaltSourcePanel : StackPanel
 		{
 			Text = text,
 			FontSize = 13.0,
-			FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-			Margin = new Thickness(0, 6, 0, 0)
+			FontWeight = FontWeights.SemiBold,
+			Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
 		};
 	}
 
@@ -654,7 +543,6 @@ public sealed class SaltSourcePanel : StackPanel
 		Grid.SetColumn(e, col);
 	}
 
-	// 主题笔刷统一走 ThemeHelper（App.xaml 未定义 ThemeDictionaries，代码查找在深色主题下会拿到浅色画笔）
 	private static Brush TryThemeBrush(string key)
 	{
 		try
@@ -664,7 +552,7 @@ public sealed class SaltSourcePanel : StackPanel
 		catch
 		{
 		}
-		return new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+		return new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
 	}
 
 	private static void SetFeedback(TextBlock block, string text, bool ok)
@@ -672,46 +560,42 @@ public sealed class SaltSourcePanel : StackPanel
 		try
 		{
 			block.Text = text;
-			block.Foreground = new SolidColorBrush(ok ? Windows.UI.Color.FromArgb(255, 129, 199, 132) : Windows.UI.Color.FromArgb(255, 229, 115, 115));
+			block.Foreground = new SolidColorBrush(ok ? Color.FromArgb(byte.MaxValue, 129, 199, 132) : Color.FromArgb(byte.MaxValue, 229, 115, 115));
 		}
 		catch
 		{
 		}
 	}
 
-	// ---------- 加载 / 保存 ----------
-
 	private void LoadFromSettings()
 	{
 		try
 		{
 			AppSettings cfg = SettingsManager.Instance;
-			// 内存扫描的时长档位 + 黑名单
 			FillDurations(_memSecondsBox, 1);
 			ApplyBlacklist();
 			RefreshBlacklistCount();
-			// 默认 = 当前生效盐值（手输/最近一次应用保存的），空时回退首次成功会话盐值。
-			// 修复：旧逻辑优先显示 LastGoodCrcSalt（首次成功的旧盐，写入后不再覆盖）——
-			// 网易更新后手动保存了新盐（写进 CrcSalt），界面重载却又显示回旧盐 387，
-			// 用户看着旧盐再点一次保存就真的把旧盐存回去了。
-			string saltDefault = !string.IsNullOrWhiteSpace(cfg.CrcSalt) ? cfg.CrcSalt : (cfg.LastGoodCrcSalt ?? "");
-			string versionDefault = !string.IsNullOrWhiteSpace(cfg.LastGoodLauncherVersion) ? cfg.LastGoodLauncherVersion : (NeteaseYggdrasil.LauncherVersion ?? "");
+			string saltDefault = ((!string.IsNullOrWhiteSpace(cfg.CrcSalt)) ? cfg.CrcSalt : (cfg.LastGoodCrcSalt ?? ""));
+			string versionDefault = ((!string.IsNullOrWhiteSpace(cfg.LastGoodLauncherVersion)) ? cfg.LastGoodLauncherVersion : (NeteaseYggdrasil.LauncherVersion ?? ""));
 			_saltBox.Text = saltDefault;
 			_versionBox.Text = versionDefault;
 			_alaneBox.Text = CrcSaltSourceManager.AlaneAddress;
 			_auth404Box.Text = CrcSaltSourceManager.Auth404Address;
-			string mode = cfg.Auth404HwidMode ?? Auth404Client.DefaultHwidMode;
-			_hwidModeBox.SelectedIndex = ((mode == "real") ? 0 : ((mode == "random") ? 2 : ((mode == "fixed") ? 3 : 1)));
-			// 本机长期保存的 404 账号：自动回填账号与密码（SecureStore 加密，与账号绑定同一套机制）
-			// 已登录（有 token）时**不回填密码**，避免明文长期留在界面上；
-			// 只有未登录状态才回填账密，方便直接按回车登录。
+			string text = cfg.Auth404HwidMode ?? "real";
+			_hwidModeBox.SelectedIndex = text switch
+			{
+				"fixed" => 3, 
+				"random" => 2, 
+				"real" => 0, 
+				_ => 1, 
+			};
 			bool loggedIn = !string.IsNullOrWhiteSpace(cfg.Auth404Token);
-			Auth404Client.Auth404Account? saved = Auth404Client.LoadAccount();
+			Auth404Client.Auth404Account saved = Auth404Client.LoadAccount();
 			if (loggedIn)
 			{
-				if (saved != null && !string.IsNullOrWhiteSpace(saved!.Username))
+				if (saved != null && !string.IsNullOrWhiteSpace(saved.Username))
 				{
-					_auth404UserBox.Text = saved!.Username;
+					_auth404UserBox.Text = saved.Username;
 				}
 				else if (!string.IsNullOrWhiteSpace(cfg.Auth404Username))
 				{
@@ -719,12 +603,12 @@ public sealed class SaltSourcePanel : StackPanel
 				}
 				_auth404PassBox.Password = "";
 			}
-			else if (saved != null && !string.IsNullOrWhiteSpace(saved!.Username))
+			else if (saved != null && !string.IsNullOrWhiteSpace(saved.Username))
 			{
-				_auth404UserBox.Text = saved!.Username;
-				if (!string.IsNullOrWhiteSpace(saved!.Password))
+				_auth404UserBox.Text = saved.Username;
+				if (!string.IsNullOrWhiteSpace(saved.Password))
 				{
-					_auth404PassBox.Password = saved!.Password;
+					_auth404PassBox.Password = saved.Password;
 				}
 			}
 			else if (!string.IsNullOrWhiteSpace(cfg.Auth404Username))
@@ -733,9 +617,7 @@ public sealed class SaltSourcePanel : StackPanel
 			}
 			if (loggedIn)
 			{
-				SetFeedback(_auth404Feedback, "已登录 404 账号 " + cfg.Auth404Username
-					+ "（账密已加密保存到本机" + ((saved != null && saved!.SavedAt.Length > 0) ? ("，存档于 " + saved!.SavedAt) : "")
-					+ "；密码框留空，需要重登时再填）", ok: true);
+				SetFeedback(_auth404Feedback, "已登录 404 账号 " + cfg.Auth404Username + "（账密已加密保存到本机" + ((saved != null && saved.SavedAt.Length > 0) ? ("，存档于 " + saved.SavedAt) : "") + "；密码框留空，需要重登时再填）", ok: true);
 			}
 			RefreshOverallStatus();
 		}
@@ -752,7 +634,6 @@ public sealed class SaltSourcePanel : StackPanel
 			string version = (_versionBox.Text ?? "").Trim();
 			if (salt.Length == 0)
 			{
-				// 清空 = 交回自动获取链
 				AppSettings cfg = SettingsManager.Instance;
 				cfg.CrcSalt = "";
 				SettingsManager.Save(cfg);
@@ -773,7 +654,6 @@ public sealed class SaltSourcePanel : StackPanel
 			}
 			SettingsManager.Save(cfg2);
 			NeteaseYggdrasil.CrcSalt = salt;
-			// 手动保存 = 用户明确认可该盐值，同步更新「首次成功盐值」，界面默认值跟着走
 			cfg2.LastGoodCrcSalt = salt;
 			SettingsManager.Save(cfg2);
 			SetFeedback(_saltFeedback, "已启用手输盐值 " + CrcSaltSourceManager.Mask(salt) + (string.IsNullOrWhiteSpace(version) ? "" : ("，版本 " + version)), ok: true);
@@ -790,10 +670,9 @@ public sealed class SaltSourcePanel : StackPanel
 		string url = (_alaneBox.Text ?? "").Trim();
 		if (url.Length == 0)
 		{
-			// 清空 = 恢复 Alane 首位的默认地址
-			_alaneBox.Text = CrcSaltSourceManager.DefaultAlaneAddress;
-			SetFeedback(_alaneFeedback, "已恢复默认地址 " + CrcSaltSourceManager.DefaultAlaneAddress, ok: true);
-			url = CrcSaltSourceManager.DefaultAlaneAddress;
+			_alaneBox.Text = "http://191.40.41.220/api/crc_salt.txt";
+			SetFeedback(_alaneFeedback, "已恢复默认地址 http://191.40.41.220/api/crc_salt.txt", ok: true);
+			url = "http://191.40.41.220/api/crc_salt.txt";
 		}
 		try
 		{
@@ -804,7 +683,6 @@ public sealed class SaltSourcePanel : StackPanel
 		catch
 		{
 		}
-		// 地址有效性实时探测：不可用就在输入框下方报出原因，并提示可回退的历史可用地址
 		SetFeedback(_alaneFeedback, "正在探测地址可用性…", ok: true);
 		try
 		{
@@ -812,16 +690,14 @@ public sealed class SaltSourcePanel : StackPanel
 			if (ok && salt != null)
 			{
 				SetFeedback(_alaneFeedback, msg + "（" + CrcSaltSourceManager.Mask(salt) + "，可在下方点「获取盐值（含三源对比）」应用）", ok: true);
+				return;
 			}
-			else
+			string text = msg;
+			if (!string.IsNullOrEmpty(fallback))
 			{
-				string text = msg;
-				if (!string.IsNullOrEmpty(fallback))
-				{
-					text = text + "。将自动回退到之前可用地址 " + fallback;
-				}
-				SetFeedback(_alaneFeedback, text, ok: false);
+				text = text + "。将自动回退到之前可用地址 " + fallback;
 			}
+			SetFeedback(_alaneFeedback, text, ok: false);
 		}
 		catch (Exception ex)
 		{
@@ -834,9 +710,9 @@ public sealed class SaltSourcePanel : StackPanel
 		string url = (_auth404Box.Text ?? "").Trim();
 		if (url.Length == 0)
 		{
-			_auth404Box.Text = Auth404Client.DefaultBaseUrl;
-			SetFeedback(_auth404Feedback, "已恢复默认地址 " + Auth404Client.DefaultBaseUrl + "（备用 " + Auth404Client.DefaultBackupUrl + " 自动回退）", ok: true);
-			url = Auth404Client.DefaultBaseUrl;
+			_auth404Box.Text = "https://404.xthdx.wiki";
+			SetFeedback(_auth404Feedback, "已恢复默认地址 https://404.xthdx.wiki（备用 http://39.105.154.212:6669 自动回退）", ok: true);
+			url = "https://404.xthdx.wiki";
 		}
 		try
 		{
@@ -847,8 +723,7 @@ public sealed class SaltSourcePanel : StackPanel
 		catch
 		{
 		}
-		// 未登录时只做格式+可达性校验（/api/crc-salt 需要 Bearer token，401 也说明服务端在）
-		if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? u) || (u.Scheme != "http" && u.Scheme != "https"))
+		if (!Uri.TryCreate(url, UriKind.Absolute, out Uri u) || (u.Scheme != "http" && u.Scheme != "https"))
 		{
 			SetFeedback(_auth404Feedback, "地址格式不正确：须为 http:// 或 https:// 开头的绝对地址", ok: false);
 			return;
@@ -856,12 +731,12 @@ public sealed class SaltSourcePanel : StackPanel
 		SetFeedback(_auth404Feedback, "正在探测地址可达性…", ok: true);
 		try
 		{
-			using System.Net.Http.HttpClient http = new System.Net.Http.HttpClient
+			using HttpClient http = new HttpClient
 			{
 				Timeout = TimeSpan.FromSeconds(8.0)
 			};
-			http.DefaultRequestHeaders.UserAgent.ParseAdd("404Launcher/" + Auth404Client.AppVersion);
-			using System.Net.Http.HttpResponseMessage resp = await http.GetAsync(new Uri(url.TrimEnd('/') + "/api/crc-salt")).ConfigureAwait(continueOnCapturedContext: true);
+			http.DefaultRequestHeaders.UserAgent.ParseAdd("404Launcher/1.3.9");
+			using HttpResponseMessage resp = await http.GetAsync(new Uri(url.TrimEnd('/') + "/api/crc-salt")).ConfigureAwait(continueOnCapturedContext: true);
 			int code = (int)resp.StatusCode;
 			if (code == 401 || code == 403)
 			{
@@ -882,7 +757,7 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 		catch (Exception ex)
 		{
-			SetFeedback(_auth404Feedback, "地址不可用：" + ex.GetType().Name + ": " + ex.Message + "（将自动回退 " + Auth404Client.DefaultBackupUrl + "）", ok: false);
+			SetFeedback(_auth404Feedback, "地址不可用：" + ex.GetType().Name + ": " + ex.Message + "（将自动回退 http://39.105.154.212:6669）", ok: false);
 		}
 	}
 
@@ -890,7 +765,22 @@ public sealed class SaltSourcePanel : StackPanel
 	{
 		try
 		{
-			string mode = ((_hwidModeBox.SelectedIndex == 0) ? "real" : ((_hwidModeBox.SelectedIndex == 2) ? "random" : ((_hwidModeBox.SelectedIndex == 3) ? "fixed" : "spoof")));
+			string mode;
+			if (_hwidModeBox.SelectedIndex != 0)
+			{
+				if (_hwidModeBox.SelectedIndex == 2)
+				{
+					mode = "random";
+				}
+				else
+				{
+					mode = ((_hwidModeBox.SelectedIndex == 3) ? "fixed" : "spoof");
+				}
+			}
+			else
+			{
+				mode = "real";
+			}
 			AppSettings cfg = SettingsManager.Instance;
 			cfg.Auth404HwidMode = mode;
 			SettingsManager.Save(cfg);
@@ -905,22 +795,18 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	// ---------- 异步操作 ----------
-
-	/// <summary>404 账号框里按回车 → 焦点跳到密码框。</summary>
 	private void Auth404UserBox_KeyDown(object sender, KeyRoutedEventArgs e)
 	{
-		if (e.Key == Windows.System.VirtualKey.Enter)
+		if (e.Key == VirtualKey.Enter)
 		{
 			e.Handled = true;
 			_auth404PassBox.Focus(FocusState.Programmatic);
 		}
 	}
 
-	/// <summary>404 密码框里按回车 → 直接触发登录按钮（等价于点「登录 404」）。</summary>
 	private void Auth404PassBox_KeyDown(object sender, KeyRoutedEventArgs e)
 	{
-		if (e.Key == Windows.System.VirtualKey.Enter)
+		if (e.Key == VirtualKey.Enter)
 		{
 			e.Handled = true;
 			Auth404Login_Click(_auth404LoginButton, new RoutedEventArgs());
@@ -942,7 +828,7 @@ public sealed class SaltSourcePanel : StackPanel
 		try
 		{
 			AppSettings cfg = SettingsManager.Instance;
-			string mode = cfg.Auth404HwidMode ?? Auth404Client.DefaultHwidMode;
+			string mode = cfg.Auth404HwidMode ?? "real";
 			string baseUrl = CrcSaltSourceManager.Auth404Address;
 			var (ok, msg, token, hwid) = await Auth404Client.LoginAsync(baseUrl, user, pass, mode, cfg.Auth404FixedHwid, CancellationToken.None).ConfigureAwait(continueOnCapturedContext: true);
 			if (ok)
@@ -951,9 +837,7 @@ public sealed class SaltSourcePanel : StackPanel
 				cfg.Auth404Username = user;
 				SettingsManager.Save(cfg);
 				Auth404Client.SaveSession(token, user);
-				// 长期保存：账号+密码落本机（加密），重启后自动回填
 				Auth404Client.SaveAccount(user, pass, token, mode);
-				// 已存到本机后就清掉输入框里的明文账密，避免在界面上长期暴露
 				_auth404UserBox.Text = "";
 				_auth404PassBox.Password = "";
 				SetFeedback(_auth404Feedback, msg + "，HWID=" + hwid.Substring(0, 8) + "…（账号已加密保存到本机，输入框已清空）", ok: true);
@@ -966,7 +850,8 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 		catch (Exception ex)
 		{
-			SetFeedback(_auth404Feedback, "登录异常: " + ex.Message, ok: false);
+			Exception ex2 = ex;
+			SetFeedback(_auth404Feedback, "登录异常: " + ex2.Message, ok: false);
 		}
 		finally
 		{
@@ -974,10 +859,6 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>
-	/// 官方 DLL 取盐的一键流程：游戏已在跑就直接取盐；没在跑则按网易现在的启动顺序
-	/// 「发烧游戏平台 → 我的世界启动器」依次拉起，并提示用户从游戏中心进游戏。
-	/// </summary>
 	private async void OfficialOneClick_Click(object sender, RoutedEventArgs e)
 	{
 		Button btn = (Button)sender;
@@ -988,7 +869,6 @@ public sealed class SaltSourcePanel : StackPanel
 			LauncherScanResult scan = await LauncherScanner.ScanAsync(CancellationToken.None).ConfigureAwait(continueOnCapturedContext: true);
 			_lastLauncherExe = scan.FirstLauncher?.LauncherExe;
 			StringBuilder sb = new StringBuilder();
-			// 游戏进程还没起来 → 先按顺序把平台和启动器拉起来
 			if (scan.FirstGameWithPort == null)
 			{
 				sb.Append("未发现游戏进程，正在按顺序拉起：\n");
@@ -1018,29 +898,33 @@ public sealed class SaltSourcePanel : StackPanel
 				{
 					sb.Append("· 我的世界启动器已在运行");
 				}
-				sb.Append('\n').Append(LauncherScanner.NeedGameProcessHint);
+				sb.Append('\n').Append("未发现运行中的游戏进程，需要先让游戏真正跑起来：打开官方启动器 → 游戏中心 → 选一个服务器 → 点「跳转运行游戏」。注意：不要点启动器左下角的「开始游戏」，那样会直接和服务器断开连接。");
 				_officialStatusText.Text = sb.ToString();
 				return;
 			}
 			sb.Append("启动器 ").Append(scan.Launchers.Count).Append(" 处");
 			foreach (OfficialLauncherInfo l in scan.Launchers)
 			{
-				sb.Append("\n· ").Append(l.LauncherExe).Append("  版本=").Append(string.IsNullOrEmpty(l.Version) ? "未知" : l.Version);
+				sb.Append("\n· ").Append(l.LauncherExe).Append("  版本=")
+					.Append(string.IsNullOrEmpty(l.Version) ? "未知" : l.Version);
 			}
-			// 已安装版本落后于 patchlist 最新版本 → 提示更新（版本不配对会直接 status=0x11）
-			if (scan.FirstLauncher != null && !string.IsNullOrEmpty(scan.PatchlistVersion)
-				&& !string.Equals(scan.FirstLauncher!.Version, scan.PatchlistVersion, StringComparison.Ordinal))
+			if (scan.FirstLauncher != null && !string.IsNullOrEmpty(scan.PatchlistVersion) && !string.Equals(scan.FirstLauncher.Version, scan.PatchlistVersion, StringComparison.Ordinal))
 			{
-				sb.Append("\n⚠ 已安装版本 ").Append(scan.FirstLauncher!.Version).Append(" 落后于最新 ")
-					.Append(scan.PatchlistVersion).Append("，建议先更新官方启动器");
+				sb.Append("\n⚠ 已安装版本 ").Append(scan.FirstLauncher.Version).Append(" 落后于最新 ")
+					.Append(scan.PatchlistVersion)
+					.Append("，建议先更新官方启动器");
 			}
 			sb.Append("\n运行中相关进程 ").Append(scan.RunningGames.Count).Append(" 个");
 			foreach (RunningGameInfo g in scan.RunningGames)
 			{
-				sb.Append("\n· pid=").Append(g.Pid).Append(' ').Append(g.ProcessName)
-					.Append(" 游戏端口=").Append(g.LauncherPort)
-					.Append(" 控制端口=").Append(g.ControlPort)
-					.Append(" gameid=").Append(g.GameIdShort);
+				sb.Append("\n· pid=").Append(g.Pid).Append(' ')
+					.Append(g.ProcessName)
+					.Append(" 游戏端口=")
+					.Append(g.LauncherPort)
+					.Append(" 控制端口=")
+					.Append(g.ControlPort)
+					.Append(" gameid=")
+					.Append(g.GameIdShort);
 			}
 			if (!string.IsNullOrEmpty(scan.PatchlistVersion))
 			{
@@ -1054,7 +938,7 @@ public sealed class SaltSourcePanel : StackPanel
 			}
 			if (!string.IsNullOrEmpty(official.Salt))
 			{
-				sb.Append("\n索取到盐值：").Append(CrcSaltSourceManager.Mask(official.Salt!));
+				sb.Append("\n索取到盐值：").Append(CrcSaltSourceManager.Mask(official.Salt));
 			}
 			else
 			{
@@ -1068,7 +952,8 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 		catch (Exception ex)
 		{
-			_officialStatusText.Text = "扫描异常: " + ex.Message;
+			Exception ex2 = ex;
+			_officialStatusText.Text = "扫描异常: " + ex2.Message;
 		}
 		finally
 		{
@@ -1076,10 +961,6 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>
-	/// 调试模式专属：抓取游戏 ↔ 启动器控制端口上的真实报文。
-	/// 目的：我们已能连上并发出登录帧但启动器不回包，需要看到真实交互才能对齐（见逆向文档 §28）。
-	/// </summary>
 	private async void CaptureTraffic_Click(object sender, RoutedEventArgs e)
 	{
 		if (!LogHelper.DebugEnabled)
@@ -1090,7 +971,19 @@ public sealed class SaltSourcePanel : StackPanel
 		_captureBtn.IsEnabled = false;
 		_captureStopBtn.IsEnabled = true;
 		int seconds = 300;
-		if (_captureSecondsBox.SelectedItem is ComboBoxItem ci && ci.Tag is int s && s > 0)
+		object selectedItem = _captureSecondsBox.SelectedItem;
+		int s = default;
+		int num;
+		if (selectedItem is ComboBoxItem { Tag: var tag } && tag is int)
+		{
+			s = (int)tag;
+			num = ((s > 0) ? 1 : 0);
+		}
+		else
+		{
+			num = 0;
+		}
+		if (num != 0)
 		{
 			seconds = s;
 		}
@@ -1098,24 +991,18 @@ public sealed class SaltSourcePanel : StackPanel
 		int port = 0;
 		try
 		{
-			LauncherScanResult scan = await LauncherScanner.ScanAsync(CancellationToken.None).ConfigureAwait(continueOnCapturedContext: true);
-			RunningGameInfo? game = scan.FirstGameWithPort;
+			RunningGameInfo game = (await LauncherScanner.ScanAsync(CancellationToken.None).ConfigureAwait(continueOnCapturedContext: true)).FirstGameWithPort;
 			if (game != null)
 			{
-				port = (game!.LauncherPort > 0) ? game!.LauncherPort : game!.ControlPort;
+				port = ((game.LauncherPort > 0) ? game.LauncherPort : game.ControlPort);
 			}
 			if (port > 0)
 			{
-				_captureText.Text = $"已定位控制端口 {port}（pid={game!.Pid}），正在抓取 {seconds / 60} 分钟…\n"
-					+ "现在可以让游戏跑起来；随时点「停止抓取」提前结束并查看。";
+				_captureText.Text = $"已定位控制端口 {port}（pid={game.Pid}），正在抓取 {seconds / 60} 分钟…\n" + "现在可以让游戏跑起来；随时点「停止抓取」提前结束并查看。";
 			}
 			else
 			{
-				// 关键：启动/更新阶段游戏还没起来，这时不能拒绝抓取 ——
-				// 抓全部回环流量，让用户「先开抓、再启动游戏」，才能抓到首条登录帧。
-				_captureText.Text = $"未发现游戏进程，将抓取**全部** 127.0.0.1 回环流量（{seconds / 60} 分钟）。\n"
-					+ "现在请去启动官方启动器 → 游戏中心 → 选服务器 → 跳转运行游戏。\n"
-					+ "抓满后自动出结果，也可随时点「停止抓取」。";
+				_captureText.Text = $"未发现游戏进程，将抓取**全部** 127.0.0.1 回环流量（{seconds / 60} 分钟）。\n" + "现在请去启动官方启动器 → 游戏中心 → 选服务器 → 跳转运行游戏。\n抓满后自动出结果，也可随时点「停止抓取」。";
 			}
 			CaptureResult r = await OfficialTrafficCapture.CaptureAsync(port, seconds, CancellationToken.None).ConfigureAwait(continueOnCapturedContext: true);
 			_captureText.Text = OfficialTrafficCapture.BuildReport(r);
@@ -1123,7 +1010,8 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 		catch (Exception ex)
 		{
-			_captureText.Text = "抓取异常: " + ex.Message;
+			Exception ex2 = ex;
+			_captureText.Text = "抓取异常: " + ex2.Message;
 		}
 		finally
 		{
@@ -1132,18 +1020,13 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>
-	/// 守候抢连：控制端口随机且只在游戏启动瞬间监听，所以流程必须反过来——
-	/// 先守候，用户再去启动游戏，进程一出现就抢连。
-	/// </summary>
 	private async void WatchOfficial_Click(object sender, RoutedEventArgs e)
 	{
 		_watchBtn.IsEnabled = false;
-		_officialStatusText.Text = "守候 + 抓包 已同时启动（最长 180 秒）…\n现在请去：官方启动器 → 游戏中心 → 选服务器 → 跳转运行游戏。\n"
-			+ "游戏进程一出现就会自动抢连；即使抢连失败，也会把抓到的真实报文列出来。";
+		_officialStatusText.Text = "守候 + 抓包 已同时启动（最长 180 秒）…\n现在请去：官方启动器 → 游戏中心 → 选服务器 → 跳转运行游戏。\n游戏进程一出现就会自动抢连；即使抢连失败，也会把抓到的真实报文列出来。";
 		try
 		{
-			string report = await OfficialLauncherSaltClient.WatchWithCaptureAsync(180, delegate (string s)
+			string report = await OfficialLauncherSaltClient.WatchWithCaptureAsync(180, (string s) =>
 			{
 				LogHelper.Log(s);
 			}, CancellationToken.None).ConfigureAwait(continueOnCapturedContext: true);
@@ -1151,7 +1034,8 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 		catch (Exception ex)
 		{
-			_officialStatusText.Text = "守候异常: " + ex.Message;
+			Exception ex2 = ex;
+			_officialStatusText.Text = "守候异常: " + ex2.Message;
 		}
 		finally
 		{
@@ -1159,9 +1043,6 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	// ---------- 游戏进程内存扫描 ----------
-
-	/// <summary>构造时长下拉（内存扫描与抓包共用同样的档位）。</summary>
 	private static void FillDurations(ComboBox box, int defaultIndex)
 	{
 		string[] labels = new string[4] { "1 分钟", "3 分钟", "5 分钟", "10 分钟" };
@@ -1179,7 +1060,7 @@ public sealed class SaltSourcePanel : StackPanel
 
 	private static int SelectedSeconds(ComboBox box, int fallback)
 	{
-		if (box.SelectedItem is ComboBoxItem ci && ci.Tag is int s && s > 0)
+		if (box.SelectedItem is ComboBoxItem { Tag: var tag } && tag is int s && s > 0)
 		{
 			return s;
 		}
@@ -1194,38 +1075,33 @@ public sealed class SaltSourcePanel : StackPanel
 		int seconds = SelectedSeconds(_memSecondsBox, 300);
 		try
 		{
-			// 先找游戏进程
-			LauncherScanResult scan = await LauncherScanner.ScanProcessesOnlyAsync(_memScanCts.Token).ConfigureAwait(continueOnCapturedContext: true);
-			RunningGameInfo? game = scan.FirstGameWithPort;
+			RunningGameInfo game = (await LauncherScanner.ScanProcessesOnlyAsync(_memScanCts.Token).ConfigureAwait(continueOnCapturedContext: true)).FirstGameWithPort;
 			if (game == null)
 			{
 				_memStatusText.Text = "未发现游戏进程。请先让游戏**完全进入服务器、角色可活动**后再扫描。";
 				return;
 			}
-			int pid = game!.Pid;
-			_memStatusText.Text = $"正在扫描 pid={pid} {game!.ProcessName}（最多 {seconds / 60} 分钟）…\n"
-				+ "确认游戏已完全进入服务器并可活动，否则扫到的不算数。";
-
+			int pid = game.Pid;
+			_memStatusText.Text = $"正在扫描 pid={pid} {game.ProcessName}（最多 {seconds / 60} 分钟）…\n" + "确认游戏已完全进入服务器并可活动，否则扫到的不算数。";
 			GameMemoryScanner.FilteredCount = 0;
 			GameMemoryScanner.FilterReasons.Clear();
 			List<string> known = OfficialLauncherSaltClient.GetKnownSalts();
-
-			// 文本 + 二进制两条同时跑（二进制必须在进程还活着时发起）
-			Task<List<MemoryHit>> textTask = GameMemoryScanner.ScanForSaltAsync(pid, ct: _memScanCts.Token);
-			Task<List<MemoryHit>> binTask = GameMemoryScanner.ScanForBinarySaltAsync(pid, known, ct: _memScanCts.Token);
-
+			Task<List<MemoryHit>> textTask = GameMemoryScanner.ScanForSaltAsync(pid, 3221225472L, _memScanCts.Token);
+			Task<List<MemoryHit>> binTask = GameMemoryScanner.ScanForBinarySaltAsync(pid, known, 3221225472L, _memScanCts.Token);
 			List<MemoryHit> textHits = await textTask.ConfigureAwait(continueOnCapturedContext: true);
 			List<MemoryHit> binHits = await binTask.ConfigureAwait(continueOnCapturedContext: true);
-
-			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			StringBuilder sb = new StringBuilder();
 			sb.Append("扫描完成（pid=").Append(pid).Append("）\n");
-			sb.Append("文本候选 ").Append(textHits.Count).Append(" 个（已过滤 ").Append(GameMemoryScanner.FilteredCount).Append(" 个）\n");
+			sb.Append("文本候选 ").Append(textHits.Count).Append(" 个（已过滤 ")
+				.Append(GameMemoryScanner.FilteredCount)
+				.Append(" 个）\n");
 			if (GameMemoryScanner.FilterReasons.Count > 0)
 			{
 				sb.Append("过滤原因：");
 				foreach (KeyValuePair<string, int> kv in GameMemoryScanner.FilterReasons)
 				{
-					sb.Append(kv.Key).Append('×').Append(kv.Value).Append("  ");
+					sb.Append(kv.Key).Append('×').Append(kv.Value)
+						.Append("  ");
 				}
 				sb.Append('\n');
 			}
@@ -1254,23 +1130,19 @@ public sealed class SaltSourcePanel : StackPanel
 			string dump = GameMemoryScanner.SaveHits(textHits, pid);
 			sb.Append("\n已保存：").Append(dump);
 			_memStatusText.Text = sb.ToString();
-
-			// 把候选渲染成可点「应用」的行：只加载二进制解码扫出来的 32B 盐值——
-			// 二进制命中是按已知盐值的原始字节比对出来的，能对上才列出来；
-			// 文本候选大多是十六进制纯噪声，不再进候选列表（完整清单仍保存到文件备查）。
 			RenderCandidates(binHits, matched, textHits);
 		}
 		catch (OperationCanceledException)
 		{
 			_memStatusText.Text = "已停止扫描。";
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			_memStatusText.Text = "扫描异常: " + ex.GetType().Name + ": " + ex.Message;
+			Exception ex3 = ex2;
+			_memStatusText.Text = "扫描异常: " + ex3.GetType().Name + ": " + ex3.Message;
 		}
 		finally
 		{
-			// 释放上一轮遗留的取消源，避免反复扫描累积
 			try
 			{
 				_memScanCts?.Dispose();
@@ -1297,11 +1169,6 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>
-	/// 把扫描命中的候选渲染成一行行可点「应用」的条目。
-	/// 只加载二进制解码扫出来的 32B 盐值（binHits，按已知盐值字节比对命中、能对上的唯一可信值）；
-	/// 文本候选是十六进制纯噪声，不再渲染（完整清单已保存到文件备查）。
-	/// </summary>
 	private void RenderCandidates(List<MemoryHit> binHits, List<MemoryHit> matched, List<MemoryHit> textHits)
 	{
 		_memCandidates.Children.Clear();
@@ -1330,15 +1197,14 @@ public sealed class SaltSourcePanel : StackPanel
 			Text = "候选（点「应用」直接填进程序生效；试过不好使可点「排除」）：",
 			FontSize = 12.0,
 			Opacity = 0.85,
-			Margin = new Thickness(0, 0, 0, 4)
+			Margin = new Thickness(0.0, 0.0, 0.0, 4.0)
 		});
-		// 用一个带边框的容器把候选套住，视觉上跟上面的说明文字分开
 		Border box = new Border
 		{
 			BorderThickness = new Thickness(1.0),
 			CornerRadius = new CornerRadius(4.0),
 			Padding = new Thickness(8.0, 6.0, 8.0, 6.0),
-			BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(120, 128, 128, 128))
+			BorderBrush = new SolidColorBrush(Color.FromArgb(120, 128, 128, 128))
 		};
 		_memCandidateRows = new StackPanel
 		{
@@ -1346,16 +1212,13 @@ public sealed class SaltSourcePanel : StackPanel
 		};
 		box.Child = _memCandidateRows;
 		_memCandidates.Children.Add(box);
-
-		foreach (MemoryHit h in ordered.Take(12))
+		foreach (MemoryHit h2 in ordered.Take(12))
 		{
-			// BIN(16B) = 按 16 字节原始字节命中，说明这个盐值**确实以 byte[16] 就躺在游戏内存里**。
-			// 它只在二进制形态命中时才出现，可信度最高，标为推荐。
-			bool isBinary = h.Encoding.StartsWith("BIN", StringComparison.OrdinalIgnoreCase);
+			bool isBinary = h2.Encoding.StartsWith("BIN", StringComparison.OrdinalIgnoreCase);
 			Grid row = new Grid
 			{
 				ColumnSpacing = 8.0,
-				Margin = new Thickness(0, 2, 0, 2)
+				Margin = new Thickness(0.0, 2.0, 0.0, 2.0)
 			};
 			row.ColumnDefinitions.Add(new ColumnDefinition
 			{
@@ -1369,63 +1232,53 @@ public sealed class SaltSourcePanel : StackPanel
 			{
 				Width = GridLength.Auto
 			});
-			TextBlock tb = new TextBlock
-			{
-				Text = (isBinary ? "★ " : "   ") + h.Value.Substring(0, 8) + "…" + h.Value.Substring(28)
-					+ "   [" + h.Encoding + "]" + (isBinary ? "   ← 推荐，直接应用" : ""),
-				FontSize = 12.0,
-				VerticalAlignment = VerticalAlignment.Center,
-				FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
-				Foreground = isBinary ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 76, 175, 80)) : null
-			};
-			ToolTipService.SetToolTip(tb, h.Value + "  " + h.Address
-				+ (isBinary ? "\n按 16 字节原始字节命中：该盐值确实驻留在游戏内存中，可信度最高。" : ""));
+			TextBlock textBlock = new TextBlock();
+			textBlock.Text = (isBinary ? "★ " : "   ") + h2.Value.Substring(0, 8) + "…" + h2.Value.Substring(28) + "   [" + h2.Encoding + "]" + (isBinary ? "   ← 推荐，直接应用" : "");
+			textBlock.FontSize = 12.0;
+			textBlock.VerticalAlignment = VerticalAlignment.Center;
+			textBlock.FontFamily = new FontFamily("Consolas");
+			textBlock.Foreground = (isBinary ? new SolidColorBrush(Color.FromArgb(byte.MaxValue, 76, 175, 80)) : null);
+			TextBlock tb = textBlock;
+			ToolTipService.SetToolTip(tb, h2.Value + "  " + h2.Address + (isBinary ? "\n按 16 字节原始字节命中：该盐值确实驻留在游戏内存中，可信度最高。" : ""));
 			SetColumn(tb, 0);
 			Button apply = new Button
 			{
 				Content = "应用",
-				Tag = h.Value
+				Tag = h2.Value
 			};
 			apply.Click += ApplyScannedSalt_Click;
 			SetColumn(apply, 1);
 			Button exclude = new Button
 			{
 				Content = "排除",
-				Tag = h.Value
+				Tag = h2.Value
 			};
 			exclude.Click += ExcludeSalt_Click;
 			SetColumn(exclude, 2);
 			row.Children.Add(tb);
 			row.Children.Add(apply);
 			row.Children.Add(exclude);
-			// 记住这行属于哪个盐值，点「排除」后能立刻把它从界面上抹掉
-			row.Tag = h.Value;
+			row.Tag = h2.Value;
 			_memCandidateRows.Children.Add(row);
 		}
 	}
 
-	/// <summary>把扫到的盐值真正写进程序并落盘。</summary>
 	private void ApplyScannedSalt_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
-			if (((Button)sender).Tag is not string salt || salt.Length != 32)
+			if (((Button)sender).Tag is string { Length: 32 } salt)
 			{
-				return;
+				NeteaseYggdrasil.CrcSalt = salt;
+				AppSettings cfg = SettingsManager.Instance;
+				cfg.CrcSalt = salt;
+				cfg.LastGoodCrcSalt = salt;
+				SettingsManager.Save(cfg);
+				_saltBox.Text = salt;
+				SetFeedback(_saltFeedback, "已应用扫描到的盐值 " + CrcSaltSourceManager.Mask(salt) + "，并写入设置（下次进游戏生效）", ok: true);
+				LogHelper.Salt("[内存] 已应用扫描盐值 " + salt);
+				CrcSaltSourceManager.MarkSuccess(SaltSourceKind.Official, salt, "游戏进程内存扫描命中");
 			}
-			// 1) 让认证链路立即用上
-			NeteaseYggdrasil.CrcSalt = salt;
-			// 2) 落盘，重启后仍然有效
-			AppSettings cfg = SettingsManager.Instance;
-			cfg.CrcSalt = salt;
-			cfg.LastGoodCrcSalt = salt;
-			SettingsManager.Save(cfg);
-			// 3) 界面同步
-			_saltBox.Text = salt;
-			SetFeedback(_saltFeedback, "已应用扫描到的盐值 " + CrcSaltSourceManager.Mask(salt)
-				+ "，并写入设置（下次进游戏生效）", ok: true);
-			LogHelper.Salt("[内存] 已应用扫描盐值 " + salt);
-			CrcSaltSourceManager.MarkSuccess(SaltSourceKind.Official, salt, "游戏进程内存扫描命中");
 		}
 		catch (Exception ex)
 		{
@@ -1433,12 +1286,11 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>试过不好使的候选 → 加入名单，下次扫描直接排除。</summary>
 	private void ExcludeSalt_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
-			if (((Button)sender).Tag is not string salt)
+			if (!(((Button)sender).Tag is string salt))
 			{
 				return;
 			}
@@ -1449,12 +1301,9 @@ public sealed class SaltSourcePanel : StackPanel
 			}
 			SaveBlacklist(items);
 			RefreshBlacklistCount();
-			// 立刻从候选列表里抹掉这一行，不用重扫才消失
 			for (int i = _memCandidateRows.Children.Count - 1; i >= 0; i--)
 			{
-				if (_memCandidateRows.Children[i] is FrameworkElement fe
-					&& fe.Tag is string tag
-					&& string.Equals(tag, salt, StringComparison.OrdinalIgnoreCase))
+				if (_memCandidateRows.Children[i] is FrameworkElement { Tag: string tag } && string.Equals(tag, salt, StringComparison.OrdinalIgnoreCase))
 				{
 					_memCandidateRows.Children.RemoveAt(i);
 				}
@@ -1466,18 +1315,15 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>名单里按回车 → 直接把这条盐值收进名单（省得先点按钮）。</summary>
-	private async void BlacklistAddBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+	private async void BlacklistAddBox_KeyDown(object sender, KeyRoutedEventArgs e)
 	{
-		if (e.Key != Windows.System.VirtualKey.Enter)
+		if (e.Key != VirtualKey.Enter)
 		{
 			return;
 		}
 		e.Handled = true;
 		string raw = (_blacklistAddBox.Text ?? "").Trim();
-		// 容忍用户粘贴整行（可能带上下文），只取其中的 32 位十六进制
-		System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(
-			raw, "(?<![0-9A-Za-z])([0-9A-Fa-f]{32})(?![0-9A-Za-z])");
+		Match m = Regex.Match(raw, "(?<![0-9A-Za-z])([0-9A-Fa-f]{32})(?![0-9A-Za-z])");
 		if (!m.Success)
 		{
 			await ShowMsgAsync("没识别到 32 位盐值", "请输入或粘贴一个 32 位十六进制盐值，例如：\n387090BD9CE8C8143F952E397153890A");
@@ -1497,11 +1343,11 @@ public sealed class SaltSourcePanel : StackPanel
 		_blacklistAddBox.Text = "";
 	}
 
-	/// <summary>把设置里的名单文本解析成列表。</summary>
 	private static List<string> ParseBlacklist(string text)
 	{
 		List<string> items = new List<string>();
-		foreach (string part in (text ?? "").Split(new char[3] { ',', '\n', ';' }, StringSplitOptions.RemoveEmptyEntries))
+		string[] array = (text ?? "").Split(new char[3] { ',', '\n', ';' }, StringSplitOptions.RemoveEmptyEntries);
+		foreach (string part in array)
 		{
 			string t = part.Trim().ToUpperInvariant();
 			if (t.Length == 32 && !items.Contains(t, StringComparer.OrdinalIgnoreCase))
@@ -1532,15 +1378,12 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>名单弹窗：只露出首尾几位，方便一眼区分，可逐条删除。</summary>
 	private async void OpenBlacklist_Click(object sender, RoutedEventArgs e)
 	{
 		List<string> items = ParseBlacklist(SettingsManager.Instance.SaltBlacklist);
 		if (items.Count == 0)
 		{
-			await ShowMsgAsync("名单是空的", "在上面输入框里粘贴一个 32 位盐值，按回车即可加入。\n\n"
-				+ "用途：没有 Alane/404 可对比时，扫到的候选逐个拿去进服试；\n"
-				+ "试过不好使的就加进来，下次扫描直接排除。");
+			await ShowMsgAsync("名单是空的", "在上面输入框里粘贴一个 32 位盐值，按回车即可加入。\n\n用途：没有 Alane/404 可对比时，扫到的候选逐个拿去进服试；\n试过不好使的就加进来，下次扫描直接排除。");
 			return;
 		}
 		StackPanel panel = new StackPanel
@@ -1573,7 +1416,7 @@ public sealed class SaltSourcePanel : StackPanel
 				Text = it.Substring(0, 6) + "…" + it.Substring(26),
 				FontSize = 13.0,
 				VerticalAlignment = VerticalAlignment.Center,
-				FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas")
+				FontFamily = new FontFamily("Consolas")
 			};
 			ToolTipService.SetToolTip(tb, it);
 			SetColumn(tb, 0);
@@ -1606,7 +1449,9 @@ public sealed class SaltSourcePanel : StackPanel
 	{
 		try
 		{
-			if (((Button)sender).Tag is string victim)
+			object tag = ((Button)sender).Tag;
+			string victim = tag as string;
+			if (victim != null)
 			{
 				List<string> items = ParseBlacklist(SettingsManager.Instance.SaltBlacklist);
 				items.RemoveAll((string x) => string.Equals(x, victim, StringComparison.OrdinalIgnoreCase));
@@ -1619,7 +1464,6 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>打开最近一次内存扫描保存的候选清单。</summary>
 	private void OpenMemLog_Click(object sender, RoutedEventArgs e)
 	{
 		try
@@ -1665,7 +1509,6 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 		catch
 		{
-			// XamlRoot 还没挂上时弹窗无法显示，退化为写状态栏
 			try
 			{
 				_memStatusText.Text = title + "：" + body;
@@ -1676,14 +1519,14 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 	}
 
-	/// <summary>把设置里的黑名单灌进扫描器的自定义黑名单集合。</summary>
 	private static void ApplyBlacklist()
 	{
 		try
 		{
 			AppSettings cfg = SettingsManager.Instance;
 			HashSet<string> set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			foreach (string part in (cfg.SaltBlacklist ?? "").Split(new char[3] { ',', '\n', ';' }, StringSplitOptions.RemoveEmptyEntries))
+			string[] array = (cfg.SaltBlacklist ?? "").Split(new char[3] { ',', '\n', ';' }, StringSplitOptions.RemoveEmptyEntries);
+			foreach (string part in array)
 			{
 				string t = part.Trim().ToUpperInvariant();
 				if (t.Length == 32)
@@ -1713,10 +1556,7 @@ public sealed class SaltSourcePanel : StackPanel
 		_compareText.Text = "";
 		try
 		{
-			// 一次跑完三个源：既拿到完整诊断，也拿到可用的盐值
 			List<SaltSourceComparison> rows = await CrcSaltSourceManager.CompareSourcesAsync(CancellationToken.None).ConfigureAwait(continueOnCapturedContext: true);
-
-			// 1) 展示三源对比（诊断）
 			StringBuilder sb = new StringBuilder();
 			foreach (SaltSourceComparison r in rows)
 			{
@@ -1733,13 +1573,11 @@ public sealed class SaltSourcePanel : StackPanel
 			}
 			sb.Append('\n').Append(CrcSaltSourceManager.BuildComparisonVerdict(rows));
 			_compareText.Text = sb.ToString();
-
-			// 2) 把第一个可用源的盐值应用生效（rows 顺序即优先级链：Alane → 404 → 官方）
-			SaltSourceComparison? hit = rows.FirstOrDefault((SaltSourceComparison r) => r.Ok && r.Salt != null);
+			SaltSourceComparison hit = rows.FirstOrDefault((SaltSourceComparison saltSourceComparison) => saltSourceComparison.Ok && saltSourceComparison.Salt != null);
 			if (hit != null)
 			{
-				string salt = hit!.Salt!;
-				string? version = string.IsNullOrWhiteSpace(hit!.Version) ? null : hit!.Version;
+				string salt = hit.Salt;
+				string version = (string.IsNullOrWhiteSpace(hit.Version) ? null : hit.Version);
 				NeteaseYggdrasil.CrcSalt = salt;
 				if (version != null)
 				{
@@ -1753,11 +1591,10 @@ public sealed class SaltSourcePanel : StackPanel
 				{
 					cfg.LastGoodLauncherVersion = version;
 				}
-				// 应用成功 = 认可该盐值，同步更新「首次成功盐值」
 				cfg.LastGoodCrcSalt = salt;
 				SettingsManager.Save(cfg);
-				CrcSaltSourceManager.MarkSuccess(hit!.Kind, salt, "面板应用");
-				SetFeedback(_saltFeedback, "已应用盐值（来源 " + hit!.Name + "）：" + CrcSaltSourceManager.Mask(salt) + ((version == null) ? "" : ("，版本 " + version)), ok: true);
+				CrcSaltSourceManager.MarkSuccess(hit.Kind, salt, "面板应用");
+				SetFeedback(_saltFeedback, "已应用盐值（来源 " + hit.Name + "）：" + CrcSaltSourceManager.Mask(salt) + ((version == null) ? "" : ("，版本 " + version)), ok: true);
 			}
 			else
 			{
@@ -1767,7 +1604,8 @@ public sealed class SaltSourcePanel : StackPanel
 		}
 		catch (Exception ex)
 		{
-			SetFeedback(_saltFeedback, "获取异常: " + ex.Message, ok: false);
+			Exception ex2 = ex;
+			SetFeedback(_saltFeedback, "获取异常: " + ex2.Message, ok: false);
 		}
 		finally
 		{

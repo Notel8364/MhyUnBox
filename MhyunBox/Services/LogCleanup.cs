@@ -45,7 +45,8 @@ public static class LogCleanup
 			ProxyCaptureService.CaptureDir
 		};
 		string[] array2 = array;
-		foreach (string path in array2)
+		string[] array3 = array2;
+		foreach (string path in array3)
 		{
 			try
 			{

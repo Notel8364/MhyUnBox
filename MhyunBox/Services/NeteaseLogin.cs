@@ -3,14 +3,15 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
-using MhyunBox.Settings;
 
 namespace MhyunBox.Services;
 
@@ -286,6 +287,53 @@ public sealed class NeteaseLogin : IDisposable
 		public string? EntityId { get; set; }
 	}
 
+	public sealed class SmsUpVerifyInfo
+	{
+		public int Code;
+
+		public string Reason = "";
+
+		public string Content = "";
+
+		public string Tips = "";
+
+		public string? VerifyUrl;
+
+		public Dictionary<string, string> ReplyFields = new Dictionary<string, string>();
+
+		public string Guide
+		{
+			get
+			{
+				StringBuilder sb = new StringBuilder();
+				sb.Append("网易要求短信上行验证。");
+				if (!string.IsNullOrWhiteSpace(Reason))
+				{
+					sb.Append("\n网易说明：").Append(Reason);
+				}
+				foreach (KeyValuePair<string, string> kv in ReplyFields)
+				{
+					sb.Append("\n[").Append(kv.Key).Append("] ")
+						.Append(kv.Value);
+				}
+				sb.Append("\n\n操作：用本机手机号按上面给的号码/内容发送一条短信（普通短信，发给指定号码），发完回到程序点「我已发送，继续登录」。");
+				return sb.ToString();
+			}
+		}
+	}
+
+	private sealed class Fingerprint
+	{
+		[JsonPropertyName("udid")]
+		public string Udid { get; set; } = "";
+
+		[JsonPropertyName("mac")]
+		public string Mac { get; set; } = "";
+
+		[JsonPropertyName("disk")]
+		public string Disk { get; set; } = "";
+	}
+
 	private const string GameId = "aecfrxodyqaaaajp-g-x19";
 
 	private const string FallbackVersion = "2.4.1";
@@ -309,34 +357,25 @@ public sealed class NeteaseLogin : IDisposable
 
 	private static string? _cachedVersion;
 
-	// 同一台机器上的 login-otp 串行化并保持最小间隔：
-	// 多个账号同时进服/后台保活会在几百毫秒内连发多次登录请求，网易风控很容易判定为 login abnormally。
 	private static readonly SemaphoreSlim SessionGate = new SemaphoreSlim(1, 1);
 
 	private static DateTime _lastSessionRequestUtc = DateTime.MinValue;
 
 	private const int MinSessionIntervalMs = 1200;
 
-	/// <summary>单次会话最多尝试的接入点数（域名 + 至多 1 个解析 IP）。命中风控拒绝时立即停止，不再换点。</summary>
 	private const int MaxCoreEndpoints = 2;
 
-	// 2026-11-07 定版：出口 IP 与官方启动器保持一致，固定跟随系统代理。
-	// v3.8.0 用 new HttpClient() 默认跟随系统代理，从未触发 IP 级风控；
-	// 8.0.0 曾强制 UseProxy=false 直连，导致同一账号在「加速器出口 / 宽带出口」间交替登录被标记。
-	// 用户已要求去掉「网易登录请求跟随系统代理」开关，此处不再读取设置，永远跟随系统代理。
-	// 证书回调：允许用解析出的 IP 直连网关（Host 头仍是域名），校验证书主题确属网易域名，防止中间人。
 	private readonly HttpClient _http = new HttpClient(new HttpClientHandler
 	{
 		UseProxy = true,
-		ServerCertificateCustomValidationCallback = (req, cert, chain, errors) =>
+		ServerCertificateCustomValidationCallback = (HttpRequestMessage req, X509Certificate2? cert, X509Chain? chain, SslPolicyErrors errors) =>
 		{
-			if (errors == System.Net.Security.SslPolicyErrors.None)
+			if (errors == SslPolicyErrors.None)
 			{
 				return true;
 			}
-			string subject = cert?.Subject ?? "";
-			return subject.Contains("nie.netease.com", StringComparison.OrdinalIgnoreCase)
-				|| subject.Contains("netease.com", StringComparison.OrdinalIgnoreCase);
+			string text = cert?.Subject ?? "";
+			return text.Contains("nie.netease.com", StringComparison.OrdinalIgnoreCase) || text.Contains("netease.com", StringComparison.OrdinalIgnoreCase);
 		}
 	})
 	{
@@ -347,11 +386,6 @@ public sealed class NeteaseLogin : IDisposable
 
 	private string? _deviceId;
 
-	// ---------- 会话网关多接入点（缓解部分地区 login-otp 被拒 / 角色加载不出） ----------
-	// 日志实证：部分地区用户 login-otp 返回 code=32 "服务器维护中，请稍候再试"（status=login abnormally）——
-	// 并非真实维护，是该用户命中的接入节点按环境拒绝。DNS 解析出多个接入 IP，逐一尝试（Host 头仍是域名），
-	// 哪个节点能过就用哪个；十分钟缓存避免每次登录都查 DNS。
-
 	private const string CoreHost = "x19obtcore.nie.netease.com";
 
 	private static List<string>? _coreEndpoints;
@@ -360,88 +394,21 @@ public sealed class NeteaseLogin : IDisposable
 
 	private static readonly object CoreEndpointsGate = new object();
 
-	/// <summary>
-	/// 账号绑定页可选的登录网关节点。value = 传给 GetCoreEndpoints 的 host（可带端口），
-	/// 空 value = 自动（域名 + DNS 解析 IP 轮换）。这些 host 来自线上 release.json 与 SDK 二进制字符串，
-	/// 均为网易官方域名，仅在请求 Host 头与 SNI 上切换，不改协议、不改账号凭据。
-	/// </summary>
-	public static readonly IReadOnlyList<KeyValuePair<string, string>> CoreNodeChoices =
-		new List<KeyValuePair<string, string>>
-		{
-			new KeyValuePair<string, string>("自动（推荐）", ""),
-			new KeyValuePair<string, string>("主网关 x19obtcore（默认）", CoreHost + ":8443"),
-			new KeyValuePair<string, string>("主网关 x19obtcore · 443", CoreHost + ":443"),
-			new KeyValuePair<string, string>("灰度 x19mclobtgray · 9443", "x19mclobtgray.nie.netease.com:9443"),
-			new KeyValuePair<string, string>("备用 Web x19mclobt", "x19mclobt.nie.netease.com:8443"),
-			new KeyValuePair<string, string>("认证 g79authobt", "g79authobt.nie.netease.com:8443")
-		};
+	private byte[]? _deviceKey;
 
-	/// <summary>
-	/// Host 头：域名节点（含自选的灰度/备用域名）用自身 host，只有纯 IP 直连节点才回落到
-	/// CoreHost（IP 直连必须带官方域名 Host/SNI，否则证书校验与风控都会失败）。
-	/// </summary>
-	private static string HostForEndpoint(string endpoint)
-	{
-		try
-		{
-			string noScheme = endpoint.Replace("https://", "").Replace("http://", "");
-			int colon = noScheme.IndexOf(':');
-			string host = colon >= 0 ? noScheme.Substring(0, colon) : noScheme;
-			if (IPAddress.TryParse(host, out _))
-			{
-				return CoreHost;
-			}
-			return host;
-		}
-		catch
-		{
-			return CoreHost;
-		}
-	}
+	private string? _gameVersion;
 
-	private static string NormalizeNode(string node)
-	{
-		node = (node ?? "").Trim();
-		if (node.Length == 0)
-		{
-			return "";
-		}
-		// 去掉用户可能粘贴的协议/路径，只留 host[:port]
-		if (node.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-		{
-			node = node.Substring("https://".Length);
-		}
-		else if (node.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-		{
-			node = node.Substring("http://".Length);
-		}
-		int slash = node.IndexOf('/');
-		if (slash >= 0)
-		{
-			node = node.Substring(0, slash);
-		}
-		return node.Trim();
-	}
+	private string? _udid;
 
-	/// <summary>手工指定节点后必须清缓存，否则十分钟内的旧节点列表会继续被使用。</summary>
-	public static void ResetCoreEndpoints()
-	{
-		lock (CoreEndpointsGate)
-		{
-			_coreEndpoints = null;
-			_coreEndpointsAt = DateTime.MinValue;
-		}
-		LogHelper.Log("[网易登录] 已清除接入点缓存，下次登录按当前自选节点重建");
-	}
+	private string? _macAddr;
+
+	private string? _diskId;
+
+	private static readonly object _deviceLock = new object();
+
+	private string LauncherUserAgent => "WPFLauncher/" + (_gameVersion ?? "0.0.0.0");
 
 	private static List<string> GetCoreEndpoints()
-	{
-		// 2026-12-13 用户要求回退「账号侧」改动：恢复多接入点（自选节点 + 域名 + DNS 解析 IP）。
-		// 单节点 x19obtcore:8443 在部分网络/地区不可达，会导致登录一直失败、客户端连不上。
-		return GetCoreEndpointsLegacy();
-	}
-
-	private static List<string> GetCoreEndpointsLegacy()
 	{
 		lock (CoreEndpointsGate)
 		{
@@ -449,28 +416,16 @@ public sealed class NeteaseLogin : IDisposable
 			{
 				return _coreEndpoints;
 			}
-			// 自选节点：只用它一个，不再 DNS 展开其它 IP（否则等于没选）。
-			string selected = NormalizeNode(SettingsManager.Instance?.LoginCoreNode ?? "");
-			if (selected.Length > 0)
-			{
-				_coreEndpoints = new List<string> { "https://" + selected };
-				_coreEndpointsAt = DateTime.UtcNow;
-				LogHelper.Log("[网易登录] 使用账号绑定页自选登录节点：" + selected);
-				return _coreEndpoints;
-			}
-			List<string> list = new List<string>
-			{
-				"https://" + CoreHost + ":8443"
-			};
+			List<string> list = new List<string> { "https://x19obtcore.nie.netease.com:8443" };
 			try
 			{
-				// 同步 DNS（调用方都在 Task.Run 后台线程，不卡 UI）
-				IPAddress[] addresses = Dns.GetHostEntry(CoreHost).AddressList;
-				foreach (IPAddress ip in addresses)
+				IPAddress[] addresses = Dns.GetHostEntry("x19obtcore.nie.netease.com").AddressList;
+				IPAddress[] array = addresses;
+				foreach (IPAddress ip in array)
 				{
 					if (ip.AddressFamily == AddressFamily.InterNetwork)
 					{
-						list.Add("https://" + ip + ":8443");
+						list.Add("https://" + ip?.ToString() + ":8443");
 					}
 				}
 			}
@@ -487,25 +442,22 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	// 是否为接入网关按环境拒绝（换接入点可能有用）：code=32（伪装"维护中"）等
 	private static bool IsGatewayReject(int code, string? status, string? message)
 	{
-		if (code == 32)
+		int result;
+		switch (code)
 		{
+		case 32:
 			return true;
+		default:
+			result = ((IsRiskControlText(status) || IsRiskControlText(message)) ? 1 : 0);
+			break;
+		case 0:
+			result = 0;
+			break;
 		}
-		return code != 0 && (IsRiskControlText(status) || IsRiskControlText(message));
+		return (byte)result != 0;
 	}
-
-	private byte[]? _deviceKey;
-
-	private string? _gameVersion;
-
-	private string? _udid;
-
-	private string? _macAddr;
-
-	private string? _diskId;
 
 	public void Dispose()
 	{
@@ -594,19 +546,10 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	/// <summary>网络类异常时附带诊断提示（登录请求固定跟随系统代理，与官方启动器出口保持一致）。</summary>
 	private static string FriendlyNetError(Exception ex)
 	{
 		string msg = ex.Message ?? "";
-		bool isNet = ex is HttpRequestException
-			|| ex is TimeoutException
-			|| ex is System.Net.Sockets.SocketException
-			|| msg.Contains("连接", StringComparison.Ordinal)
-			|| msg.Contains("timeout", StringComparison.OrdinalIgnoreCase)
-			|| msg.Contains("response", StringComparison.OrdinalIgnoreCase);
-		return isNet
-			? msg + "（登录请求固定跟随系统代理；若加速器劫持了登录接口，请暂时关闭加速器或改用规则模式后重试）"
-			: msg;
+		return (ex is HttpRequestException || ex is TimeoutException || ex is SocketException || msg.Contains("连接", StringComparison.Ordinal) || msg.Contains("timeout", StringComparison.OrdinalIgnoreCase) || msg.Contains("response", StringComparison.OrdinalIgnoreCase)) ? (msg + "（登录请求固定跟随系统代理；若加速器劫持了登录接口，请暂时关闭加速器或改用规则模式后重试）") : msg;
 	}
 
 	public string GetDeviceUnique()
@@ -631,10 +574,7 @@ public sealed class NeteaseLogin : IDisposable
 			await EnsureVersionAsync();
 			if (!createSession)
 			{
-				// 只检测模式：uni_sauth 是只读会话校验，不触发 login-otp/authentication-otp。
-				// 所有通道都必须真校验一次；此前非 netease 通道直接判成功，等于假检测。
-				bool valid = await AuthSessionAsync(cookieJson).ConfigureAwait(false);
-				if (!valid)
+				if (!(await AuthSessionAsync(cookieJson).ConfigureAwait(continueOnCapturedContext: false)))
 				{
 					return new NeteaseLoginResult
 					{
@@ -644,8 +584,6 @@ public sealed class NeteaseLogin : IDisposable
 						CookieJson = cookieJson
 					};
 				}
-				// 不返回 EntityId/Token：调用方必须继续使用本地已保存的会话字段，
-				// 不能把这类探测结果写回账号，避免把另一台电脑的会话状态覆盖掉。
 				return new NeteaseLoginResult
 				{
 					Success = true,
@@ -658,10 +596,7 @@ public sealed class NeteaseLogin : IDisposable
 			if (authOtp == null)
 			{
 				bool risk = IsRiskControlText(text);
-				// 文案按真实原因区分：风控拦截≠会话失效，不能一律写"会话已失效"误导用户去重新验证绑定
-				string message = risk
-					? (text ?? "login-otp 登录环境异常") + "。程序会自动重试；若持续出现，多为当前网络出口被网易风控拦截，建议更换网络环境"
-					: "会话已失效，请重新验证：" + text;
+				string message = (risk ? ((text ?? "login-otp 登录环境异常") + "。程序会自动重试；若持续出现，多为当前网络出口被网易风控拦截，建议更换网络环境") : ("会话已失效，请重新验证：" + text));
 				return new NeteaseLoginResult
 				{
 					Success = false,
@@ -669,14 +604,12 @@ public sealed class NeteaseLogin : IDisposable
 					SessionExpired = !risk,
 					RiskControl = risk,
 					FailureStage = "login-otp",
-					FailureStatus = text ?? ""
+					FailureStatus = (text ?? "")
 				};
 			}
 			if (!string.Equals(channel, "netease", StringComparison.Ordinal))
 			{
-				// 2026-11-07 修复：此前 fire-and-forget，调用方 using 结束即 Dispose HttpClient，
-				// uni_sauth 请求 2ms 内被取消（TaskCanceledException）。改为 await；结果不影响本流程。
-				await AuthSessionAsync(cookieJson).ConfigureAwait(false);
+				await AuthSessionAsync(cookieJson).ConfigureAwait(continueOnCapturedContext: false);
 			}
 			return new NeteaseLoginResult
 			{
@@ -697,27 +630,18 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	/// <summary>
-	/// 登录链路 UA：拟真官方启动器（WPFLauncher/真实版本号）。0.0.0.0 是明显非官方特征，
-	/// 网易登录环境风控（login abnormally）可能参考 UA 一致性。
-	/// </summary>
-	private string LauncherUserAgent => "WPFLauncher/" + (_gameVersion ?? "0.0.0.0");
-
 	private async Task<bool> AuthSessionAsync(string cookieJson)
 	{
-		// 2026-12-12：改用 Force（不受 DebugMode 门控），并记录响应正文片段，
-		// 便于直接判断「会话真的失效」还是「成功码不是 200 导致误判」。
-		LogHelper.Force("[网易校验] uni_sauth 请求体: " + cookieJson.Length + "B");
+		LogHelper.Log("[网易校验] uni_sauth 请求体: " + cookieJson.Length + "B");
 		try
 		{
 			using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "https://mgbsdk.matrix.netease.com/x19/sdk/uni_sauth");
 			request.Headers.TryAddWithoutValidation("User-Agent", LauncherUserAgent);
 			request.Content = new StringContent(cookieJson, Encoding.UTF8, "application/json");
 			using HttpResponseMessage response = await _http.SendAsync(request);
+			LogHelper.Log("[网易校验] uni_sauth 状态: " + (int)response.StatusCode);
 			string text = await response.Content.ReadAsStringAsync();
-			LogHelper.Force("[网易校验] uni_sauth HTTP " + (int)response.StatusCode
-				+ "  响应 " + text.Length + "B: "
-				+ (text.Length > 240 ? text.Substring(0, 240) + "..." : text));
+			LogHelper.Log("[网易校验] uni_sauth 响应: " + text.Length + "B, HTTP " + (int)response.StatusCode);
 			if (!response.IsSuccessStatusCode)
 			{
 				return false;
@@ -725,48 +649,20 @@ public sealed class NeteaseLogin : IDisposable
 			using JsonDocument jsonDocument = JsonDocument.Parse(text);
 			if (!jsonDocument.RootElement.TryGetProperty("code", out var value))
 			{
-				LogHelper.Force("[网易校验] uni_sauth 响应无 code 字段，判为失败");
 				return false;
 			}
-			// 2026-12-12 兼容：网易不同接口/版本的成功码可能是 200 或 0，
-			// 也可能是字符串形式。这里统一按「200 或 0」判成功，避免误判。
-			int codeNum = -1;
-			bool isNum = value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out codeNum);
-			bool isStr = value.ValueKind == JsonValueKind.String
-				&& int.TryParse(value.GetString(), out codeNum);
-			bool ok = (isNum || isStr) && (codeNum == 200 || codeNum == 0);
-			if (!ok)
+			int value2;
+			if (value.ValueKind == JsonValueKind.Number)
 			{
-				string sub = jsonDocument.RootElement.TryGetProperty("subcode", out var sc)
-					? (" subcode=" + sc.ToString()) : "";
-				string status = jsonDocument.RootElement.TryGetProperty("status", out var st)
-					? st.ToString() : "";
-				LogHelper.Force("[网易校验] uni_sauth 判失败: code="
-					+ (isNum || isStr ? codeNum.ToString() : value.ToString()) + sub + " status=" + status);
-
-				// ★ 2026-12-12：参数类错误**不算会话失效**。
-				// 实测 {"code":400,"subcode":1,"status":"invalid param: client_login_sn"}：
-				// uni_sauth 要求 client_login_sn（客户端登录序列号）而我们没有这个字段，
-				// 这是**我们请求构造缺参**，不是用户的会话过期。
-				// 若据此把会话判失效，会连锁导致：
-				//   · 认证链路每轮都打「保存的会话检测失败，建立新会话继续」（浪费一次 login-otp）
-				//   · 更新客户端页「已绑定账号全部试过，均未获取到最新地址」
-				// 现在：参数类错误按「未知」处理 —— 返回 true（不阻断），
-				// 真正的会话有效性由后续 login-otp / user-item-download-v2 的 code=10/22 判定。
-				bool isParamError = codeNum == 400
-					&& (status.IndexOf("invalid param", StringComparison.OrdinalIgnoreCase) >= 0
-						|| status.IndexOf("client_login_sn", StringComparison.OrdinalIgnoreCase) >= 0);
-				if (isParamError)
-				{
-					LogHelper.Force("[网易校验] uni_sauth 缺 client_login_sn（请求构造差异，非会话失效），不判失效、继续走真实登录");
-					return true;
-				}
+				return value.TryGetInt32(out value2) && value2 == 200;
 			}
-			return ok;
+			return value.ValueKind == JsonValueKind.String && string.Equals(value.GetString(), "200", StringComparison.Ordinal);
 		}
 		catch (Exception ex)
 		{
-			LogHelper.Force("[网易校验] uni_sauth 异常: " + ex.GetType().Name + ": " + ex.Message);
+			Exception ex2 = ex;
+			Exception ex3 = ex2;
+			LogHelper.LogTransientError(ex3, "[网易校验] uni_sauth 异常");
 			return false;
 		}
 	}
@@ -853,10 +749,6 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	/// <summary>
-	/// 短信上行验证（code=1373, need_code=false）通过后的免验证码直登：
-	/// get_sms 返回 ticket → finish 换用户 → 生成 Cookie → 建立游戏会话。
-	/// </summary>
 	public async Task<NeteaseLoginResult> LoginWithSmsTicketAsync(string phone, string ticket, bool createSession = true)
 	{
 		phone = (phone ?? "").Trim();
@@ -923,11 +815,6 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	/// <summary>
-	/// 上行短信验证确认（WPFLauncher_Hook 协议还原）：verify_sms 免验证码调用，
-	/// 关键是 up_content 必须传 reply_sms.content（如"手机登录"）——网易按此匹配用户发出的上行短信。
-	/// 通过则返回 ticket。失败返回 null（响应原文入日志）。
-	/// </summary>
 	public async Task<(string? Ticket, string Raw)> TrySmsUpConfirmAsync(string phone, string upContent)
 	{
 		try
@@ -942,7 +829,7 @@ public sealed class NeteaseLogin : IDisposable
 			request.Content = new StringContent(NetShared.FormUrlEncode(dictionary), Encoding.UTF8, "application/x-www-form-urlencoded");
 			using HttpResponseMessage response = await _http.SendAsync(request);
 			string body = await response.Content.ReadAsStringAsync();
-			LogHelper.Log("[smsup] verify_sms 上行确认: HTTP " + (int)response.StatusCode + " up_content=" + (upContent ?? "") + " 响应原文: " + body);
+			LogHelper.Log("[smsup] verify_sms 上行确认: HTTP " + (int)response.StatusCode + " up_content=" + upContent + " 响应原文: " + body);
 			if (!response.IsSuccessStatusCode)
 			{
 				return (Ticket: null, Raw: body);
@@ -950,9 +837,9 @@ public sealed class NeteaseLogin : IDisposable
 			try
 			{
 				using JsonDocument doc = JsonDocument.Parse(body);
-				if (doc.RootElement.TryGetProperty("ticket", out JsonElement tk) && tk.ValueKind == JsonValueKind.String)
+				if (doc.RootElement.TryGetProperty("ticket", out var tk) && tk.ValueKind == JsonValueKind.String)
 				{
-					string? ticket = tk.GetString();
+					string ticket = tk.GetString();
 					if (!string.IsNullOrWhiteSpace(ticket))
 					{
 						LogHelper.Log("[smsup] verify_sms 确认返回 ticket（上行验证通过，免验证码直登）");
@@ -967,46 +854,9 @@ public sealed class NeteaseLogin : IDisposable
 		}
 		catch (Exception ex)
 		{
-			LogHelper.Log("[smsup] verify_sms 确认异常: " + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.Log("[smsup] verify_sms 确认异常: " + ex2.Message);
 			return (Ticket: null, Raw: "");
-		}
-	}
-
-	/// <summary>短信上行验证信息（mkey code=1373）：网易要求用本机号向指定号码发送特定内容的短信来完成验证。</summary>
-	public sealed class SmsUpVerifyInfo
-	{
-		public int Code;
-
-		/// <summary>网易返回的完整 reason（目标号码通常写在这里，如"请向 10690xxx 发送短信 'xxx' 进行验证"）。</summary>
-		public string Reason = "";
-
-		public string Content = "";
-
-		public string Tips = "";
-
-		public string? VerifyUrl;
-
-		/// <summary>reply_sms 对象里的全部字段（不猜字段名，完整展示，保证目标号码/内容不遗漏）。</summary>
-		public Dictionary<string, string> ReplyFields = new Dictionary<string, string>();
-
-		/// <summary>给用户看的完整指引文本（全文含号码与内容，供复制）。</summary>
-		public string Guide
-		{
-			get
-			{
-				StringBuilder sb = new StringBuilder();
-				sb.Append("网易要求短信上行验证。");
-				if (!string.IsNullOrWhiteSpace(Reason))
-				{
-					sb.Append("\n网易说明：").Append(Reason);
-				}
-				foreach (KeyValuePair<string, string> kv in ReplyFields)
-				{
-					sb.Append("\n[").Append(kv.Key).Append("] ").Append(kv.Value);
-				}
-				sb.Append("\n\n操作：用本机手机号按上面给的号码/内容发送一条短信（普通短信，发给指定号码），发完回到程序点「我已发送，继续登录」。");
-				return sb.ToString();
-			}
 		}
 	}
 
@@ -1029,17 +879,14 @@ public sealed class NeteaseLogin : IDisposable
 			request.Content = new StringContent(NetShared.FormUrlEncode(dictionary), Encoding.UTF8, "application/x-www-form-urlencoded");
 			using HttpResponseMessage response = await _http.SendAsync(request);
 			string body = await response.Content.ReadAsStringAsync();
-			// 完整响应原文入日志（调试模式）：分析上行验证要求/字段全靠它
 			LogHelper.Log("[smsup] get_sms HTTP " + (int)response.StatusCode + " 响应原文: " + body);
 			if (response.IsSuccessStatusCode)
 			{
-				// 上行短信验证（code=1373, need_code=false）通过后：get_sms 直接返回 ticket（免验证码）。
-				// 解析 200 响应体，带 ticket 就交给调用方自动 finish 登录 —— 这是"发了短信没反应"的关键缺失环节。
-				string? directTicket = null;
+				string directTicket = null;
 				try
 				{
 					using JsonDocument doc = JsonDocument.Parse(body);
-					if (doc.RootElement.TryGetProperty("ticket", out JsonElement tk) && tk.ValueKind == JsonValueKind.String)
+					if (doc.RootElement.TryGetProperty("ticket", out var tk) && tk.ValueKind == JsonValueKind.String)
 					{
 						directTicket = tk.GetString();
 					}
@@ -1054,58 +901,70 @@ public sealed class NeteaseLogin : IDisposable
 				}
 				return (Ok: true, Message: "验证码已发送，请查收短信", VerifyUrl: null, SmsUp: null, DirectTicket: null);
 			}
-			// 解析失败响应：code / reason / verify_url / reply_sms（短信上行验证，code=1373）
-			string? verifyUrl = null;
+			string verifyUrl = null;
 			string reason = "";
 			int code = -1;
-			SmsUpVerifyInfo? smsUp = null;
+			SmsUpVerifyInfo smsUp = null;
 			try
 			{
-				using JsonDocument doc = JsonDocument.Parse(body);
-				JsonElement root = doc.RootElement;
-				if (root.TryGetProperty("verify_url", out JsonElement vu) && vu.ValueKind == JsonValueKind.String)
+				using JsonDocument doc2 = JsonDocument.Parse(body);
+				JsonElement root = doc2.RootElement;
+				if (root.TryGetProperty("verify_url", out var vu) && vu.ValueKind == JsonValueKind.String)
 				{
 					verifyUrl = vu.GetString();
 				}
-				if (root.TryGetProperty("code", out JsonElement cd))
+				if (root.TryGetProperty("code", out var cd))
 				{
-					code = (cd.ValueKind == JsonValueKind.Number) ? cd.GetInt32() : ((cd.ValueKind == JsonValueKind.String && int.TryParse(cd.GetString(), out int c)) ? c : -1);
+					if (cd.ValueKind == JsonValueKind.Number)
+					{
+						code = cd.GetInt32();
+					}
+					else
+					{
+						code = ((cd.ValueKind == JsonValueKind.String && int.TryParse(cd.GetString(), out var c)) ? c : (-1));
+					}
 				}
-				if (root.TryGetProperty("reason", out JsonElement rs) && rs.ValueKind == JsonValueKind.String)
+				if (root.TryGetProperty("reason", out var rs) && rs.ValueKind == JsonValueKind.String)
 				{
 					reason = rs.GetString() ?? "";
 				}
-				if (root.TryGetProperty("reply_sms", out JsonElement reply) && reply.ValueKind == JsonValueKind.Object)
+				if (root.TryGetProperty("reply_sms", out var reply) && reply.ValueKind == JsonValueKind.Object)
 				{
 					smsUp = new SmsUpVerifyInfo
 					{
 						Code = code,
 						Reason = reason,
-						Content = ((reply.TryGetProperty("content", out JsonElement ct) && ct.ValueKind == JsonValueKind.String) ? ct.GetString() ?? "" : ""),
-						Tips = ((reply.TryGetProperty("tips", out JsonElement tp) && tp.ValueKind == JsonValueKind.String) ? tp.GetString() ?? "" : ""),
+						Content = ((reply.TryGetProperty("content", out var ct) && ct.ValueKind == JsonValueKind.String) ? (ct.GetString() ?? "") : ""),
+						Tips = ((reply.TryGetProperty("tips", out var tp) && tp.ValueKind == JsonValueKind.String) ? (tp.GetString() ?? "") : ""),
 						VerifyUrl = verifyUrl
 					};
-					if (reply.TryGetProperty("verify_url", out JsonElement ruv) && ruv.ValueKind == JsonValueKind.String)
+					if (reply.TryGetProperty("verify_url", out var ruv) && ruv.ValueKind == JsonValueKind.String)
 					{
 						smsUp.VerifyUrl = ruv.GetString();
 					}
-					// reply_sms 全部字段都收进来（号码/内容/开关等，不漏）
 					foreach (JsonProperty prop in reply.EnumerateObject())
 					{
-						string val = prop.Value.ValueKind switch
+						JsonValueKind valueKind = prop.Value.ValueKind;
+						if (1 == 0)
 						{
-							JsonValueKind.String => prop.Value.GetString() ?? "",
-							JsonValueKind.Number => prop.Value.GetRawText(),
-							JsonValueKind.True => "true",
-							JsonValueKind.False => "false",
-							_ => ""
+						}
+						string text = valueKind switch
+						{
+							JsonValueKind.String => prop.Value.GetString() ?? "", 
+							JsonValueKind.Number => prop.Value.GetRawText(), 
+							JsonValueKind.True => "true", 
+							JsonValueKind.False => "false", 
+							_ => "", 
 						};
+						if (1 == 0)
+						{
+						}
+						string val = text;
 						if (!string.IsNullOrWhiteSpace(val))
 						{
 							smsUp.ReplyFields[prop.Name] = val;
 						}
 					}
-					// reason 里通常写了目标号码与要发的原文，原样保留
 					if (!string.IsNullOrWhiteSpace(reason))
 					{
 						smsUp.ReplyFields["reason"] = reason;
@@ -1113,28 +972,24 @@ public sealed class NeteaseLogin : IDisposable
 				}
 				LogHelper.Log("[smsup] 解析结果: code=" + code + ", reason=" + reason + ", verifyUrl=" + (verifyUrl ?? "(无)") + ", reply_sms=" + ((smsUp == null) ? "(无)" : string.Join(";", smsUp.ReplyFields.Select((KeyValuePair<string, string> kv) => kv.Key + "=" + kv.Value))));
 			}
-			catch (Exception parseEx)
+			catch (Exception ex)
 			{
-				LogHelper.Log("[smsup] 响应 JSON 解析失败: " + parseEx.Message);
+				LogHelper.Log("[smsup] 响应 JSON 解析失败: " + ex.Message);
 			}
 			string message;
 			if (smsUp != null)
 			{
 				message = "需要短信上行验证：" + (string.IsNullOrWhiteSpace(reason) ? "请按指引用本机号向指定号码发送短信" : reason);
 			}
-			else if (!string.IsNullOrWhiteSpace(reason))
-			{
-				message = "验证码发送失败：" + reason + ((code > 0) ? ("（code=" + code + "）") : "");
-			}
 			else
 			{
-				message = "验证码发送失败：" + FriendlyError(body);
+				message = (string.IsNullOrWhiteSpace(reason) ? ("验证码发送失败：" + FriendlyError(body)) : ("验证码发送失败：" + reason + ((code > 0) ? ("（code=" + code + "）") : "")));
 			}
 			return (Ok: false, Message: message, VerifyUrl: verifyUrl, SmsUp: smsUp, DirectTicket: null);
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			return (Ok: false, Message: "发送验证码异常：" + ex.Message, VerifyUrl: null, SmsUp: null, DirectTicket: null);
+			return (Ok: false, Message: "发送验证码异常：" + ex2.Message, VerifyUrl: null, SmsUp: null, DirectTicket: null);
 		}
 	}
 
@@ -1174,8 +1029,6 @@ public sealed class NeteaseLogin : IDisposable
 		return JsonSerializer.Deserialize<MpayUserResponse>(json)?.User;
 	}
 
-	private static readonly object _deviceLock = new object();
-
 	private void EnsureDevice()
 	{
 		if (_unique != null)
@@ -1188,17 +1041,12 @@ public sealed class NeteaseLogin : IDisposable
 			{
 				return;
 			}
-			string? guid = SecureStore.Load("x19_guid");
-			string? deviceJson = SecureStore.Load("x19_device");
-			// 2026-11-07 修复：设备标识必须跨版本稳定。
-			// v3.8.0 把内置共享 GUID 持久化到 %LOCALAPPDATA%\MhyUnBox\secure\x19_guid；
-			// 8.0.0 曾主动检测并替换该值，导致老用户升级后在网易侧变成「全新设备」，
-			// 叠加高频登录一起触发异常登录环境风控。现在只要本地已有值就原样复用。
-			if (!string.IsNullOrWhiteSpace(guid) && string.Equals(guid!.Trim(), BuiltinGuid, StringComparison.OrdinalIgnoreCase))
+			string guid = SecureStore.Load("x19_guid");
+			string deviceJson = SecureStore.Load("x19_device");
+			if (!string.IsNullOrWhiteSpace(guid) && string.Equals(guid.Trim(), BuiltinGuid, StringComparison.OrdinalIgnoreCase))
 			{
 				LogHelper.Log("[网易登录] 复用 v3.8.0 持久化设备号（跨版本保持稳定，不生成新设备指纹）");
 			}
-			// 仅全新安装（无任何记录）才生成按安装唯一的设备号，避免所有新用户共用同一标识。
 			if (string.IsNullOrWhiteSpace(guid))
 			{
 				guid = Guid.NewGuid().ToString("N");
@@ -1211,7 +1059,7 @@ public sealed class NeteaseLogin : IDisposable
 				SecureStore.Save("x19_device", deviceJson);
 				LogHelper.Log("[网易登录] 未找到设备密钥，使用内置兼容设备（该标识无法按安装隔离，仅用于密码加密）");
 			}
-			_unique = guid!.Trim();
+			_unique = guid.Trim();
 			using JsonDocument jsonDocument = JsonDocument.Parse(deviceJson);
 			JsonElement property = jsonDocument.RootElement.GetProperty("device");
 			_deviceId = property.GetProperty("id").GetString();
@@ -1221,10 +1069,6 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	/// <summary>
-	/// authentication-otp 里的 udid / mac_addr / disk 必须是稳定值。
-	/// 旧实现每次登录都随机生成，连续保活时同一账号的设备指纹几分钟变一次，是触发 login abnormally 的高危因素。
-	/// </summary>
 	private void EnsureFingerprint()
 	{
 		if (!string.IsNullOrWhiteSpace(_udid) && !string.IsNullOrWhiteSpace(_macAddr) && !string.IsNullOrWhiteSpace(_diskId))
@@ -1237,8 +1081,8 @@ public sealed class NeteaseLogin : IDisposable
 			{
 				return;
 			}
-			Fingerprint? fingerprint = null;
-			string? text = SecureStore.Load("x19_fp");
+			Fingerprint fingerprint = null;
+			string text = SecureStore.Load("x19_fp");
 			if (!string.IsNullOrWhiteSpace(text))
 			{
 				try
@@ -1266,18 +1110,6 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	private sealed class Fingerprint
-	{
-		[JsonPropertyName("udid")]
-		public string Udid { get; set; } = "";
-
-		[JsonPropertyName("mac")]
-		public string Mac { get; set; } = "";
-
-		[JsonPropertyName("disk")]
-		public string Disk { get; set; } = "";
-	}
-
 	private async Task EnsureVersionAsync()
 	{
 		if (_gameVersion != null)
@@ -1290,7 +1122,6 @@ public sealed class NeteaseLogin : IDisposable
 		}
 		if (_gameVersion == null)
 		{
-			// 旧版 7.5.0 原样：只从 patchlist 取最新版本，失败回落 2.4.1。
 			string text = await FetchLatestVersionAsync();
 			lock (_versionLock)
 			{
@@ -1364,7 +1195,7 @@ public sealed class NeteaseLogin : IDisposable
 		{
 			SdkUid = user.Id,
 			SessionId = user.Token,
-			Udid = _udid ?? "",
+			Udid = (_udid ?? ""),
 			DeviceId = deviceId
 		}, Relaxed);
 	}
@@ -1380,9 +1211,9 @@ public sealed class NeteaseLogin : IDisposable
 				return (Otp: null, Error: "login-otp 排队超时（本机登录请求过于频繁）");
 			}
 			double elapsedMs = (DateTime.UtcNow - _lastSessionRequestUtc).TotalMilliseconds;
-			if (elapsedMs < (double)MinSessionIntervalMs)
+			if (elapsedMs < 1200.0)
 			{
-				int waitMs = Math.Max(0, MinSessionIntervalMs - (int)elapsedMs);
+				int waitMs = Math.Max(0, 1200 - (int)elapsedMs);
 				if (waitMs > 0)
 				{
 					await Task.Delay(waitMs).ConfigureAwait(continueOnCapturedContext: false);
@@ -1392,8 +1223,9 @@ public sealed class NeteaseLogin : IDisposable
 		}
 		catch (Exception ex)
 		{
-			LogHelper.Log("[网易登录] login-otp 流程异常: " + ex.Message);
-			return (Otp: null, Error: "login-otp 流程异常：" + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.Log("[网易登录] login-otp 流程异常: " + ex2.Message);
+			return (Otp: null, Error: "login-otp 流程异常：" + ex2.Message);
 		}
 		finally
 		{
@@ -1412,74 +1244,70 @@ public sealed class NeteaseLogin : IDisposable
 		{
 			sauth_json = cookieJson
 		}, Relaxed);
-		// login-otp 接入点尝试：域名优先，最多再试 1 个解析 IP；命中网关按环境拒绝后立即停止（见下方修复注释）
-		EntityWrap<JsonElement?>? entityWrap = null;
+		EntityWrap<JsonElement?> entityWrap = null;
 		string status = "";
 		int code = -1;
-		string text = "";
-		string? coreEndpoint = null;
+		string coreEndpoint = null;
 		int triedEndpoints = 0;
-		// 2026-11-07 修复：限制单次会话的接入点数，且命中网关环境拒绝（code=32 / login abnormally）
-		// 时立即停止，不再逐 IP 换点重试。实证日志：0.14 秒内两次 login-otp 打到域名 + 124.160.141.131，
-		// 是网易判定「异常登录环境」的直接诱因；拒绝后继续换点只会自我强化风控。
-		int maxEndpoints = Math.Min(GetCoreEndpoints().Count, MaxCoreEndpoints);
+		int maxEndpoints = Math.Min(GetCoreEndpoints().Count, 2);
 		bool gatewayRejected = false;
-		foreach (string endpoint in GetCoreEndpoints())
+		using (List<string>.Enumerator enumerator = GetCoreEndpoints().GetEnumerator())
 		{
-			if (triedEndpoints >= maxEndpoints)
+			if (enumerator.MoveNext())
 			{
-				break;
-			}
-			triedEndpoints++;
-			try
-			{
-				using HttpRequestMessage req1 = new HttpRequestMessage(HttpMethod.Post, endpoint + "/login-otp");
-				req1.Headers.TryAddWithoutValidation("User-Agent", LauncherUserAgent);
-				req1.Content = new StringContent(content, Encoding.UTF8, "application/json");
-				using HttpResponseMessage resp1 = await _http.SendAsync(req1);
-				text = await resp1.Content.ReadAsStringAsync();
-				try
+				string endpoint = enumerator.Current;
+				if (triedEndpoints < maxEndpoints)
 				{
-					entityWrap = JsonSerializer.Deserialize<EntityWrap<JsonElement?>>(text);
+					triedEndpoints++;
+					try
+					{
+						using HttpRequestMessage req1 = new HttpRequestMessage(HttpMethod.Post, endpoint + "/login-otp");
+						req1.Headers.TryAddWithoutValidation("User-Agent", LauncherUserAgent);
+						if (!endpoint.Contains("x19obtcore.nie.netease.com", StringComparison.OrdinalIgnoreCase))
+						{
+							req1.Headers.Host = "x19obtcore.nie.netease.com";
+						}
+						req1.Content = new StringContent(content, Encoding.UTF8, "application/json");
+						using HttpResponseMessage resp1 = await _http.SendAsync(req1);
+						string text = await resp1.Content.ReadAsStringAsync();
+						try
+						{
+							entityWrap = JsonSerializer.Deserialize<EntityWrap<JsonElement?>>(text);
+						}
+						catch (Exception ex)
+						{
+							Exception ex2 = ex;
+							LogHelper.Log($"[网易登录] login-otp 响应解析失败: HTTP {(int)resp1.StatusCode}, {text.Length}B, {ex2.Message}");
+						}
+						status = ExtractEntityStatus(entityWrap);
+						code = entityWrap?.Code ?? (-1);
+						LogHelper.Log($"[网易登录] login-otp[{triedEndpoints}/{maxEndpoints}] {endpoint}: HTTP {(int)resp1.StatusCode}, 响应 {text.Length}B, code={code}, status={Safe(status)}, message={Safe(entityWrap?.Message)}");
+						LogHelper.RiskAudit($"login-otp endpoint={endpoint} http={(int)resp1.StatusCode} code={code} status={Safe(status)} message={Safe(entityWrap?.Message)} bytes={text.Length}");
+						if (entityWrap != null && entityWrap.Code == 0 && entityWrap.Data.HasValue && entityWrap.Data.Value.ValueKind == JsonValueKind.Object)
+						{
+							coreEndpoint = endpoint;
+						}
+						else if (IsGatewayReject(code, status, entityWrap?.Message))
+						{
+							gatewayRejected = true;
+							LogHelper.Force($"[网易登录] login-otp 命中网关拒绝 code={code} status={Safe(status)}，仅记录并停止换点重试");
+						}
+					}
+					catch (Exception ex)
+					{
+						Exception sendEx = ex;
+						LogHelper.Log($"[网易登录] login-otp[{triedEndpoints}] {endpoint} 网络失败: {sendEx.GetType().Name}: {sendEx.Message}");
+						LogHelper.RiskAudit("login-otp endpoint=" + endpoint + " network-error=" + sendEx.GetType().Name);
+					}
 				}
-				catch (Exception ex2)
-				{
-					LogHelper.Log($"[网易登录] login-otp 响应解析失败: HTTP {(int)resp1.StatusCode}, {text.Length}B, {ex2.Message}");
-				}
-				status = ExtractEntityStatus(entityWrap);
-				code = entityWrap?.Code ?? -1;
-				LogHelper.Log($"[网易登录] login-otp[{triedEndpoints}/{maxEndpoints}] {endpoint}: HTTP {(int)resp1.StatusCode}, 响应 {text.Length}B, code={code}, status={Safe(status)}, message={Safe(entityWrap?.Message)}");
-				LogHelper.RiskAudit($"login-otp endpoint={endpoint} http={(int)resp1.StatusCode} code={code} status={Safe(status)} message={Safe(entityWrap?.Message)} bytes={text.Length}");
-				if (entityWrap != null && entityWrap.Code == 0 && entityWrap.Data.HasValue && entityWrap.Data.Value.ValueKind == JsonValueKind.Object)
-				{
-					coreEndpoint = endpoint;
-					break;
-				}
-				// 网关拒绝：仅记录并停止换点，不再登记冷静期/暂停自动链路（2026-11-11）。
-				if (IsGatewayReject(code, status, entityWrap?.Message))
-				{
-					gatewayRejected = true;
-					LogHelper.Force($"[网易登录] login-otp 命中网关拒绝 code={code} status={Safe(status)}，仅记录并停止换点重试");
-					break;
-				}
-				// 其它业务错误（如 Cookie 无效）也不换点：单端点失败即返回，由上层按类型处理。
-				break;
-			}
-			catch (Exception sendEx)
-			{
-				LogHelper.Log($"[网易登录] login-otp[{triedEndpoints}] {endpoint} 网络失败: {sendEx.GetType().Name}: {sendEx.Message}");
-				LogHelper.RiskAudit($"login-otp endpoint={endpoint} network-error={sendEx.GetType().Name}");
-				break;
 			}
 		}
 		if (coreEndpoint == null)
 		{
-			string err = gatewayRejected
-				? "login-otp 登录环境异常（网易按环境拒绝，code=" + code + "）：已进入冷静期，请稍后再试或更换网络环境"
-				: BuildSessionError("login-otp", status, entityWrap?.Message, code);
+			string err = (gatewayRejected ? ("login-otp 登录环境异常（网易按环境拒绝，code=" + code + "）：已进入冷静期，请稍后再试或更换网络环境") : BuildSessionError("login-otp", status, entityWrap?.Message, code));
 			return (Otp: null, Error: err);
 		}
-		LoginOtp? loginOtp = null;
+		LoginOtp loginOtp = null;
 		try
 		{
 			loginOtp = JsonSerializer.Deserialize<LoginOtp>(entityWrap.Data.Value.GetRawText());
@@ -1495,11 +1323,11 @@ public sealed class NeteaseLogin : IDisposable
 		EnsureFingerprint();
 		EntityAuthenticationDetail value = new EntityAuthenticationDetail
 		{
-			Udid = _udid ?? "",
-			MacAddr = _macAddr ?? RandomMac(),
+			Udid = (_udid ?? ""),
+			MacAddr = (_macAddr ?? RandomMac()),
 			AppVersion = _gameVersion,
 			PayChannel = "netease",
-			Disk = _diskId ?? ""
+			Disk = (_diskId ?? "")
 		};
 		EntityAuthenticationData value2 = new EntityAuthenticationData
 		{
@@ -1514,18 +1342,21 @@ public sealed class NeteaseLogin : IDisposable
 			LockTime = 0
 		};
 		byte[] content2 = NeteaseCipher.HttpEncrypt(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value2, Relaxed)));
-		// authentication-otp 用与 login-otp 成功的同一接入点（避免跨节点会话状态不一致）
 		using HttpRequestMessage req2 = new HttpRequestMessage(HttpMethod.Post, coreEndpoint + "/authentication-otp");
+		if (!coreEndpoint.Contains("x19obtcore.nie.netease.com", StringComparison.OrdinalIgnoreCase))
+		{
+			req2.Headers.Host = "x19obtcore.nie.netease.com";
+		}
 		req2.Content = new ByteArrayContent(content2);
 		using HttpResponseMessage resp2 = await _http.SendAsync(req2);
 		byte[] raw2 = await resp2.Content.ReadAsByteArrayAsync();
-		byte[]? array = NeteaseCipher.HttpDecrypt(raw2);
+		byte[] array = NeteaseCipher.HttpDecrypt(raw2);
 		if (array == null)
 		{
 			LogHelper.Log($"[网易登录] authentication-otp: HTTP {(int)resp2.StatusCode}, 响应 {raw2.Length}B, 解密失败");
 			return (Otp: null, Error: "authentication-otp 响应无法解密（HTTP " + (int)resp2.StatusCode + "）");
 		}
-		EntityWrap<AuthOtp>? entityWrap2 = null;
+		EntityWrap<AuthOtp> entityWrap2 = null;
 		try
 		{
 			entityWrap2 = JsonSerializer.Deserialize<EntityWrap<AuthOtp>>(Encoding.UTF8.GetString(array));
@@ -1533,7 +1364,7 @@ public sealed class NeteaseLogin : IDisposable
 		catch
 		{
 		}
-		int code2 = entityWrap2?.Code ?? -1;
+		int code2 = entityWrap2?.Code ?? (-1);
 		LogHelper.Log($"[网易登录] authentication-otp: HTTP {(int)resp2.StatusCode}, 解密后 {array.Length}B, code={code2}, message={Safe(entityWrap2?.Message)}, 有会话字段={entityWrap2?.Data != null}");
 		if (entityWrap2 == null || entityWrap2.Code != 0 || entityWrap2.Data == null)
 		{
@@ -1543,7 +1374,6 @@ public sealed class NeteaseLogin : IDisposable
 		{
 			return (Otp: null, Error: "authentication-otp 返回空会话字段");
 		}
-		// 会话建立成功即说明网易已放行，解除风控冷静期；审计日志只记非敏感字段。
 		RiskNotice.Clear();
 		LogHelper.RiskAudit($"authentication-otp ok endpoint={coreEndpoint} code={code2}");
 		return (Otp: entityWrap2.Data, Error: null);
@@ -1581,13 +1411,11 @@ public sealed class NeteaseLogin : IDisposable
 
 	private static string BuildSessionError(string stage, string? status, string? message, int code)
 	{
-		string detail = (!string.IsNullOrWhiteSpace(status) ? status : message);
+		string detail = ((!string.IsNullOrWhiteSpace(status)) ? status : message);
 		if (string.IsNullOrWhiteSpace(detail))
 		{
 			detail = ((code != 0) ? ("code=" + code) : "空响应");
 		}
-		// code=32 是网关按环境拒绝的伪装回执（"服务器维护中 / token expired"），
-		// 必须归类为风控而非会话失效，否则会被当成「会话已失效」触发账密重登，形成登录风暴。
 		if (code == 32 || IsRiskControlText(detail))
 		{
 			return stage + " 登录环境异常（" + detail + ((code != 0) ? (", code=" + code) : "") + "）";
@@ -1615,6 +1443,7 @@ public sealed class NeteaseLogin : IDisposable
 		{
 			using JsonDocument jsonDocument = JsonDocument.Parse(cookieJson);
 			JsonElement root = jsonDocument.RootElement;
+			LogHelper.Log("[网易登录] 会话材料: gameid=" + Safe(Get("gameid")) + " login_channel=" + Safe(Get("login_channel")) + " sdk_ver=" + Safe(Get("sdk_version")) + " sdkuid=" + SecretRedaction.Fingerprint(Get("sdkuid")) + " sessionid=" + SecretRedaction.Fingerprint(Get("sessionid")) + " udid=" + SecretRedaction.Fingerprint(Get("udid")) + " deviceid=" + SecretRedaction.Fingerprint(Get("deviceid")));
 			string Get(string name)
 			{
 				if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
@@ -1623,7 +1452,6 @@ public sealed class NeteaseLogin : IDisposable
 				}
 				return "";
 			}
-			LogHelper.Log("[网易登录] 会话材料: gameid=" + Safe(Get("gameid")) + " login_channel=" + Safe(Get("login_channel")) + " sdk_ver=" + Safe(Get("sdk_version")) + " sdkuid=" + SecretRedaction.Fingerprint(Get("sdkuid")) + " sessionid=" + SecretRedaction.Fingerprint(Get("sessionid")) + " udid=" + SecretRedaction.Fingerprint(Get("udid")) + " deviceid=" + SecretRedaction.Fingerprint(Get("deviceid")));
 		}
 		catch (Exception ex)
 		{
@@ -1631,7 +1459,6 @@ public sealed class NeteaseLogin : IDisposable
 		}
 	}
 
-	/// <summary>网易风控/登录环境异常（login abnormally 等）：这种失败重试越快越糟，应进入冷静期。</summary>
 	public static bool IsRiskControlText(string? text)
 	{
 		if (string.IsNullOrWhiteSpace(text))
@@ -1639,22 +1466,9 @@ public sealed class NeteaseLogin : IDisposable
 			return false;
 		}
 		string text2 = text.ToLowerInvariant();
-		return text2.Contains("login abnormally")
-			|| text2.Contains("loginabnormally")
-			|| text2.Contains("login abnormal")
-			|| text2.Contains("abnormal login")
-			|| text2.Contains("risk control")
-			|| text.Contains("登录环境异常")
-			|| text.Contains("环境异常")
-			|| text.Contains("登录行为异常")
-			|| text.Contains("账号异常")
-			|| text.Contains("风控")
-			|| text.Contains("操作频繁")
-			|| text.Contains("登录频繁")
-			|| text.Contains("too frequent");
+		return text2.Contains("login abnormally") || text2.Contains("loginabnormally") || text2.Contains("login abnormal") || text2.Contains("abnormal login") || text2.Contains("risk control") || text.Contains("登录环境异常") || text.Contains("环境异常") || text.Contains("登录行为异常") || text.Contains("账号异常") || text.Contains("风控") || text.Contains("操作频繁") || text.Contains("登录频繁") || text.Contains("too frequent");
 	}
 
-	/// <summary>确定性会话失效（auth fail / token expired 等）：可以立即换一张新会话。</summary>
 	public static bool IsSessionExpiredText(string? text)
 	{
 		if (string.IsNullOrWhiteSpace(text))
@@ -1662,15 +1476,7 @@ public sealed class NeteaseLogin : IDisposable
 			return false;
 		}
 		string text2 = text.ToLowerInvariant();
-		return text2.Contains("auth fail")
-			|| text2.Contains("token expired")
-			|| text.Contains("token 过期")
-			|| text.Contains("会话已失效")
-			|| text.Contains("会话为空")
-			|| text.Contains("会话校验失败")
-			|| text.Contains("会话超时")
-			|| text.Contains("未登录")
-			|| text.Contains("登录已失效");
+		return text2.Contains("auth fail") || text2.Contains("token expired") || text.Contains("token 过期") || text.Contains("会话已失效") || text.Contains("会话为空") || text.Contains("会话校验失败") || text.Contains("会话超时") || text.Contains("未登录") || text.Contains("登录已失效");
 	}
 
 	private static string FriendlyError(string? error)
@@ -1718,7 +1524,8 @@ public sealed class NeteaseLogin : IDisposable
 		StringBuilder stringBuilder = new StringBuilder();
 		byte[] array2 = array;
 		byte[] array3 = array2;
-		foreach (byte b in array3)
+		byte[] array4 = array3;
+		foreach (byte b in array4)
 		{
 			stringBuilder.Append(b.ToString("X2"));
 		}

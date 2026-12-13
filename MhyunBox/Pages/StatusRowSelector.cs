@@ -1,9 +1,9 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace MhyunBox.Pages;
 
-public sealed class StatusRowSelector : DataTemplateSelector
+public sealed partial class StatusRowSelector : DataTemplateSelector
 {
 	public DataTemplate? HeaderTemplate { get; set; }
 

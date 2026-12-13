@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AssemblyName>MhyunBox</AssemblyName>
     <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
@@ -45,6 +45,12 @@
     <Compile Remove="Installer\**\*.cs" />
     <!-- WinRT AOT 源生成器（随 Windows SDK 引用自动引入）会自行生成 GlobalVtableLookup，排除旧副本 -->
     <Compile Remove="WinRT\MhyunBoxGenericHelpers\**\*.cs" />
+    <!-- 2026-12-13 合并 10.7.4 反编译源码：其类自带 InitializeComponent/事件连接，
+         与 XamlGenerated 旧 g.cs 重复定义，全部排除 -->
+    <Compile Remove="XamlGenerated\**\*.cs" />
+    <!-- 2026-12-13：KeepAlivePanel（12/8 前的保活卡片）引用旧版 NeteaseLogin/AppSettings 成员，
+         10.7.4 已重构这些 API，等价功能在 SettingsPage 的“登录环境修复”卡内，排除旧文件 -->
+    <Compile Remove="MhyunBox\Pages\KeepAlivePanel.cs" />
     <!-- 源生成器会为 App/MainWindow/各 Page 自动生成 vtable 类，排除反编译遗留的旧副本避免重复定义；
          XamlTypeInfo 相关的 3 个 vtable（XamlMember/XamlMetaDataProvider/XamlUserType）对应 internal 类型，
          生成器不处理，保留编译 -->

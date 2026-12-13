@@ -23,7 +23,7 @@ public static class ProxyStarter
 			}
 			if (!preset.IsPending && localAccount.ServerRoles.TryGetValue(preset.Name, out var value) && value != null && value.Count > 0)
 			{
-				foreach (string item in value.OrderBy<string, string>((string r) => r, StringComparer.Ordinal))
+				foreach (string item in value.OrderBy((string r) => r, StringComparer.Ordinal))
 				{
 					if (!RoleReserved(reserved, preset.GameId, item))
 					{
@@ -35,7 +35,7 @@ public static class ProxyStarter
 			{
 				continue;
 			}
-			foreach (string item2 in value2.OrderBy<string, string>((string r) => r, StringComparer.Ordinal))
+			foreach (string item2 in value2.OrderBy((string r) => r, StringComparer.Ordinal))
 			{
 				if (!RoleReserved(reserved, preset.GameId, item2))
 				{
@@ -85,8 +85,7 @@ public static class ProxyStarter
 						TargetHost = preset.Host,
 						TargetPort = preset.Port,
 						AuthAccountIndex = num,
-						AuthAccountKey = AuthKeyAt(num),
-						GameId = preset.GameId
+						AuthAccountKey = AuthKeyAt(num)
 					});
 				}
 			}
@@ -153,37 +152,25 @@ public static class ProxyStarter
 				TargetHost = serverPreset.Host,
 				TargetPort = serverPreset.Port,
 				AuthAccountIndex = num,
-			AuthAccountKey = AuthKeyAt(num)
-				});
+				AuthAccountKey = AuthKeyAt(num)
+			});
 			usedAny = true;
 		}
 		return list;
 	}
 
-	/// <summary>
-	/// 启动代理前只检测会话并补齐角色白名单（不重建会话、不写回新的 EntityId/Token）。
-	/// 真实会话属于每台电脑各自保存的 EntityId/Token；登录层重建会让另一台电脑同账号掉线。
-	/// 角色抓取继续使用本机保存的会话字段，字段缺失时跳过，由进服阶段自行判定。
-	/// </summary>
 	public static async Task EnsureSessionFreshAsync(AccountStore.LocalAccount acc, ServerPreset? preset)
 	{
-		if (acc == null || string.IsNullOrWhiteSpace(acc.CookieJson))
+		if (acc == null || string.IsNullOrWhiteSpace(acc.CookieJson) || (preset != null && !preset.IsPending && acc.ServerRoles != null && acc.ServerRoles.ContainsKey(preset.Name) && !string.IsNullOrWhiteSpace(acc.Token)) || SettingsManager.Instance.CompatNeteaseLauncher || GameProcessDetector.IsOfficialLauncherRunning())
 		{
 			return;
 		}
-		// 角色齐全且包含目标服务器时无需刷新，避免每次启动都建立新会话（顶号/风控）
-		if (preset != null && !preset.IsPending && acc.ServerRoles != null
-			&& acc.ServerRoles.ContainsKey(preset.Name) && !string.IsNullOrWhiteSpace(acc.Token))
-		{
-			return;
-		}
-		// 2026-12-11 用户定版：登录/代理不加任何锁与限制——兼容模式、官方启动器在线都不再拦截启动前会话刷新。
 		try
 		{
 			NeteaseLoginResult probe;
 			using (NeteaseLogin login = new NeteaseLogin())
 			{
-				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false).ConfigureAwait(false);
+				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false).ConfigureAwait(continueOnCapturedContext: false);
 			}
 			if (!probe.Success)
 			{
@@ -195,8 +182,7 @@ public static class ProxyStarter
 				LogHelper.Log("[代理启动] 会话有效但本地无 EntityId/Token，跳过角色刷新（不建会话顶号）: " + acc.Account);
 				return;
 			}
-			List<string> names = ServerPresets.All.Select((ServerPreset p) => p.Name).ToList();
-			(bool ok, Dictionary<string, List<string>> roles, string msg) = await NeteaseRoleService.CaptureRolesAsync(acc.EntityId, acc.Token, names).ConfigureAwait(false);
+			var (ok, roles, msg) = await NeteaseRoleService.CaptureRolesAsync(serverNames: ServerPresets.All.Select((ServerPreset p) => p.Name).ToList(), userId: acc.EntityId, userToken: acc.Token).ConfigureAwait(continueOnCapturedContext: false);
 			if (ok)
 			{
 				AccountStore.UpdateRoles(acc.Channel, acc.Account, roles);
@@ -213,15 +199,14 @@ public static class ProxyStarter
 		}
 	}
 
-	/// <summary>把账号索引固化成 Channel|Account 键：会话认证时用它重新对准，索引漂移不会拿错登录态。</summary>
 	public static string AuthKeyAt(int index)
 	{
 		try
 		{
-			System.Collections.Generic.IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
+			IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
 			if (index >= 0 && index < all.Count)
 			{
-				return (all[index].Channel ?? "") + "|" + (all[index].Account ?? "");
+				return all[index].Channel + "|" + all[index].Account;
 			}
 		}
 		catch
@@ -265,16 +250,15 @@ public static class ProxyStarter
 		{
 			list.AddRange(instance.LastProxyBindings.Where((SavedProxyBinding s) => !string.Equals(s.ServerName, preset.Name, StringComparison.Ordinal)));
 		}
+		List<AccountStore.LocalAccount> list2 = AccountStore.All.ToList();
 		HashSet<string> hashSet = new HashSet<string>(StringComparer.Ordinal);
 		if (bindings != null && preset != null)
 		{
 			foreach (ProxyCaptureService.ProxyBinding binding in bindings)
 			{
-				// 按键回查：这里要落盘 SavedProxyBinding（Channel/Account 是后续启动的唯一依据），
-				// 用启动时的下标会在账号列表变化后把角色绑到别人账号上，必须按键解析。
-				AccountStore.LocalAccount? localAccount = AccountStore.ResolveByIndexOrKey(binding.AuthAccountIndex, binding.AuthAccountKey);
-				if (!string.IsNullOrWhiteSpace(binding.LoginName) && localAccount != null)
+				if (!string.IsNullOrWhiteSpace(binding.LoginName) && binding.AuthAccountIndex >= 0 && binding.AuthAccountIndex < list2.Count)
 				{
+					AccountStore.LocalAccount localAccount = list2[binding.AuthAccountIndex];
 					hashSet.Add(localAccount.Channel + "\u0001" + localAccount.Account.ToLowerInvariant() + "\u0001" + (binding.LoginName ?? "").ToLowerInvariant());
 					list.Add(new SavedProxyBinding
 					{
@@ -282,32 +266,26 @@ public static class ProxyStarter
 						Channel = localAccount.Channel,
 						Account = localAccount.Account,
 						RoleName = binding.LoginName,
-						ListenPort = binding.ListenPort,
-						Host = binding.TargetHost ?? preset.Host,
-						Port = binding.TargetPort,
-						GameId = binding.GameId > 0 ? binding.GameId : preset.GameId
+						ListenPort = binding.ListenPort
 					});
 				}
 			}
 			foreach (ProxyCaptureService.ActiveBindingInfo item2 in ProxyCaptureService.ActiveBindingsSnapshot())
 			{
-				AccountStore.LocalAccount? localAccount2 = (item2 == null) ? null : AccountStore.ResolveByIndexOrKey(item2.AuthAccountIndex, item2.AuthAccountKey);
-				if (item2 != null && !string.IsNullOrWhiteSpace(item2.LoginName) && localAccount2 != null && string.Equals(item2.TargetHost, preset.Host, StringComparison.OrdinalIgnoreCase))
+				if (item2 != null && !string.IsNullOrWhiteSpace(item2.LoginName) && item2.AuthAccountIndex >= 0 && item2.AuthAccountIndex < list2.Count && string.Equals(item2.TargetHost, preset.Host, StringComparison.OrdinalIgnoreCase))
 				{
-					string item = localAccount2.Channel + "\u0001" + localAccount2.Account.ToLowerInvariant() + "\u0001" + (item2.LoginName ?? "").ToLowerInvariant();
-					if (!hashSet.Contains(item))
+					AccountStore.LocalAccount localAccount2 = list2[item2.AuthAccountIndex];
+					string item3 = localAccount2.Channel + "\u0001" + localAccount2.Account.ToLowerInvariant() + "\u0001" + (item2.LoginName ?? "").ToLowerInvariant();
+					if (!hashSet.Contains(item3))
 					{
-						hashSet.Add(item);
+						hashSet.Add(item3);
 						list.Add(new SavedProxyBinding
 						{
 							ServerName = preset.Name,
 							Channel = localAccount2.Channel,
 							Account = localAccount2.Account,
 							RoleName = item2.LoginName,
-							ListenPort = item2.ListenPort,
-							Host = item2.TargetHost ?? preset.Host,
-							Port = item2.TargetPort,
-							GameId = preset.GameId
+							ListenPort = item2.ListenPort
 						});
 					}
 				}
@@ -329,16 +307,16 @@ public static class ProxyStarter
 	public static void RememberLastLaunch(string source, string summary)
 	{
 		AppSettings instance = SettingsManager.Instance;
+		List<AccountStore.LocalAccount> list = AccountStore.All.ToList();
 		List<SavedProxyBinding> list2 = new List<SavedProxyBinding>();
 		HashSet<string> hashSet = new HashSet<string>(StringComparer.Ordinal);
 		foreach (ProxyCaptureService.ActiveBindingInfo info in ProxyCaptureService.ActiveBindingsSnapshot())
 		{
-			// 按键回查（下标会漂移）：写回的身份必须是当前真实在线的那个账号。
-			AccountStore.LocalAccount? localAccount = (info == null) ? null : AccountStore.ResolveByIndexOrKey(info.AuthAccountIndex, info.AuthAccountKey);
-			if (info == null || localAccount == null || string.IsNullOrWhiteSpace(info.LoginName))
+			if (info == null || string.IsNullOrWhiteSpace(info.LoginName) || info.AuthAccountIndex < 0 || info.AuthAccountIndex >= list.Count)
 			{
 				continue;
 			}
+			AccountStore.LocalAccount localAccount = list[info.AuthAccountIndex];
 			string item = localAccount.Channel + "\u0001" + localAccount.Account.ToLowerInvariant() + "\u0001" + (info.LoginName ?? "").ToLowerInvariant();
 			if (hashSet.Add(item))
 			{
@@ -349,10 +327,7 @@ public static class ProxyStarter
 					Channel = localAccount.Channel,
 					Account = localAccount.Account,
 					RoleName = (info.LoginName ?? ""),
-					ListenPort = info.ListenPort,
-					Host = info.TargetHost ?? "",
-					Port = info.TargetPort,
-					GameId = serverPreset?.GameId ?? 0
+					ListenPort = info.ListenPort
 				});
 			}
 		}
@@ -386,20 +361,6 @@ public static class ProxyStarter
 				continue;
 			}
 			ServerPreset serverPreset = ServerPresets.Find(saved.ServerName);
-			if ((serverPreset == null || serverPreset.IsPending || string.IsNullOrWhiteSpace(serverPreset.Host))
-				&& !string.IsNullOrWhiteSpace(saved.Host) && saved.Port > 0)
-			{
-				// 用户定版 2026-12-11：代理不加限制。预设被删/数据目录变化（比如换版本目录）时，
-				// 按上次记忆的地址继续拉起，而不是静默跳过整组角色。
-				serverPreset = new ServerPreset
-				{
-					Name = string.IsNullOrWhiteSpace(saved.ServerName) ? saved.Host : saved.ServerName,
-					Host = saved.Host,
-					Port = saved.Port,
-					GameId = saved.GameId
-				};
-				skippedReasons.Add("预设缺失，按上次记忆地址启动：" + serverPreset.Name + " -> " + saved.Host + ":" + saved.Port);
-			}
 			if (serverPreset == null || serverPreset.IsPending || string.IsNullOrWhiteSpace(serverPreset.Host))
 			{
 				skippedReasons.Add("服务器预设不可用：" + saved.ServerName);
@@ -428,9 +389,8 @@ public static class ProxyStarter
 				TargetHost = serverPreset.Host,
 				TargetPort = serverPreset.Port,
 				AuthAccountIndex = num,
-				AuthAccountKey = AuthKeyAt(num),
-				GameId = serverPreset.GameId
-				});
+				AuthAccountKey = AuthKeyAt(num)
+			});
 		}
 		return list;
 	}
@@ -441,11 +401,11 @@ public static class ProxyStarter
 		{
 			return false;
 		}
-		if (!preset.IsPending && acc.ServerRoles.TryGetValue(preset.Name, out var value) && value != null && value.Contains<string>(roleName, StringComparer.Ordinal))
+		if (!preset.IsPending && acc.ServerRoles.TryGetValue(preset.Name, out var value) && value != null && value.Contains(roleName, StringComparer.Ordinal))
 		{
 			return true;
 		}
-		if (acc.ServerRoles.TryGetValue("未分组", out var value2) && value2 != null && value2.Contains<string>(roleName, StringComparer.Ordinal))
+		if (acc.ServerRoles.TryGetValue("未分组", out var value2) && value2 != null && value2.Contains(roleName, StringComparer.Ordinal))
 		{
 			return true;
 		}
@@ -467,7 +427,7 @@ public static class ProxyStarter
 			TargetHost = host,
 			TargetPort = port,
 			AuthAccountIndex = accountIndex,
-		AuthAccountKey = AuthKeyAt(accountIndex)
-				});
+			AuthAccountKey = AuthKeyAt(accountIndex)
+		});
 	}
 }

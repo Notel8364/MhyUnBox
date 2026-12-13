@@ -1,10 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using MhyunBox.Services;
@@ -17,7 +16,7 @@ using Microsoft.UI.Xaml.Media;
 
 namespace MhyunBox.Pages;
 
-public sealed class ClientUpdatePage : Page
+public sealed partial class ClientUpdatePage : Page
 {
 	private readonly DispatcherQueue _queue;
 
@@ -28,8 +27,6 @@ public sealed class ClientUpdatePage : Page
 	private TextBlock _warnText;
 
 	private CheckBox _snapCheck;
-
-	private CheckBox _autoDelPkgCheck;
 
 	private TextBox _pclPathBox;
 
@@ -79,8 +76,6 @@ public sealed class ClientUpdatePage : Page
 
 	private CancellationTokenSource? _cts;
 
-	// 当前 URL 框里地址所属的服务器 gameId：自动获取时记录；手动粘贴/抓包扫描来的记 null（用 URL 内 gameId 判断）。
-	// 用于「预设变化检测」：切换服务器/开始更新时发现地址与当前预设对不上 → 清空并重新获取，避免把 A 服的包装到 B 服。
 	private long? _urlGameId;
 
 	private static readonly Dictionary<string, (long GameId, string Name, bool Frozen)> Servers = new Dictionary<string, (long, string, bool)>
@@ -92,8 +87,8 @@ public sealed class ClientUpdatePage : Page
 
 	public ClientUpdatePage()
 	{
-		_queue = base.DispatcherQueue;
-		base.Content = BuildUi();
+		_queue = DispatcherQueue;
+		Content = BuildUi();
 	}
 
 	private FrameworkElement BuildUi()
@@ -127,15 +122,11 @@ public sealed class ClientUpdatePage : Page
 		_serverCombo.SelectionChanged += delegate
 		{
 			RefreshServerWarn();
-			// 切换预设时清空其它服务器的旧地址，防止「下载最新资源包」直接复用对不上的 URL
 			ClearUrlIfPresetMismatch();
 		};
-		// 注意：RebuildServerCombo 会触发 SelectionChanged → RefreshServerWarn，
-		// 必须等 _warnText/_pclPathBox 等字段全部创建后再调用，否则构造期 NRE 直接闪退
-		// 额外预设（服务器列表页添加）可在本页直接删除；内置「元素之诗 / 失落世界」不可删
 		_delPresetBtn = new Button
 		{
-			Content = "🗑 删除所选预设",
+			Content = "\ud83d\uddd1 删除所选预设",
 			FontSize = 12.0,
 			VerticalAlignment = VerticalAlignment.Center
 		};
@@ -177,26 +168,6 @@ public sealed class ClientUpdatePage : Page
 			IsChecked = true
 		};
 		stackPanel2.Children.Add(_snapCheck);
-		_autoDelPkgCheck = new CheckBox
-		{
-			Content = "安装完成后自动删除下载的资源包",
-			IsChecked = SettingsManager.Instance.AutoDeleteResPkgAfterInstall
-		};
-		_autoDelPkgCheck.Click += delegate
-		{
-			try
-			{
-				AppSettings settings = SettingsManager.Instance;
-				settings.AutoDeleteResPkgAfterInstall = _autoDelPkgCheck.IsChecked == true;
-				SettingsManager.Save(settings);
-				Trace("[设置] 自动删除资源包 = " + settings.AutoDeleteResPkgAfterInstall);
-			}
-			catch (Exception ex)
-			{
-				Trace("[设置] 保存自动删除资源包失败: " + ex.Message);
-			}
-		};
-		stackPanel2.Children.Add(_autoDelPkgCheck);
 		stackPanel.Children.Add(stackPanel2);
 		stackPanel.Children.Add(new TextBlock
 		{
@@ -259,21 +230,9 @@ public sealed class ClientUpdatePage : Page
 		{
 			Content = "下载最新资源包\n（如近期服务器有更新时可点击此按钮下载官方最新资源合并）"
 		};
-		_updateBtn.Click += async delegate
+		_updateBtn.Click += delegate
 		{
-			Trace("[点击] 下载最新资源包");
-			MainWindow.Instance?.ShowToast("已开始更新资源包，进度见页面日志…", true);
-			try
-			{
-				await RunResourcePackAsync();
-			}
-			catch (Exception ex)
-			{
-				Trace("[点击] 未捕获异常: " + ex);
-				AppendLog("ERROR: " + ex.Message);
-			}
-			Trace("[点击] 本次流程结束，状态=" + _statusText.Text);
-			MainWindow.Instance?.ShowToast(_statusText.Text, _statusText.Text.StartsWith("完成"));
+			RunResourcePackAsync();
 		};
 		_cancelBtn = new Button
 		{
@@ -292,7 +251,6 @@ public sealed class ClientUpdatePage : Page
 		{
 			ScanCaptures();
 		};
-		// 只探测不下载：回传该资源包的「更新时间」并判断本机是否已是最新
 		_checkBtn = new Button
 		{
 			Content = "检测地址（更新时间/是否最新）"
@@ -301,7 +259,6 @@ public sealed class ClientUpdatePage : Page
 		{
 			CheckUrlAsync();
 		};
-		// 诊断：逐个服务器尝试「取最新 item 包地址 → 下载 .7z」，验证其它服务器的客户端包能否拉取
 		_pullAllBtn = new Button
 		{
 			Content = "⬇ 逐服拉取客户端包（诊断：全部服务器）"
@@ -329,7 +286,6 @@ public sealed class ClientUpdatePage : Page
 		stackPanel3.Children.Add(_updateBtn);
 		stackPanel3.Children.Add(_cancelBtn);
 		stackPanel.Children.Add(stackPanel3);
-		// 高级选项：除「更新资源包 / 取消」外的按钮全部收进默认折叠区，主界面只留一键更新。
 		Button advancedToggle = new Button
 		{
 			Content = "高级选项  ▾",
@@ -344,9 +300,9 @@ public sealed class ClientUpdatePage : Page
 		};
 		advancedToggle.Click += delegate
 		{
-			bool open = advancedPanel.Visibility != Visibility.Visible;
-			advancedPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-			advancedToggle.Content = (open ? "高级选项  ▴" : "高级选项  ▾");
+			bool flag = advancedPanel.Visibility != Visibility.Visible;
+			advancedPanel.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
+			advancedToggle.Content = (flag ? "高级选项  ▴" : "高级选项  ▾");
 		};
 		stackPanel.Children.Add(advancedToggle);
 		stackPanel.Children.Add(advancedPanel);
@@ -379,7 +335,6 @@ public sealed class ClientUpdatePage : Page
 		dragonPanel.Children.Add(_dragonTrimBtn);
 		dragonPanel.Children.Add(_dragonMergeBtn);
 		advancedPanel.Children.Add(dragonPanel);
-		// —— 本地资源包（检测/选择已有包，跳过下载直接裁剪合并）——
 		StackPanel pkgRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -424,9 +379,9 @@ public sealed class ClientUpdatePage : Page
 		};
 		_pkgList.SelectionChanged += delegate
 		{
-			bool has = (_pkgList.SelectedIndex >= 0);
-			_usePkgBtn.IsEnabled = has;
-			_delPkgBtn.IsEnabled = has;
+			bool isEnabled = _pkgList.SelectedIndex >= 0;
+			_usePkgBtn.IsEnabled = isEnabled;
+			_delPkgBtn.IsEnabled = isEnabled;
 		};
 		advancedPanel.Children.Add(_pkgList);
 		_progress = new ProgressBar
@@ -455,7 +410,6 @@ public sealed class ClientUpdatePage : Page
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto
 		};
 		stackPanel.Children.Add(_logScroller);
-		// 所有 UI 字段已就绪，此时才安全（会触发 SelectionChanged → RefreshServerWarn）
 		RebuildServerCombo();
 		RefreshServerWarn();
 		return grid;
@@ -463,17 +417,16 @@ public sealed class ClientUpdatePage : Page
 
 	private (long GameId, string Name, bool Frozen)? Selected()
 	{
-		string? tag = (_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+		string tag = (_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string;
 		if (string.IsNullOrEmpty(tag))
 		{
 			return null;
 		}
-		// 额外预设：tag 形如 "d:<gameId>"
 		if (tag.StartsWith("d:", StringComparison.Ordinal))
 		{
-			if (long.TryParse(tag.Substring(2), out long gameId))
+			if (long.TryParse(tag.Substring(2), out var gameId))
 			{
-				ServerPreset? preset = ServerPresets.All.FirstOrDefault((ServerPreset p) => p.GameId == gameId);
+				ServerPreset preset = ServerPresets.All.FirstOrDefault((ServerPreset p) => p.GameId == gameId);
 				if (preset != null)
 				{
 					return (preset.GameId, preset.Name, false);
@@ -488,10 +441,9 @@ public sealed class ClientUpdatePage : Page
 		return null;
 	}
 
-	/// <summary>重建服务器下拉：内置三项（元素之诗/失落世界/自定义）+ 服务器列表页添加的额外预设。</summary>
 	private void RebuildServerCombo()
 	{
-		string? selTag = (_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+		string selTag = (_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string;
 		_serverCombo.Items.Clear();
 		foreach (KeyValuePair<string, (long, string, bool)> server in Servers)
 		{
@@ -508,20 +460,19 @@ public sealed class ClientUpdatePage : Page
 		}
 		foreach (ServerPreset preset in ServerPresets.All)
 		{
-			if (ServerPresets.IsBuiltin(preset) || preset.IsPending)
+			if (!ServerPresets.IsBuiltin(preset) && !preset.IsPending)
 			{
-				continue;
-			}
-			string tag = "d:" + preset.GameId.ToString();
-			ComboBoxItem item2 = new ComboBoxItem
-			{
-				Content = preset.Name + "（额外预设）",
-				Tag = tag
-			};
-			_serverCombo.Items.Add(item2);
-			if (string.Equals(tag, selTag, StringComparison.Ordinal))
-			{
-				_serverCombo.SelectedItem = item2;
+				string tag = "d:" + preset.GameId;
+				ComboBoxItem item2 = new ComboBoxItem
+				{
+					Content = preset.Name + "（额外预设）",
+					Tag = tag
+				};
+				_serverCombo.Items.Add(item2);
+				if (string.Equals(tag, selTag, StringComparison.Ordinal))
+				{
+					_serverCombo.SelectedItem = item2;
+				}
 			}
 		}
 		if (_serverCombo.SelectedItem == null && _serverCombo.Items.Count > 0)
@@ -533,26 +484,21 @@ public sealed class ClientUpdatePage : Page
 
 	private void UpdateDelPresetButton()
 	{
-		if (_delPresetBtn == null)
+		if (!(_delPresetBtn == null))
 		{
-			return;
+			string tag = ((_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string) ?? "";
+			_delPresetBtn.IsEnabled = tag.StartsWith("d:", StringComparison.Ordinal);
 		}
-		string tag = (_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-		_delPresetBtn.IsEnabled = tag.StartsWith("d:", StringComparison.Ordinal);
 	}
 
 	private async void DelPreset_Click(object sender, RoutedEventArgs e)
 	{
-		string tag = (_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-		if (!tag.StartsWith("d:", StringComparison.Ordinal))
+		string tag = ((_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string) ?? "";
+		if (!tag.StartsWith("d:", StringComparison.Ordinal) || !long.TryParse(tag.Substring(2), out var gameId))
 		{
 			return;
 		}
-		if (!long.TryParse(tag.Substring(2), out long gameId))
-		{
-			return;
-		}
-		ServerPreset? preset = ServerPresets.All.FirstOrDefault((ServerPreset p) => p.GameId == gameId);
+		ServerPreset preset = ServerPresets.All.FirstOrDefault((ServerPreset p) => p.GameId == gameId);
 		if (preset == null)
 		{
 			RebuildServerCombo();
@@ -567,41 +513,36 @@ public sealed class ClientUpdatePage : Page
 			DefaultButton = ContentDialogButton.Close,
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		};
-		if (await DialogGate.ShowAsync(confirm) != ContentDialogResult.Primary)
+		if (await DialogGate.ShowAsync(confirm) == ContentDialogResult.Primary)
 		{
-			return;
+			if (ServerPresets.Remove(preset))
+			{
+				MainWindow.Instance?.ShowToast("已删除预设「" + preset.Name + "」", true);
+			}
+			RebuildServerCombo();
+			RefreshServerWarn();
 		}
-		if (ServerPresets.Remove(preset))
-		{
-			MainWindow.Instance?.ShowToast("已删除预设「" + preset.Name + "」", true);
-		}
-		RebuildServerCombo();
-		RefreshServerWarn();
 	}
 
 	private void RefreshServerWarn()
 	{
 		UpdateDelPresetButton();
-		if (_warnText == null || _statusText == null)
+		if (!(_warnText == null) && !(_statusText == null))
 		{
-			return;
+			(long, string, bool)? tuple = Selected();
+			if (tuple.HasValue && tuple.Value.Item3)
+			{
+				_warnText.Text = "该服（失落世界）从不更新客户端包，更新将按强制覆盖执行。";
+				_warnText.Visibility = Visibility.Visible;
+			}
+			else
+			{
+				_warnText.Visibility = Visibility.Collapsed;
+			}
+			RefreshExtraTarget();
 		}
-		(long, string, bool)? tuple = Selected();
-		if (tuple.HasValue && tuple.Value.Item3)
-		{
-			_warnText.Text = "该服（失落世界）从不更新客户端包，更新将按强制覆盖执行。";
-			_warnText.Visibility = Visibility.Visible;
-		}
-		else
-		{
-			_warnText.Visibility = Visibility.Collapsed;
-		}
-		RefreshExtraTarget();
 	}
 
-	// 按所选服务器自动填充第二合并路径（PCL 客户端）：
-	// 元素之诗 → DragonCore 目录（裁剪路径目标）；失落世界 → 拼出 PCL versions 下的实例目录；
-	// 自定义 → 留空由用户手填。路径必须真实存在才填。
 	private void RefreshExtraTarget()
 	{
 		if (_pclPathBox == null)
@@ -610,13 +551,23 @@ public sealed class ClientUpdatePage : Page
 		}
 		try
 		{
-			string tag = (_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-			string? path = tag switch
+			string tag = ((_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string) ?? "";
+			if (1 == 0)
 			{
-				"ys" => ClientUpdater.GetDragonCoreTargetForUi(),
-				"sl" => ClientUpdater.ResolvePclClientRoot(),
-				_ => null
-			};
+			}
+			string text;
+			if (tag == "ys")
+			{
+				text = ClientUpdater.GetDragonCoreTargetForUi();
+			}
+			else
+			{
+				text = ((!(tag == "sl")) ? null : ClientUpdater.ResolvePclClientRoot());
+			}
+			if (1 == 0)
+			{
+			}
+			string path = text;
 			_pclPathBox.Text = path ?? "";
 		}
 		catch
@@ -625,7 +576,6 @@ public sealed class ClientUpdatePage : Page
 		}
 	}
 
-	/// <summary>判断 URL 框里的地址是否与当前所选服务器对不上：自动获取的按记录的 gameId 比对；手动/扫描来的按 URL 内 gameId 比对。</summary>
 	private bool UrlMismatchSelected()
 	{
 		long gameId = Selected()?.GameId ?? 0;
@@ -641,18 +591,16 @@ public sealed class ClientUpdatePage : Page
 		return !url.Contains(gameId.ToString(), StringComparison.Ordinal);
 	}
 
-	/// <summary>预设变化检测：切换服务器后原地址对不上 → 清空，避免「下载最新资源包」直接复用别家的包。</summary>
 	private void ClearUrlIfPresetMismatch()
 	{
 		try
 		{
-			if (_urlBox == null || _statusText == null || !UrlMismatchSelected())
+			if (!(_urlBox == null) && !(_statusText == null) && UrlMismatchSelected())
 			{
-				return;
+				_urlBox.Text = "";
+				_urlGameId = null;
+				_statusText.Text = "已切换服务器：原资源包地址与当前所选不匹配，已清空（点「下载最新资源包」将自动获取当前服务器的最新地址）";
 			}
-			_urlBox.Text = "";
-			_urlGameId = null;
-			_statusText.Text = "已切换服务器：原资源包地址与当前所选不匹配，已清空（点「下载最新资源包」将自动获取当前服务器的最新地址）";
 		}
 		catch
 		{
@@ -661,8 +609,7 @@ public sealed class ClientUpdatePage : Page
 
 	private void AppendLog(string msg)
 	{
-		Trace(msg);
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			TextBlock logBox = _logBox;
 			logBox.Text = logBox.Text + msg + "\n";
@@ -670,39 +617,15 @@ public sealed class ClientUpdatePage : Page
 		});
 	}
 
-	/// <summary>
-	/// 更新页恒写日志（不受「调试模式」门控）：设置里的调试开关会被简易模式/清日志顺手关掉，
-	/// 导致用户点「下载最新资源包」后现场完全没有日志。这里单独落 ClientUpdate.log，
-	/// 只记流程节点与接口 code，不写 Cookie/Token。
-	/// </summary>
-	private static void Trace(string msg)
-	{
-		// 2026-12-13 用户定版：恒写日志也统一接入调试模式门控。
-		if (!LogHelper.DebugEnabled)
-		{
-			return;
-		}
-		try
-		{
-			string dir = Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Logs");
-			Directory.CreateDirectory(dir);
-			File.AppendAllText(Path.Combine(dir, "ClientUpdate.log"),
-				$"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {msg}{Environment.NewLine}", Encoding.UTF8);
-		}
-		catch
-		{
-		}
-	}
-
 	private void SetBusy(bool busy, string status)
 	{
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			_progress.Visibility = ((!busy) ? Visibility.Collapsed : Visibility.Visible);
-				_updateBtn.IsEnabled = !busy;
-				_scanBtn.IsEnabled = !busy;
-				_checkBtn.IsEnabled = !busy;
-				_cancelBtn.IsEnabled = busy;
+			_updateBtn.IsEnabled = !busy;
+			_scanBtn.IsEnabled = !busy;
+			_checkBtn.IsEnabled = !busy;
+			_cancelBtn.IsEnabled = busy;
 			_statusText.Text = status;
 		});
 	}
@@ -714,7 +637,8 @@ public sealed class ClientUpdatePage : Page
 		{
 			string[] array = new string[3] { "E:\\", "D:\\", "C:\\" };
 			string[] array2 = array;
-			foreach (string path in array2)
+			string[] array3 = array2;
+			foreach (string path in array3)
 			{
 				if (Directory.Exists(Path.Combine(path, "MCLDownload")))
 				{
@@ -760,10 +684,9 @@ public sealed class ClientUpdatePage : Page
 		}
 	}
 
-	// 自定义资源包下载目录
 	private async void DlBrowse_Click()
 	{
-		string? dir = await DragonCoreTrimDialogs.PickFolderAsync();
+		string dir = await DragonCoreTrimDialogs.PickFolderAsync();
 		if (string.IsNullOrWhiteSpace(dir))
 		{
 			return;
@@ -781,7 +704,6 @@ public sealed class ClientUpdatePage : Page
 		}
 	}
 
-	// 扫描本地资源包（下载目录 + 旧 temp 目录），MD5 校验后列出
 	private async void ScanLocalPkg_Click()
 	{
 		_scanPkgBtn.IsEnabled = false;
@@ -789,23 +711,24 @@ public sealed class ClientUpdatePage : Page
 		try
 		{
 			_statusText.Text = "扫描本地资源包中（MD5 校验大文件会花点时间）...";
-			List<ClientUpdater.LocalPkgInfo> list = await Task.Run(delegate
+			List<ClientUpdater.LocalPkgInfo> list = await Task.Run(() =>
 			{
-				CancellationTokenSource cts = new CancellationTokenSource(TimeSpan.FromMinutes(10.0));
-				return ClientUpdater.ScanLocalPackagesAsync(AppendLog, cts.Token);
+				CancellationTokenSource cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromMinutes(10.0));
+				return ClientUpdater.ScanLocalPackagesAsync(AppendLog, cancellationTokenSource.Token);
 			});
 			_pkgItems.Clear();
 			_pkgList.Items.Clear();
 			foreach (ClientUpdater.LocalPkgInfo item in list)
 			{
 				_pkgItems.Add(item);
-				_pkgList.Items.Add($"{item.PackageName}   {item.Size / 1048576.0:N0} MB   {item.Modified:yyyy-MM-dd HH:mm}   MD5 {(!item.Md5Checkable ? "- 无法校验（非MD5命名）" : (item.Md5Ok ? "✓通过" : "✗不符"))}");
+				_pkgList.Items.Add($"{item.PackageName}   {(double)item.Size / 1048576.0:N0} MB   {item.Modified:yyyy-MM-dd HH:mm}   MD5 {((!item.Md5Checkable) ? "- 无法校验（非MD5命名）" : (item.Md5Ok ? "✓通过" : "✗不符"))}");
 			}
-			_pkgList.Visibility = ((list.Count > 0) ? Visibility.Visible : Visibility.Collapsed);
+			_pkgList.Visibility = ((list.Count <= 0) ? Visibility.Collapsed : Visibility.Visible);
 			_statusText.Text = ((list.Count == 0) ? "下载目录里没有资源包，点「下载最新资源包」先下一次" : $"共 {list.Count} 个本地资源包。选中一个点右边按钮可跳过下载直接安装/裁剪；「下载最新资源包」也会自动复用同版本包。");
 		}
-		catch (Exception ex2)
+		catch (Exception ex)
 		{
+			Exception ex2 = ex;
 			_statusText.Text = "扫描失败：" + ex2.Message;
 		}
 		finally
@@ -814,7 +737,6 @@ public sealed class ClientUpdatePage : Page
 		}
 	}
 
-	// 用选中的本地包直接安装（校验 MD5 → 解压合并 → 元素之诗走 DragonCore 裁剪）
 	private async void UseLocalPkg_Click()
 	{
 		int selectedIndex = _pkgList.SelectedIndex;
@@ -831,7 +753,7 @@ public sealed class ClientUpdatePage : Page
 		{
 			long gameId = Selected()?.GameId ?? 0;
 			string extraTarget = _pclPathBox.Text.Trim();
-			await Task.Run(async delegate
+			await Task.Run(async () =>
 			{
 				await ClientUpdater.RunFromPackageAsync(pkg.Path, gameId, InstallRoot(), _snapCheck.IsChecked == true, AppendLog, _cts.Token, extraTarget);
 			});
@@ -842,8 +764,9 @@ public sealed class ClientUpdatePage : Page
 			AppendLog("已取消");
 			_statusText.Text = "已取消";
 		}
-		catch (Exception ex3)
+		catch (Exception ex2)
 		{
+			Exception ex3 = ex2;
 			Exception ex4 = ex3;
 			AppendLog("ERROR: " + ex4.Message);
 			_statusText.Text = "失败：" + ex4.Message;
@@ -854,7 +777,6 @@ public sealed class ClientUpdatePage : Page
 		}
 	}
 
-	// 删除选中的本地资源包（移入回收站语义太重，直接删除；下载目录与 temp 残包都可删）
 	private void DeleteLocalPkg_Click()
 	{
 		int selectedIndex = _pkgList.SelectedIndex;
@@ -881,38 +803,35 @@ public sealed class ClientUpdatePage : Page
 				_statusText.Text = "已删除最后一个本地包";
 			}
 		}
-		catch (Exception ex2)
+		catch (Exception ex)
 		{
-			_statusText.Text = "删除失败：" + ex2.Message;
-			AppendLog("删除失败: " + ex2.Message);
+			_statusText.Text = "删除失败：" + ex.Message;
+			AppendLog("删除失败: " + ex.Message);
 		}
 	}
 
-	// PCL 合并路径浏览：选 DragonCore → 记为元素之诗裁剪目标并反推同 versions 下失落实例；
-	// 选版本目录/.minecraft/PCL 目录 → 自动推导失落实例
 	private async void PclBrowse_Click()
 	{
-		string? dir = await DragonCoreTrimDialogs.PickFolderAsync();
-		if (string.IsNullOrWhiteSpace(dir))
+		string dir = await DragonCoreTrimDialogs.PickFolderAsync();
+		if (!string.IsNullOrWhiteSpace(dir))
 		{
-			return;
-		}
-		string? text = ClientUpdater.NormalizePclPick(dir, AppendLog);
-		if (!string.IsNullOrEmpty(text) && Directory.Exists(text))
-		{
-			_pclPathBox.Text = text;
-			_statusText.Text = "已识别并填入：" + text;
-		}
-		else
-		{
-			_pclPathBox.Text = dir;
-			_statusText.Text = "所选目录结构未识别出实例目录，已原样填入（可手动调整）";
+			string text = ClientUpdater.NormalizePclPick(dir, AppendLog);
+			if (!string.IsNullOrEmpty(text) && Directory.Exists(text))
+			{
+				_pclPathBox.Text = text;
+				_statusText.Text = "已识别并填入：" + text;
+			}
+			else
+			{
+				_pclPathBox.Text = dir;
+				_statusText.Text = "所选目录结构未识别出实例目录，已原样填入（可手动调整）";
+			}
 		}
 	}
 
 	private async void DragonCoreTrim_Click(object sender, RoutedEventArgs e)
 	{
-		if (DragonCoreTrimDialogs.Busy || _dragonTrimBtn == null || _dragonTrimBtn.IsEnabled == false)
+		if (DragonCoreTrimDialogs.Busy || _dragonTrimBtn == null || !_dragonTrimBtn.IsEnabled)
 		{
 			return;
 		}
@@ -923,8 +842,9 @@ public sealed class ClientUpdatePage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "DragonCore 裁剪流程异常");
-			_statusText.Text = "裁剪流程异常：" + ex.Message;
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "DragonCore 裁剪流程异常");
+			_statusText.Text = "裁剪流程异常：" + ex2.Message;
 		}
 		finally
 		{
@@ -934,7 +854,7 @@ public sealed class ClientUpdatePage : Page
 
 	private async void DragonCoreMerge_Click(object sender, RoutedEventArgs e)
 	{
-		if (DragonCoreTrimDialogs.Busy || _dragonMergeBtn == null || _dragonMergeBtn.IsEnabled == false)
+		if (DragonCoreTrimDialogs.Busy || _dragonMergeBtn == null || !_dragonMergeBtn.IsEnabled)
 		{
 			return;
 		}
@@ -945,8 +865,9 @@ public sealed class ClientUpdatePage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "DragonCore 合并流程异常");
-			_statusText.Text = "合并流程异常：" + ex.Message;
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "DragonCore 合并流程异常");
+			_statusText.Text = "合并流程异常：" + ex2.Message;
 		}
 		finally
 		{
@@ -960,78 +881,6 @@ public sealed class ClientUpdatePage : Page
 		_dragonMergeBtn.IsEnabled = !busy;
 	}
 
-	// --- 账号候选（客户端更新「从账号侧索取资源包地址」用）---
-	// 旧逻辑 AccountStore.All.Where(HasCookie).Take(3)：只取列表前 3 个，
-	// 账号一多（或旧版本迁移后顺序变化）绑定该服的账号根本轮不到 → 表现为「更新客户端对账号侧索取资源无效」。
-	// 现在：优先该服上次代理绑定过的账号，其次其余已绑定 Cookie 的账号，按 Channel|Account 去重，全量尝试。
-	private static List<AccountStore.LocalAccount> BuildUpdateAccountCandidates(string? serverName)
-	{
-		List<AccountStore.LocalAccount> result = new List<AccountStore.LocalAccount>();
-		HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		if (!string.IsNullOrWhiteSpace(serverName))
-		{
-			foreach (SavedProxyBinding binding in SettingsManager.Instance.LastProxyBindings ?? new List<SavedProxyBinding>())
-			{
-				if (!string.Equals(binding.ServerName, serverName, StringComparison.Ordinal))
-				{
-					continue;
-				}
-				AccountStore.LocalAccount? matched = AccountStore.FindByKey((binding.Channel ?? "") + "|" + (binding.Account ?? ""));
-				if (matched != null && !string.IsNullOrWhiteSpace(matched.CookieJson) && seen.Add(AccountStore.KeyOf(matched)))
-				{
-					result.Add(matched);
-				}
-			}
-		}
-		foreach (AccountStore.LocalAccount account in AccountStore.All)
-		{
-			if (!string.IsNullOrWhiteSpace(account.CookieJson) && seen.Add(AccountStore.KeyOf(account)))
-			{
-				result.Add(account);
-			}
-		}
-		return result;
-	}
-
-	private static bool AnyBoundAccountWithCookie()
-	{
-		return AccountStore.All.Any((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson));
-	}
-
-	// 取资源包地址 + 「会话失效自动换新会话重试一次」。
-	// 旧版 7.5.0 的页面层是 EnsureLoginFor（必要时重登）后再请求，所以用户看不到 code=10；
-	// 新版把自动链路改成只检测不建会话后，Token 失效就直接 code=10。这里按「没人占着会话才重登」的条件补回。
-	private static async Task<string?> FetchUrlWithSessionRecoveryAsync(long gameId, AccountStore.LocalAccount acc, Action<string> log, CancellationToken ct)
-	{
-		NeteaseItemService.ItemFetchResult result = await NeteaseItemService.FetchLatestItemUrlVerboseAsync(gameId, acc.EntityId, acc.Token, log, ct);
-		if (!string.IsNullOrWhiteSpace(result.Url))
-		{
-			return result.Url;
-		}
-		if (!result.AuthFailed)
-		{
-			return null;
-		}
-		log("[item] 接口返回 code=10/22：本机保存的会话已失效（" + AccountStore.Mask(acc.Account) + "），尝试换新会话后重试…");
-		if (!await AccountAutoLoginService.EnsureSessionForResourceAsync(acc.Channel, acc.Account, ct))
-		{
-			log("[item] 换新会话未成功（账号在游戏内 / 官方启动器在线 / 无账密），请到账号绑定页重新验证该账号");
-			return null;
-		}
-		AccountStore.LocalAccount? fresh = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) =>
-			string.Equals(a.Channel, acc.Channel, StringComparison.Ordinal) && string.Equals(a.Account, acc.Account, StringComparison.OrdinalIgnoreCase));
-		if (fresh == null || string.IsNullOrWhiteSpace(fresh.EntityId) || string.IsNullOrWhiteSpace(fresh.Token))
-		{
-			return null;
-		}
-		log("[item] 已换新会话，重试获取资源包地址…");
-		result = await NeteaseItemService.FetchLatestItemUrlVerboseAsync(gameId, fresh.EntityId, fresh.Token, log, ct);
-		return result.Url;
-	}
-
-	// 诊断拉取：把下拉里所有服务器（内置 + 额外预设，跳过「自定义」）逐个走一遍
-	// 「会话刷新 → 取 item 下载地址 → 下载 .7z」，验证其它服务器的客户端包能否拉取；
-	// 成功的包存到 程序目录\MhyunBox_Clients\<服务器>\ 下，取不到的在日志里说明原因。
 	private async Task TryPullAllServersAsync()
 	{
 		if (_pullAllBtn == null)
@@ -1039,8 +888,7 @@ public sealed class ClientUpdatePage : Page
 			return;
 		}
 		_cts?.Cancel();
-		CancellationTokenSource cts = new CancellationTokenSource();
-		_cts = cts;
+		CancellationTokenSource cts = (_cts = new CancellationTokenSource());
 		SetBusy(busy: true, "逐服拉取客户端包（诊断）中...");
 		try
 		{
@@ -1054,12 +902,13 @@ public sealed class ClientUpdatePage : Page
 			}
 			foreach (ServerPreset p in ServerPresets.All)
 			{
-				if (!ServerPresets.IsBuiltin(p) && !p.IsPending && !targets.Any((t) => t.GameId == p.GameId))
+				if (!ServerPresets.IsBuiltin(p) && !p.IsPending && !targets.Any(((long GameId, string Name) t) => t.GameId == p.GameId))
 				{
 					targets.Add((p.GameId, p.Name));
 				}
 			}
-			if (!AnyBoundAccountWithCookie())
+			List<AccountStore.LocalAccount> accounts = AccountStore.All.Where((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson)).Take(3).ToList();
+			if (accounts.Count == 0)
 			{
 				_statusText.Text = "尚未绑定网易账号，请先到「账号绑定」页完成绑定后再试";
 				return;
@@ -1067,21 +916,13 @@ public sealed class ClientUpdatePage : Page
 			string root = Path.Combine(AppContext.BaseDirectory, "MhyunBox_Clients");
 			Directory.CreateDirectory(root);
 			int okCount = 0;
-			foreach ((long gameId, string name) in targets)
+			foreach (var (gameId, name) in targets)
 			{
 				cts.Token.ThrowIfCancellationRequested();
 				AppendLog($"[诊断] ===== {name}（gameId={gameId}）=====");
-				// 每个服单独排候选：该服绑定过的账号排最前，其余账号兜底，全部尝试（不再 Take(3)）。
-				List<AccountStore.LocalAccount> accounts = BuildUpdateAccountCandidates(name);
-				if (accounts.Count == 0)
-				{
-					AppendLog("[诊断] ✗ " + name + "：没有可用于探测的账号（需在账号绑定页保存过 Cookie）");
-					continue;
-				}
-				string? url = null;
+				string url = null;
 				foreach (AccountStore.LocalAccount acc in accounts)
 				{
-					// 只检测 Cookie，不重建会话；资源包地址接口继续用本机保存的 EntityId/Token
 					NeteaseLoginResult probe;
 					using (NeteaseLogin login = new NeteaseLogin())
 					{
@@ -1090,22 +931,24 @@ public sealed class ClientUpdatePage : Page
 					if (!probe.Success)
 					{
 						AppendLog("[诊断] 会话检测失败(" + AccountStore.Mask(acc.Account) + ")：" + probe.Message + "（未建会话）");
-						continue;
 					}
-					if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
+					else if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
 					{
 						AppendLog("[诊断] 会话有效但本机无 EntityId/Token，跳过(" + AccountStore.Mask(acc.Account) + ")");
-						continue;
 					}
-					url = await FetchUrlWithSessionRecoveryAsync(gameId, acc, AppendLog, cts.Token);
-					if (!string.IsNullOrWhiteSpace(url))
+					else
 					{
-						break;
+						url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, acc.EntityId, acc.Token, AppendLog, cts.Token);
+						if (!string.IsNullOrWhiteSpace(url))
+						{
+							break;
+						}
+						probe = null;
 					}
 				}
 				if (string.IsNullOrWhiteSpace(url))
 				{
-					AppendLog("[诊断] ✗ " + name + "：取不到客户端包地址（已尝试 " + accounts.Count + " 个账号；账号可能未包含该服，或该服没有可下载的 item 包）");
+					AppendLog("[诊断] ✗ " + name + "：取不到客户端包地址（账号可能未包含该服，或该服没有可下载的 item 包）");
 					continue;
 				}
 				string dir = Path.Combine(root, string.Join("", name.Split(Path.GetInvalidFileNameChars())));
@@ -1117,29 +960,30 @@ public sealed class ClientUpdatePage : Page
 				{
 					using HttpResponseMessage resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 					resp.EnsureSuccessStatusCode();
-					long total = resp.Content.Headers.ContentLength ?? -1L;
-					using (Stream src = await resp.Content.ReadAsStreamAsync(cts.Token))
+					long total = resp.Content.Headers.ContentLength ?? (-1);
+					using Stream src = await resp.Content.ReadAsStreamAsync(cts.Token);
+					using FileStream fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+					byte[] buf = new byte[262144];
+					long done = 0L;
+					long nextLog = 0L;
+					while (true)
 					{
-						using (FileStream fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+						int num;
+						int n = (num = await src.ReadAsync(buf, cts.Token));
+						if (num <= 0)
 						{
-							byte[] buf = new byte[262144];
-							long done = 0L;
-							long nextLog = 0L;
-							int n;
-							while ((n = await src.ReadAsync(buf, cts.Token)) > 0)
-							{
-								await fs.WriteAsync(buf.AsMemory(0, n), cts.Token);
-								done += n;
-								if (total > 0 && done >= nextLog)
-								{
-									AppendLog($"[诊断] {name} {done / 1048576.0:F1} / {total / 1048576.0:F1} MB");
-									nextLog = done + 209715200L;
-								}
-							}
+							break;
+						}
+						await fs.WriteAsync(buf.AsMemory(0, n), cts.Token);
+						done += n;
+						if (total > 0 && done >= nextLog)
+						{
+							AppendLog($"[诊断] {name} {(double)done / 1048576.0:F1} / {(double)total / 1048576.0:F1} MB");
+							nextLog = done + 209715200;
 						}
 					}
 				}
-				AppendLog($"[诊断] ✓ {name} 客户端包已下载：{new FileInfo(dest).Length / 1048576.0:F1} MB");
+				AppendLog($"[诊断] ✓ {name} 客户端包已下载：{(double)new FileInfo(dest).Length / 1048576.0:F1} MB");
 				okCount++;
 			}
 			_statusText.Text = "诊断完成：成功拉取 " + okCount + " / " + targets.Count + " 个服务器客户端包（存于 MhyunBox_Clients\\，详见下方日志）";
@@ -1149,10 +993,11 @@ public sealed class ClientUpdatePage : Page
 			AppendLog("已取消");
 			_statusText.Text = "已取消";
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			AppendLog("ERROR: " + ex.Message);
-			_statusText.Text = "拉取失败：" + ex.Message;
+			Exception ex3 = ex2;
+			AppendLog("ERROR: " + ex3.Message);
+			_statusText.Text = "拉取失败：" + ex3.Message;
 		}
 		finally
 		{
@@ -1160,20 +1005,15 @@ public sealed class ClientUpdatePage : Page
 		}
 	}
 
-	// 自动获取最新 item 更新地址（对应 EchooQt「脱盒」从网易侧请求资源包地址的能力）：
-	// 账号绑定页已绑定的网易账号 → LoginWithCookieAsync(createSession:false) 只检测 Cookie →
-	// 继续用本机保存的 EntityId/Token，NeteaseItemService 调 /user-item-download-v2 取下载 URL。
-	// 返回 null 表示未取到（调用方提示并结束）。
 	private async Task<string?> FetchLatestUrlCoreAsync(CancellationToken ct)
 	{
-		(long, string, bool)? sel = Selected();
-		long gameId = sel?.Item1 ?? 0;
+		long gameId = Selected()?.GameId ?? 0;
 		if (gameId <= 0)
 		{
 			_statusText.Text = "「自定义」没有固定 gameId，无法自动获取；请选具体服务器或手动粘贴 URL";
 			return null;
 		}
-		List<AccountStore.LocalAccount> accounts = BuildUpdateAccountCandidates(sel?.Item2);
+		List<AccountStore.LocalAccount> accounts = AccountStore.All.Where((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson)).Take(3).ToList();
 		if (accounts.Count == 0)
 		{
 			_statusText.Text = "尚未绑定网易账号，请先到「账号绑定」页完成绑定后再更新资源包";
@@ -1188,36 +1028,27 @@ public sealed class ClientUpdatePage : Page
 			{
 				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false);
 			}
-			// 2026-12-12：会话「只读校验」失败**不再阻断**取下载地址。
-			// 原因：手机号通道的 uni_sauth 返回
-			//   {"code":400,"subcode":1,"status":"invalid param: client_login_sn"}
-			// 属接口参数差异，会话本身往往仍可用；旧逻辑据此 continue，
-			// 导致「已绑定账号全部试过，均未获取到最新地址」。
-			// 现在：校验失败只记日志，继续用本地保存的 EntityId/Token 请求下载地址，
-			// 真正失效由 /user-item-download-v2 的 code=10/22 判定。
 			if (!probe.Success)
 			{
-				AppendLog("[自动获取] 会话只读校验未通过（" + probe.Message + "），仍用本地 Token 尝试取地址…");
+				AppendLog("[自动获取] 会话检测失败：" + probe.Message);
+				continue;
 			}
 			if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
 			{
-				AppendLog("[自动获取] 本机无 EntityId/Token，跳过该账号");
+				AppendLog("[自动获取] 会话有效但本机无 EntityId/Token，跳过该账号");
 				continue;
 			}
-			string? url = await FetchUrlWithSessionRecoveryAsync(gameId, acc, AppendLog, ct);
+			string url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, acc.EntityId, acc.Token, AppendLog, ct);
 			if (!string.IsNullOrWhiteSpace(url))
 			{
 				return url;
 			}
-			// code=10「请先登录」/ code=22「账号在别处登录」都说明本机保存的 Token 已失效：
-			// 这一页按设计只检测不建会话（建会话会顶掉官方启动器/游戏内会话），所以只能换下一个账号继续试。
-			AppendLog("[自动获取] 该账号未能提供下载地址，继续尝试下一个账号（账号 " + AccountStore.Mask(acc.Account) + "）");
+			probe = null;
 		}
-		_statusText.Text = "已尝试 " + accounts.Count + " 个已绑定账号，均未获取到该服务器的最新地址（详见日志；可改用手动粘贴或「扫描抓包日志」）";
+		_statusText.Text = "所有已绑定账号均未能获取该服务器的最新地址（详见日志；可改用手动粘贴或「扫描抓包日志」）";
 		return null;
 	}
 
-	// 「检测地址」：只做 HEAD 探测，不下载 —— 回报该资源包的更新时间，并判断本机是否已是最新
 	private async Task CheckUrlAsync()
 	{
 		string url = _urlBox.Text.Trim();
@@ -1232,14 +1063,15 @@ public sealed class ClientUpdatePage : Page
 		SetBusy(busy: true, "检测中...");
 		try
 		{
-			string result = await Task.Run(async delegate
-			{
-				return await ClientUpdater.CheckAsync(url, InstallRoot(), AppendLog, cts.Token);
-			});
+			string result = await Task.Run(async () => await ClientUpdater.CheckAsync(url, InstallRoot(), AppendLog, cts.Token));
 			string[] lines = result.Split(new char[1] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
 			string updateLine = lines.FirstOrDefault((string l) => l.Contains("更新时间")) ?? "";
 			string verLine = lines.FirstOrDefault((string l) => l.Contains("已是最新") || l.Contains("有新版本") || l.Contains("尚未安装")) ?? "";
-			_statusText.Text = string.Join("  |  ", new string[2] { updateLine.Trim(), verLine.Trim() }.Where((string s) => s.Length > 0));
+			_statusText.Text = string.Join("  |  ", new string[2]
+			{
+				updateLine.Trim(),
+				verLine.Trim()
+			}.Where((string s) => s.Length > 0));
 			AppendLog(result);
 		}
 		catch (OperationCanceledException)
@@ -1247,10 +1079,11 @@ public sealed class ClientUpdatePage : Page
 			AppendLog("已取消");
 			_statusText.Text = "已取消";
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			AppendLog("ERROR: " + ex.Message);
-			_statusText.Text = "检测失败：" + ex.Message;
+			Exception ex3 = ex2;
+			AppendLog("ERROR: " + ex3.Message);
+			_statusText.Text = "检测失败：" + ex3.Message;
 		}
 		finally
 		{
@@ -1258,24 +1091,18 @@ public sealed class ClientUpdatePage : Page
 		}
 	}
 
-	// 一键「下载最新资源包」：输入框为空 → 自动向网易取最新地址；然后下载 → 校验 →
-	// 元素之诗走 DragonCore 裁剪（对比/去重/清冗余/桌面导出增量包），失落世界等直接覆盖合并。
 	private async Task RunResourcePackAsync()
 	{
 		_cts?.Cancel();
 		_cts = new CancellationTokenSource();
 		SetBusy(busy: true, "更新资源包中...");
-		AppendLog("[更新] 开始：所选服务器=" + (Selected()?.Name ?? "(未选)")
-			+ " gameId=" + (Selected()?.GameId ?? 0)
-			+ " URL输入=" + (_urlBox.Text.Trim().Length == 0 ? "(空，将自动获取)" : _urlBox.Text.Trim()));
 		try
 		{
 			long gameId = Selected()?.GameId ?? 0;
 			string url = _urlBox.Text.Trim();
-			// 预设变化检测：地址与当前所选服务器对不上（切换预设前的残留/手滑粘了别服链接）→ 不复用，重新获取
 			if (url.Length > 0 && UrlMismatchSelected())
 			{
-				AppendLog("⚠️ 现有地址与当前所选服务器不匹配（疑似其它服务器的旧地址），已清空并自动重新获取");
+				AppendLog("⚠\ufe0f 现有地址与当前所选服务器不匹配（疑似其它服务器的旧地址），已清空并自动重新获取");
 				_urlBox.Text = "";
 				_urlGameId = null;
 				url = "";
@@ -1283,7 +1110,7 @@ public sealed class ClientUpdatePage : Page
 			if (url.Length == 0)
 			{
 				_statusText.Text = "URL 为空，正在向网易自动获取最新地址...";
-				string? fetched = await FetchLatestUrlCoreAsync(_cts.Token);
+				string fetched = await FetchLatestUrlCoreAsync(_cts.Token);
 				if (string.IsNullOrWhiteSpace(fetched))
 				{
 					return;
@@ -1295,13 +1122,11 @@ public sealed class ClientUpdatePage : Page
 			}
 			bool snap = _snapCheck.IsChecked == true;
 			string extraTarget = _pclPathBox.Text.Trim();
-			// 卡顿提醒：下载/解压占满带宽与磁盘 IO，游戏可能卡顿掉线
-			AppendLog("⚠️ 提醒：接下来下载（16 线程）与解压会占满带宽和磁盘，正在运行的游戏可能出现卡顿/掉线，建议先退出游戏，等更新完成再进服。");
+			AppendLog("⚠\ufe0f 提醒：接下来下载（16 线程）与解压会占满带宽和磁盘，正在运行的游戏可能出现卡顿/掉线，建议先退出游戏，等更新完成再进服。");
 			MainWindow.Instance?.ShowToast("下载期间游戏可能卡顿，建议先退出游戏，更新完成后再进服");
-			await Task.Run(async delegate
+			await Task.Run(async () =>
 			{
-				await ClientUpdater.RunAsync(url, gameId, InstallRoot(), force: true, snap, AppendLog, _cts.Token, extraTarget,
-					deletePackageAfterInstall: _autoDelPkgCheck?.IsChecked == true);
+				await ClientUpdater.RunAsync(url, gameId, InstallRoot(), force: true, snap, AppendLog, _cts.Token, extraTarget);
 			});
 			_statusText.Text = "完成";
 		}
@@ -1313,8 +1138,9 @@ public sealed class ClientUpdatePage : Page
 		catch (Exception ex2)
 		{
 			Exception ex3 = ex2;
-			AppendLog("ERROR: " + ex3.Message);
-			_statusText.Text = "失败：" + ex3.Message;
+			Exception ex4 = ex3;
+			AppendLog("ERROR: " + ex4.Message);
+			_statusText.Text = "失败：" + ex4.Message;
 		}
 		finally
 		{
@@ -1342,7 +1168,7 @@ public sealed class ClientUpdatePage : Page
 			return;
 		}
 		SetBusy(busy: true, "扫描抓包日志...");
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			try
 			{

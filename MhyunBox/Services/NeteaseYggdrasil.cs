@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using MhyunBox.Settings;
 using Org.BouncyCastle.Crypto;
 
 namespace MhyunBox.Services;
@@ -36,38 +37,6 @@ public static class NeteaseYggdrasil
 
 	private static readonly AsymmetricKeyParameter PrivateKey = RsaPkcs1.LoadPrivateKey("MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDobJGIddxcs08xzTIVFanc4/84J1DbxiW7wLokIrap3txzyyMXj+AcDa8jLopLJkMg9rZLzL50Dwp+hmTTgiIcjkM1DVREsRBltzqjVNyiYPL2VGHLn+/eEivjhLNWUMcWrlAoJ5JJBi22oGPLlKDVJpg33JPI5nPZpwufdB0ecn2V0CAeeGyswQyAaqIjoiYOoP3HipjEYGQHp1RsADf4ozGRgv+2HGiSOyhlv00ixnF0nRUTzVh18ka0N3LdLMpAN/YAPkO8tmoWp0asyU3X+nyZFd29povvrRy4rL1lYmo8jdpfpSL+Yk+9+RybjBAhXRx6uDoBxaa2kwE4fyrrAgMBAAECggEAWT42szruHfoLkofDjyz+R/6TZLBT788pdeoOjwl1McyMwTlihA2Oc7cdZFjeaPSMGgAhBwHarx2HXgWkeUIibuyBCcHQdX+3WBb+wPA4t3CaWdMUqecDZzV6/KVbZu0lRKQxyvlGxhtFOjZjmyu6hZ2IHQrpA97Y5N2rLNKcy69W+QYJZappmBfbVgWM0NRmgmpg6siQ0Cm6Ryil3SBAPBVv+EUPiD9jdXbtVq7VwN4YmwUGScp2Fib1oUnqEAja1hfihVnRFQ246nKXhIc/YVrNmwBrxAVwaaPFRka6XjKkSF0WVbpqQLXhbY1fS8FoXGpVhiF6o4rTQJbpQxhQgQKBgQD7XysfPNt9G63gTrkZvjvEk5LKsRG42MAYEkuzxEal9E/AQv0jJrk0f1WO09hCcYQeaOQXhM9mezNQv5jXEnmepXqM3NTw1Di5yh3uvjSXQjdUt+7haNw+QjggBqZxyQZjtadYairSzfmWe7OwJIkCmdgaJKxm4qMExk9kUgApGwKBgQDstBdJHU/KEBqVpsIlu185vFFuaAvxiHjXHqGwytJMQ/5aVqaphIiQCAxaEogPSzPSm28UHVQiZeFO059EKOpSJscW4pV95Dr5BAbHuYecacqnZKbQqb69//Cfpne9tGYXlmP6QnYfPoc4wYfTfPyU2x3KtDhVxtEDutpSNU1ycQKBgBabWn92s66uvJZ9vfvotetZ8ku0XQmoxK3lh1Vlg40NSdbar3Vn2CQ2h3VO7BYdq2oouMq8sQJgdh7+/DnreXChJUJh4ey+yVM8MDD2fjhURjGiUSOIkLYwsmd+8Z0uHRr+jUxQUAWhbJ7yBRkEUCYhu+OuBKtEGrElPKKjFUydAoGAQLj9pQBe0OGWY1U1wRt67k6P9aB9o42tfSTjEXRkDHaLFiibab7TmI6a0gY/Le9iPDREKzvZxY4WDXfQFNMbP1tbFObf+Yxuk6iGMhaI/jvvLdZXxrajcVCKex0JoNWzFMAKlmOV6PUwBFTmzu1eI1XGz6Z3wPycKmjtSY1JoAECgYBBOfaUDMaG1xLzv+q1jPPs2U4lXPK2BXFE5RaliUGC+LIQREXPishII2LYFW3gtXj5QWfIGq6x0d6ca6Bja2vYRDDe5tlT/2VbZahiHpb2PYL/2WgeoHl7sT9Bb/nsKyo85Sv+doop6huy4+aeTiQHgrGR9JYMVBSIx6P8Tt5phA==");
 
-	private static string[] GetConfiguredSaltEndpoints()
-	{
-		var cfg = MhyunBox.Settings.SettingsManager.Instance;
-		// 优先级：AlaneSaltUrl（新，首页输入框） > CrcSaltUrl（旧版兼容） > 内置默认
-		var raw = (cfg?.AlaneSaltUrl ?? string.Empty);
-		if (string.IsNullOrWhiteSpace(raw))
-		{
-			raw = cfg?.CrcSaltUrl ?? string.Empty;
-		}
-		var list = new List<string>();
-		if (!string.IsNullOrWhiteSpace(raw))
-		{
-			foreach (var s in raw.Replace("\r\n", "\n").Replace(',', '\n').Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
-			{
-				var t = s.Trim();
-				if (!string.IsNullOrWhiteSpace(t) && !list.Contains(t))
-					list.Add(t);
-			}
-		}
-		// 盐端点只保留一个：http://191.40.41.220/api/crc_salt.txt（Alane2 同源权威盐，nginx 静态文本）。
-		// 其余历史端点（404.xthdx.wiki / 39.105.154.212 / alane.club）或已 426 或返回滞后旧盐，
-		// 多端点并发采纳会把旧盐当新盐持久化，导致「盐值对不上」(status=0x11)。
-		// 注意：Alane 为盐值源链首位，其他源（404 / 官方 DLL）不得覆盖此默认地址。
-		if (!list.Contains("http://191.40.41.220/api/crc_salt.txt")) list.Add("http://191.40.41.220/api/crc_salt.txt");
-		return list.ToArray();
-	}
-
-	/// <summary>供 CrcSaltSourceManager 调用的公共盐值拉取入口（Alane 源）。</summary>
-	public static Task<(string? Salt, string? GameVersion)> FetchRemoteSaltPublicAsync(CancellationToken ct)
-	{
-		return FetchRemoteSaltAsync(ct);
-	}
 	private static readonly Random Rng = new Random();
 
 	private static readonly object CredentialRefreshLock = new object();
@@ -80,9 +49,14 @@ public static class NeteaseYggdrasil
 
 	private static readonly TimeSpan SaltRefreshInterval = TimeSpan.FromHours(6.0);
 
+	private static DateTime _lastForceSaltRefreshUtc = DateTime.MinValue;
+
+	private static readonly TimeSpan ForceSaltRefreshCooldown = TimeSpan.FromSeconds(60.0);
+
+	private static bool _saltFromSettingsLoaded;
+
 	public static string? LauncherVersion { get; set; } = "1.15.30.18895";
 
-	// patchlist 最新版（仅作 init 失败时的候选，不直接用于签名：服务器校验 (盐↔版本) 配对）
 	public static string? PatchlistMaxVersion { get; set; }
 
 	public static string Channel { get; set; } = "netease";
@@ -94,9 +68,41 @@ public static class NeteaseYggdrasil
 	public static byte[][] HttpKeys { get; } = (from k in "MK6mipwmOUedplb6,OtEylfId6dyhrfdn,VNbhn5mvUaQaeOo9,bIEoQGQYjKd02U0J,fuaJrPwaH2cfXXLP,LEkdyiroouKQ4XN1,jM1h27H4UROu427W,DhReQada7gZybTDk,ZGXfpSTYUvcdKqdY,AZwKf7MWZrJpGR5W,amuvbcHw38TcSyPU,SI4QotspbjhyFdT0,VP4dhjKnDGlSJtbB,UXDZx4KhZywQ2tcn,NIK73ZNvNqzva4kd,WeiW7qU766Q1YQZI".Split(',')
 		select Encoding.GetEncoding("us-ascii").GetBytes(k)).ToArray();
 
+	private static string[] GetConfiguredSaltEndpoints()
+	{
+		AppSettings cfg = SettingsManager.Instance;
+		string raw = cfg?.AlaneSaltUrl ?? string.Empty;
+		if (string.IsNullOrWhiteSpace(raw))
+		{
+			raw = cfg?.CrcSaltUrl ?? string.Empty;
+		}
+		List<string> list = new List<string>();
+		if (!string.IsNullOrWhiteSpace(raw))
+		{
+			string[] array = raw.Replace("\r\n", "\n").Replace(',', '\n').Split(new char[1] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+			foreach (string s in array)
+			{
+				string t = s.Trim();
+				if (!string.IsNullOrWhiteSpace(t) && !list.Contains(t))
+				{
+					list.Add(t);
+				}
+			}
+		}
+		if (!list.Contains("http://191.40.41.220/api/crc_salt.txt"))
+		{
+			list.Add("http://191.40.41.220/api/crc_salt.txt");
+		}
+		return list.ToArray();
+	}
+
+	public static Task<(string? Salt, string? GameVersion)> FetchRemoteSaltPublicAsync(CancellationToken ct)
+	{
+		return FetchRemoteSaltAsync(ct);
+	}
+
 	public static async Task RefreshRuntimeCredentialsAsync(CancellationToken ct = default(CancellationToken))
 	{
-		_ = 1;
 		try
 		{
 			bool flag = false;
@@ -122,7 +128,10 @@ public static class NeteaseYggdrasil
 			{
 				try
 				{
-					using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false })
+					using HttpClient http = new HttpClient(new HttpClientHandler
+					{
+						UseProxy = false
+					})
 					{
 						Timeout = TimeSpan.FromSeconds(10.0)
 					};
@@ -138,7 +147,8 @@ public static class NeteaseYggdrasil
 				}
 				catch (Exception ex)
 				{
-					LogHelper.Log("[认证-ygg] patchlist 获取失败(使用内置版): " + ex.GetType().Name + ": " + ex.Message);
+					Exception ex2 = ex;
+					LogHelper.Log("[认证-ygg] patchlist 获取失败(使用内置版): " + ex2.GetType().Name + ": " + ex2.Message);
 				}
 				lock (CredentialRefreshLock)
 				{
@@ -146,24 +156,39 @@ public static class NeteaseYggdrasil
 				}
 			}
 			bool versionChanged = patchVersion != null && patchVersion != LauncherVersion;
-		if (!(versionChanged | needSaltRefresh))
-		{
-			return;
-		}
-		// 用户手输盐值优先：定时刷新不覆盖手输值（首页盐值填入框语义）
-		bool manualOverride = false;
-		try
-		{
-			manualOverride = CrcSaltSourceManager.HasManualOverride;
-		}
-		catch
-		{
-		}
-		if (manualOverride)
-		{
-			LogHelper.Log("[认证-ygg] 检测到手输盐值，定时刷新跳过远端拉取（不覆盖手输值）");
-		}
-		var (apiSalt, apiVersion) = manualOverride ? ((string?)null, (string?)null) : await FetchRemoteSaltAsync(ct);
+			if (!(versionChanged | needSaltRefresh))
+			{
+				return;
+			}
+			bool manualOverride = false;
+			try
+			{
+				manualOverride = CrcSaltSourceManager.HasManualOverride;
+			}
+			catch
+			{
+			}
+			if (manualOverride)
+			{
+				LogHelper.Log("[认证-ygg] 检测到手输盐值，定时刷新跳过远端拉取（不覆盖手输值）");
+			}
+			string apiSalt;
+			string apiVersion;
+			(string apiSalt, string apiVersion) tuple;
+			if (manualOverride)
+			{
+				apiSalt = null;
+				apiVersion = null;
+				tuple = (apiSalt: null, apiVersion: null);
+			}
+			else
+			{
+				(string?, string?) tuple2 = await FetchRemoteSaltAsync(ct);
+				apiSalt = tuple2.Item1;
+				apiVersion = tuple2.Item2;
+				tuple = (apiSalt: tuple2.Item1, apiVersion: tuple2.Item2);
+			}
+			_ = tuple;
 			string text2 = patchVersion;
 			if (versionChanged && apiVersion != null && CompareVersion(apiVersion, text2 ?? "") > 0)
 			{
@@ -177,20 +202,32 @@ public static class NeteaseYggdrasil
 					text2 = apiVersion;
 				}
 			}
-			// 服务器校验 (盐↔启动器版本) 配对：优先用上次验证成功的版本，其次 patchlist 最新版
 			if (text2 != null)
 			{
 				PatchlistMaxVersion = text2;
 			}
-			string? lastGood = null;
+			string lastGood = null;
 			try
 			{
-				lastGood = MhyunBox.Settings.SettingsManager.Instance?.LastGoodLauncherVersion;
+				lastGood = SettingsManager.Instance?.LastGoodLauncherVersion;
 			}
 			catch
 			{
 			}
-			string text3 = (!string.IsNullOrWhiteSpace(lastGood)) ? lastGood! : ((PatchlistMaxVersion ?? LauncherVersion) ?? "1.15.29.18667");
+			object obj3;
+			if (string.IsNullOrWhiteSpace(lastGood))
+			{
+				obj3 = PatchlistMaxVersion ?? LauncherVersion;
+				if (obj3 == null)
+				{
+					obj3 = "1.15.29.18667";
+				}
+			}
+			else
+			{
+				obj3 = lastGood;
+			}
+			string text3 = (string)obj3;
 			if (text3 != LauncherVersion)
 			{
 				LogHelper.Log("[认证-ygg] LauncherVersion 更新: " + LauncherVersion + " -> " + text3 + ((lastGood != null) ? "（上次成功版本）" : "（patchlist 最新）"));
@@ -207,27 +244,20 @@ public static class NeteaseYggdrasil
 				_lastSaltRefreshUtc = DateTime.UtcNow;
 			}
 		}
-		catch (Exception ex3)
+		catch (Exception ex)
 		{
+			Exception ex3 = ex;
 			LogHelper.Log("[认证-ygg] 凭据动态刷新整体失败: " + ex3.GetType().Name + ": " + ex3.Message);
 		}
 	}
 
-	// init 失败自愈：依次用候选版本重建 init 报文重试；成功即把该版本固定为 LauncherVersion（调用方负责持久化）
 	private static async Task<byte> TryInitWithVersionLadderAsync(NetworkStream stream, YggdrasilGameProfile profile, byte[] loginSeed, byte[] signContent, byte lastStatus, CancellationToken ct)
 	{
 		List<string> list = new List<string>();
-		void Add(string? v)
-		{
-			if (!string.IsNullOrWhiteSpace(v) && !list.Contains(v) && v != LauncherVersion)
-			{
-				list.Add(v);
-			}
-		}
-		string? lastGood = null;
+		string lastGood = null;
 		try
 		{
-			lastGood = MhyunBox.Settings.SettingsManager.Instance?.LastGoodLauncherVersion;
+			lastGood = SettingsManager.Instance?.LastGoodLauncherVersion;
 		}
 		catch
 		{
@@ -261,70 +291,82 @@ public static class NeteaseYggdrasil
 			}
 		}
 		return lastStatus;
+		void Add(string? v)
+		{
+			if (!string.IsNullOrWhiteSpace(v) && !list.Contains(v) && v != LauncherVersion)
+			{
+				list.Add(v);
+			}
+		}
 	}
 
-	// status=0x11（盐值对不上/版本号不对）时按优先级链切换盐值源重建 init 重试；成功即固定该源
 	private static async Task<byte> RotateSaltSourcesForInitAsync(NetworkStream stream, YggdrasilGameProfile profile, byte[] loginSeed, byte[] signContent, byte lastStatus, CancellationToken ct)
 	{
 		try
 		{
-			CrcSaltSourceManager.ReportVerifyFailure($"init status=0x11 LauncherVersion={LauncherVersion} salt={CrcSaltSourceManager.Mask(CrcSalt ?? "")}");
+			CrcSaltSourceManager.ReportVerifyFailure("init status=0x11 LauncherVersion=" + LauncherVersion + " salt=" + CrcSaltSourceManager.Mask(CrcSalt ?? ""));
 		}
 		catch (Exception ex)
 		{
-			LogHelper.Log("[认证-ygg] 盐值源失效标记失败: " + ex.Message);
+			Exception ex2 = ex;
+			LogHelper.Log("[认证-ygg] 盐值源失效标记失败: " + ex2.Message);
 		}
-		for (int attempt = 0; attempt < 3; attempt++)
+		int attempt = 0;
+		while (attempt < 3)
 		{
-			string? salt = null;
-			string? version = null;
+			string salt = null;
+			string version = null;
 			string source = "";
 			try
 			{
-				var (s, v, src) = await CrcSaltSourceManager.AcquireAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
+				(string? Salt, string? Version, string SourceName) tuple = await CrcSaltSourceManager.AcquireAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
+				string s = tuple.Salt;
+				string v = tuple.Version;
+				string src = tuple.SourceName;
 				salt = s;
 				version = v;
 				source = src;
 			}
-			catch (Exception ex)
+			catch (Exception ex3)
 			{
-				LogHelper.Log("[认证-ygg] 盐值源链索取异常: " + ex.Message);
+				LogHelper.Log("[认证-ygg] 盐值源链索取异常: " + ex3.Message);
 			}
 			if (string.IsNullOrEmpty(salt))
 			{
 				LogHelper.Log("[认证-ygg] 盐值源链已耗尽（" + source + "），保持当前盐值 " + MaskSalt(CrcSalt) + " 不再重试");
 				break;
 			}
-			LogHelper.Log($"[认证-ygg] 切换盐值源 [{source}] -> {MaskSalt(salt!)}（版本 {version ?? LauncherVersion ?? ""}）");
-			CrcSalt = salt!;
+			LogHelper.Log($"[认证-ygg] 切换盐值源 [{source}] -> {MaskSalt(salt)}（版本 {version ?? LauncherVersion ?? ""}）");
+			CrcSalt = salt;
 			if (!string.IsNullOrEmpty(version))
 			{
 				LauncherVersion = version;
 			}
-			PersistSalt(salt!);
+			PersistSalt(salt);
 			byte status = await SendInitReadStatusAsync(stream, profile, loginSeed, signContent, ct).ConfigureAwait(continueOnCapturedContext: false);
 			LogHelper.Log($"[认证-ygg] 换源后 init 重试: status=0x{status:X2}");
-			if (status == 0)
+			switch (status)
 			{
+			case 0:
 				PersistLastGoodVersion(LauncherVersion ?? "");
 				return 0;
-			}
-			if (status != 0x11)
-			{
+			default:
 				return status;
-			}
-			try
-			{
-				CrcSaltSourceManager.ReportVerifyFailure($"init status=0x11（源 {source} 也不对）");
-			}
-			catch
-			{
+			case 17:
+				try
+				{
+					CrcSaltSourceManager.ReportVerifyFailure("init status=0x11（源 " + source + " 也不对）");
+				}
+				catch
+				{
+				}
+				attempt++;
+				break;
 			}
 		}
 		return lastStatus;
 	}
 
-	// 发送 init 报文并读回状态字节（0=通过）
 	private static async Task<byte> SendInitReadStatusAsync(NetworkStream stream, YggdrasilGameProfile profile, byte[] loginSeed, byte[] signContent, CancellationToken ct)
 	{
 		byte[] init = BuildInitializeMessage(profile, loginSeed, signContent);
@@ -334,7 +376,6 @@ public static class NeteaseYggdrasil
 		return (resp.Length != 0) ? resp[0] : byte.MaxValue;
 	}
 
-	// 最早第一次成功连接会话的盐值：写入后不再覆盖（首页盐值填入框默认值）
 	private static void PersistFirstGoodSalt(string salt)
 	{
 		if (string.IsNullOrEmpty(salt) || !IsHex32(salt))
@@ -343,11 +384,11 @@ public static class NeteaseYggdrasil
 		}
 		try
 		{
-			MhyunBox.Settings.AppSettings? cfg = MhyunBox.Settings.SettingsManager.Instance;
+			AppSettings cfg = SettingsManager.Instance;
 			if (cfg != null && string.IsNullOrEmpty(cfg.LastGoodCrcSalt))
 			{
 				cfg.LastGoodCrcSalt = salt;
-				MhyunBox.Settings.SettingsManager.Save(cfg);
+				SettingsManager.Save(cfg);
 				LogHelper.Log("[认证-ygg] 已记录首次成功会话盐值: " + MaskSalt(salt));
 			}
 		}
@@ -357,7 +398,6 @@ public static class NeteaseYggdrasil
 		}
 	}
 
-	// 成功通过 init 后把该版本持久化，之后签名固定用它（配合 (盐↔版本) 服务器配对校验）
 	private static void PersistLastGoodVersion(string version)
 	{
 		if (string.IsNullOrWhiteSpace(version))
@@ -366,11 +406,11 @@ public static class NeteaseYggdrasil
 		}
 		try
 		{
-			MhyunBox.Settings.AppSettings? cfg = MhyunBox.Settings.SettingsManager.Instance;
+			AppSettings cfg = SettingsManager.Instance;
 			if (cfg != null && cfg.LastGoodLauncherVersion != version)
 			{
 				cfg.LastGoodLauncherVersion = version;
-				MhyunBox.Settings.SettingsManager.Save(cfg);
+				SettingsManager.Save(cfg);
 				LogHelper.Log("[认证-ygg] 已记住可用启动器版本: " + version);
 			}
 		}
@@ -380,17 +420,19 @@ public static class NeteaseYggdrasil
 		}
 	}
 
-	// init 失败自愈用：强制重拉 patchlist 刷新候选版本（恒写失败原因）
 	private static async Task RefreshLauncherVersionAsync(CancellationToken ct)
 	{
 		try
 		{
-			using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false })
+			using HttpClient http = new HttpClient(new HttpClientHandler
+			{
+				UseProxy = false
+			})
 			{
 				Timeout = TimeSpan.FromSeconds(10.0)
 			};
 			http.DefaultRequestHeaders.UserAgent.ParseAdd("WPFLauncher/" + (LauncherVersion ?? "0.0.0.0"));
-			string? best = null;
+			string best = null;
 			foreach (Match item in Regex.Matches(await http.GetStringAsync("https://x19.update.netease.com/pl/x19_java_patchlist", ct), "\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\""))
 			{
 				string value = item.Groups[1].Value;
@@ -407,7 +449,8 @@ public static class NeteaseYggdrasil
 		}
 		catch (Exception ex)
 		{
-			LogHelper.DebugError(ex, "[认证-ygg] patchlist 自愈刷新失败(保留版本 " + LauncherVersion + ")");
+			Exception ex2 = ex;
+			LogHelper.DebugError(ex2, "[认证-ygg] patchlist 自愈刷新失败(保留版本 " + LauncherVersion + ")");
 		}
 	}
 
@@ -427,19 +470,22 @@ public static class NeteaseYggdrasil
 		return true;
 	}
 
-	// 统一的远程盐/版本拉取：端点列表 → JSON/纯文本解析 → Alane 回退（供定时刷新与强制刷新共用）
 	private static async Task<(string? Salt, string? GameVersion)> FetchRemoteSaltAsync(CancellationToken ct)
 	{
-		string? apiVersion = null;
-		string? apiSalt = null;
+		string apiVersion = null;
+		string apiSalt = null;
 		try
 		{
-			using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false })
+			using HttpClient http = new HttpClient(new HttpClientHandler
+			{
+				UseProxy = false
+			})
 			{
 				Timeout = TimeSpan.FromSeconds(12.0)
 			};
-			string? saltRaw = null;
-			foreach (string endpoint in GetConfiguredSaltEndpoints())
+			string saltRaw = null;
+			string[] configuredSaltEndpoints = GetConfiguredSaltEndpoints();
+			foreach (string endpoint in configuredSaltEndpoints)
 			{
 				try
 				{
@@ -449,15 +495,15 @@ public static class NeteaseYggdrasil
 						break;
 					}
 				}
-				catch (Exception ex2)
+				catch (Exception ex)
 				{
-					LogHelper.Log("[认证-ygg] crcsalt " + endpoint + " 获取失败: " + ex2.GetType().Name + ": " + ex2.Message);
+					LogHelper.Log("[认证-ygg] crcsalt " + endpoint + " 获取失败: " + ex.GetType().Name + ": " + ex.Message);
 				}
 			}
 			if (!string.IsNullOrWhiteSpace(saltRaw))
 			{
 				string trimmed = saltRaw.Trim();
-				string? candidate = null;
+				string candidate = null;
 				if (trimmed.StartsWith("{"))
 				{
 					try
@@ -481,8 +527,9 @@ public static class NeteaseYggdrasil
 							apiVersion = value3.GetString();
 						}
 					}
-					catch (Exception exJson)
+					catch (Exception ex2)
 					{
+						Exception exJson = ex2;
 						LogHelper.Log("[认证-ygg] crcsalt(404) JSON 解析失败: " + exJson.GetType().Name);
 					}
 				}
@@ -502,19 +549,12 @@ public static class NeteaseYggdrasil
 		}
 		catch (Exception ex2)
 		{
-			LogHelper.Log("[认证-ygg] crcsalt(404) API 获取失败(使用内置盐): " + ex2.GetType().Name + ": " + ex2.Message);
+			Exception ex3 = ex2;
+			LogHelper.Log("[认证-ygg] crcsalt(404) API 获取失败(使用内置盐): " + ex3.GetType().Name + ": " + ex3.Message);
 		}
-		// 注意：alane.club 的 api_get_crcsalt.php 返回的是滞后旧盐（启动器 1.15.29 时代已失效），
-		// 191（Alane2 同源）瞬时失败时绝不能拿它兜底，否则会把旧盐当新盐采纳并持久化，
-		// 之后一直复用旧盐导致「盐值对不上」。所有端点都失败时保持当前盐，交给验证失败自愈重试。
-		return (apiSalt, apiVersion);
+		return (Salt: apiSalt, GameVersion: apiVersion);
 	}
 
-	private static DateTime _lastForceSaltRefreshUtc = DateTime.MinValue;
-
-	private static readonly TimeSpan ForceSaltRefreshCooldown = TimeSpan.FromSeconds(60.0);
-
-	// 同验证错误时强制刷新盐（绕过 6h 节流；60s 冷却防风暴）。返回是否实际执行。
 	public static async Task<bool> ForceRefreshSaltAsync(CancellationToken ct = default(CancellationToken))
 	{
 		lock (CredentialRefreshLock)
@@ -531,9 +571,9 @@ public static class NeteaseYggdrasil
 			var (apiSalt, _) = await FetchRemoteSaltAsync(ct);
 			if (IsHex32(apiSalt) && apiSalt != CrcSalt)
 			{
-				LogHelper.Log("[认证-ygg] CrcSalt 强制刷新: " + MaskSalt(CrcSalt) + " -> " + MaskSalt(apiSalt!));
-				CrcSalt = apiSalt!;
-				PersistSalt(apiSalt!);
+				LogHelper.Log("[认证-ygg] CrcSalt 强制刷新: " + MaskSalt(CrcSalt) + " -> " + MaskSalt(apiSalt));
+				CrcSalt = apiSalt;
+				PersistSalt(apiSalt);
 			}
 			lock (CredentialRefreshLock)
 			{
@@ -548,7 +588,6 @@ public static class NeteaseYggdrasil
 		}
 	}
 
-	// 同验证错误特征：JoinServer 握手/校验被拒（init 非 0、join 校验失败）。连接类错误不触发刷盐。
 	private static bool IsSaltVerifyError(string? message)
 	{
 		if (string.IsNullOrEmpty(message))
@@ -575,9 +614,6 @@ public static class NeteaseYggdrasil
 		return salt.Substring(0, 4) + "***" + salt.Substring(salt.Length - 4) + "(" + salt.Length + "位)";
 	}
 
-	// 启动后首次使用时，把上次持久化的盐恢复进静态字段（避免重启后用回内置旧盐）
-	private static bool _saltFromSettingsLoaded;
-
 	private static void EnsureSaltFromSettings()
 	{
 		if (_saltFromSettingsLoaded)
@@ -587,11 +623,11 @@ public static class NeteaseYggdrasil
 		_saltFromSettingsLoaded = true;
 		try
 		{
-			string? saved = MhyunBox.Settings.SettingsManager.Instance?.CrcSalt;
+			string saved = SettingsManager.Instance?.CrcSalt;
 			if (IsHex32(saved) && saved != CrcSalt)
 			{
-				LogHelper.Log("[认证-ygg] 从设置恢复持久化 CrcSalt: " + MaskSalt(saved!));
-				CrcSalt = saved!;
+				LogHelper.Log("[认证-ygg] 从设置恢复持久化 CrcSalt: " + MaskSalt(saved));
+				CrcSalt = saved;
 			}
 		}
 		catch (Exception ex)
@@ -600,7 +636,6 @@ public static class NeteaseYggdrasil
 		}
 	}
 
-	// 盐成功刷新后写回设置文件持久化（跨启动生效）
 	private static void PersistSalt(string salt)
 	{
 		if (!IsHex32(salt))
@@ -609,11 +644,11 @@ public static class NeteaseYggdrasil
 		}
 		try
 		{
-			MhyunBox.Settings.AppSettings? cfg = MhyunBox.Settings.SettingsManager.Instance;
+			AppSettings cfg = SettingsManager.Instance;
 			if (cfg != null && cfg.CrcSalt != salt)
 			{
 				cfg.CrcSalt = salt;
-				MhyunBox.Settings.SettingsManager.Save(cfg);
+				SettingsManager.Save(cfg);
 				LogHelper.Log("[认证-ygg] CrcSalt 已持久化: " + MaskSalt(salt));
 			}
 		}
@@ -641,7 +676,6 @@ public static class NeteaseYggdrasil
 		return 0;
 	}
 
-	// 公共入口：同验证错误时自动强制刷盐并重试一次（重试仍失败按原结果返回）
 	public static async Task<YggdrasilResult> JoinServerAsync(YggdrasilGameProfile profile, string serverId, string? address = null, int? port = null, CancellationToken ct = default(CancellationToken))
 	{
 		EnsureSaltFromSettings();
@@ -659,11 +693,12 @@ public static class NeteaseYggdrasil
 
 	private static async Task<YggdrasilResult> JoinServerCoreAsync(YggdrasilGameProfile profile, string serverId, string? address = null, int? port = null, CancellationToken ct = default(CancellationToken))
 	{
-		_ = 9;
 		try
 		{
 			await RefreshRuntimeCredentialsAsync(ct);
-			var (host, port2) = await ResolveAuthServerAsync(address, port);
+			string host;
+			int port2;
+			(host, port2) = await ResolveAuthServerAsync(address, port);
 			using TcpClient client = new TcpClient();
 			using (ct.Register(client.Dispose))
 			{
@@ -674,7 +709,6 @@ public static class NeteaseYggdrasil
 			}
 			catch (Exception ex) when (!ct.IsCancellationRequested)
 			{
-				// 认证服务器单台故障时换一台重试一次（借鉴 Alane AwCrcJoin 逐台尝试机制）
 				var (host2, port3) = await ResolveAuthServerAsync(address, port);
 				if (string.Equals(host2, host, StringComparison.OrdinalIgnoreCase) && port3 == port2)
 				{
@@ -712,14 +746,11 @@ public static class NeteaseYggdrasil
 			byte b = ((array3.Length != 0) ? array3[0] : byte.MaxValue);
 			if (b != 0)
 			{
-				// 盐/版本自愈属常规链路，诊断日志走调试门控
 				LogHelper.DebugError(new Exception($"init status=0x{b:X2}"), $"[认证-ygg] init 失败诊断: LauncherVersion={LauncherVersion} CrcSalt={MaskSalt(CrcSalt)}(len={(CrcSalt ?? "").Length}) GameVersion={profile.GameVersion} BootstrapMd5={profile.BootstrapMd5} DatFileMd5={profile.DatFileMd5}");
-				// 自愈：刷新盐 + 按候选版本梯子重建 init（服务器校验 (盐↔版本) 配对）
 				await ForceRefreshSaltAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
 				await RefreshLauncherVersionAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
 				b = await TryInitWithVersionLadderAsync(stream, profile, loginSeed, signContent, b, ct).ConfigureAwait(continueOnCapturedContext: false);
-				// status=0x11：盐值对不上 / 版本号不对的游戏会话错误 → 按优先级链切换盐值源重试（Alane → 404 → 官方 DLL）
-				if (b == 0x11)
+				if (b == 17)
 				{
 					b = await RotateSaltSourcesForInitAsync(stream, profile, loginSeed, signContent, b, ct).ConfigureAwait(continueOnCapturedContext: false);
 				}
@@ -733,7 +764,6 @@ public static class NeteaseYggdrasil
 				}
 			}
 			PersistLastGoodVersion(LauncherVersion ?? "");
-			// 记录最早第一次成功会话的盐值（首页填入框默认值，只写一次）
 			PersistFirstGoodSalt(CrcSalt);
 			byte[] authToken = GetAuthToken(profile.UserToken);
 			ChaChaPacker chaChaPacker = new ChaChaPacker(authToken.Concat(loginSeed).ToArray(), ChaChaNonce, encrypt: true);
@@ -743,20 +773,18 @@ public static class NeteaseYggdrasil
 			await stream.WriteAsync(array4, ct);
 			await stream.FlushAsync(ct);
 			ChaChaPacker chaChaPacker2 = unpacker;
-			var (b2, array5) = chaChaPacker2.UnpackMessage(await ReadFrameAsync(stream, ct));
+			ChaChaPacker chaChaPacker3 = chaChaPacker2;
+			var (b2, array5) = chaChaPacker3.UnpackMessage(await ReadFrameAsync(stream, ct));
 			if (b2 != 9 || array5.Length == 0 || array5[0] != 0)
 			{
-				// join 失败恒写：init 已过说明盐/版本/MD5 正确，0x10 等拒绝码须靠 join 上下文远程排障。
-				// 响应载荷与会话 ID 可能含令牌/会话信息，日志里只保留长度、首字节和指纹。
 				string payloadInfo = $"payload长度={array5.Length} payload指纹={SecretRedaction.TokenFingerprint(Convert.ToHexString(array5))}";
-				LogHelper.Force($"[认证-join] join 失败: type={b2} first={((array5.Length != 0) ? array5[0].ToString("X2") : "?")} {payloadInfo} GameId={profile.GameId} serverId={SecretRedaction.Fingerprint(serverId)} LauncherVer={LauncherVersion} GameVer={profile.GameVersion} salt长度={(CrcSalt ?? "").Length} ModsJson长度={profile.ModsJson?.Length ?? 0} ModsJson={(profile.ModsJson == "{\"mods\":[]}" ? "空列表兜底" : "正常")} Channel={Channel}");
+				LogHelper.Force($"[认证-join] join 失败: type={b2} first={((array5.Length != 0) ? array5[0].ToString("X2") : "?")} {payloadInfo} GameId={profile.GameId} serverId={SecretRedaction.Fingerprint(serverId)} LauncherVer={LauncherVersion} GameVer={profile.GameVersion} salt长度={(CrcSalt ?? "").Length} ModsJson长度={profile.ModsJson?.Length ?? 0} ModsJson={((profile.ModsJson == "{\"mods\":[]}") ? "空列表兜底" : "正常")} Channel={Channel}");
 				return new YggdrasilResult
 				{
 					Success = false,
 					Message = $"join type={b2} first={((array5.Length != 0) ? array5[0].ToString("X2") : "?")} 响应长度={array5.Length}"
 				};
 			}
-			// join 成功：通知盐值源管理器并记录首次成功盐值
 			try
 			{
 				CrcSaltSourceManager.MarkSuccess(CrcSaltSourceManager.LastSuccessKind, CrcSalt ?? "", "join 成功");
@@ -770,22 +798,25 @@ public static class NeteaseYggdrasil
 				Message = "ok"
 			};
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
+			Exception ex3 = ex2;
 			return new YggdrasilResult
 			{
 				Success = false,
-				Message = ex.GetType().Name + ": " + ex.Message
+				Message = ex3.GetType().Name + ": " + ex3.Message
 			};
 		}
 	}
 
 	public static async Task<(bool Ok, string Message)> StartGameSessionAsync(string entityId, string entityToken, string gameId)
 	{
-		_ = 3;
 		try
 		{
-			using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false })
+			using HttpClient http = new HttpClient(new HttpClientHandler
+			{
+				UseProxy = false
+			})
 			{
 				BaseAddress = new Uri("https://x19obtcore.nie.netease.com:8443"),
 				Timeout = TimeSpan.FromSeconds(15.0)
@@ -805,35 +836,35 @@ public static class NeteaseYggdrasil
 				{
 					return (Ok: false, Message: $"login-start HTTP {(int)resp.StatusCode}: {ExtractBodyError(value)}");
 				}
-				// HTTP 200 也可能携带业务错误（code!=0，如 login abnormally）：不解析会误判 GameStart 成功
-				string? loginStartErr = ExtractBusinessError(value);
+				string loginStartErr = ExtractBusinessError(value);
 				if (loginStartErr != null)
 				{
 					LogHelper.Log("[网易会话] login-start 业务失败: " + loginStartErr);
 					return (Ok: false, Message: "login-start 失败: " + loginStartErr);
 				}
 			}
-			Dictionary<string, object> dictionary = new Dictionary<string, object>();
-			dictionary["game_id"] = gameId;
-			dictionary["game_type"] = "2";
-			dictionary["strict_mode"] = true;
-			dictionary["item_list"] = new string[1] { "10000" };
-			string text = JsonSerializer.Serialize(dictionary);
-			using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, "/interconn/web/game-play-v2/start"))
+			string text = JsonSerializer.Serialize(new Dictionary<string, object>
 			{
-				req.Content = new StringContent(text, Encoding.UTF8, "application/json");
+				["game_id"] = gameId,
+				["game_type"] = "2",
+				["strict_mode"] = true,
+				["item_list"] = new string[1] { "10000" }
+			});
+			using (HttpRequestMessage req2 = new HttpRequestMessage(HttpMethod.Post, "/interconn/web/game-play-v2/start"))
+			{
+				req2.Content = new StringContent(text, Encoding.UTF8, "application/json");
 				foreach (KeyValuePair<string, string> item2 in ComputeHttpHeaders("/interconn/web/game-play-v2/start", text, entityId, entityToken))
 				{
-					req.Headers.TryAddWithoutValidation(item2.Key, item2.Value);
+					req2.Headers.TryAddWithoutValidation(item2.Key, item2.Value);
 				}
-				HttpResponseMessage resp = await http.SendAsync(req);
-				string value2 = await resp.Content.ReadAsStringAsync();
+				HttpResponseMessage resp2 = await http.SendAsync(req2);
+				string value2 = await resp2.Content.ReadAsStringAsync();
 				LastHttpResponse["/interconn/web/game-play-v2/start"] = value2;
-				if (!resp.IsSuccessStatusCode)
+				if (!resp2.IsSuccessStatusCode)
 				{
-					return (Ok: false, Message: $"start HTTP {(int)resp.StatusCode}: {ExtractBodyError(value2)}");
+					return (Ok: false, Message: $"start HTTP {(int)resp2.StatusCode}: {ExtractBodyError(value2)}");
 				}
-				string? startErr = ExtractBusinessError(value2);
+				string startErr = ExtractBusinessError(value2);
 				if (startErr != null)
 				{
 					LogHelper.Log("[网易会话] start 业务失败: " + startErr);
@@ -844,18 +875,18 @@ public static class NeteaseYggdrasil
 		}
 		catch (Exception ex)
 		{
-			return (Ok: false, Message: ex.GetType().Name + ": " + ex.Message);
+			Exception ex2 = ex;
+			return (Ok: false, Message: ex2.GetType().Name + ": " + ex2.Message);
 		}
 	}
 
-	/// <summary>非 2xx 响应体的精简展示：截断避免日志被整段 JSON 淹没。</summary>
 	private static string ExtractBodyError(string? body)
 	{
 		if (string.IsNullOrWhiteSpace(body))
 		{
 			return "<空响应体>";
 		}
-		string? bizErr = ExtractBusinessError(body);
+		string bizErr = ExtractBusinessError(body);
 		if (bizErr != null)
 		{
 			return bizErr;
@@ -864,10 +895,6 @@ public static class NeteaseYggdrasil
 		return (text.Length > 200) ? (text.Substring(0, 200) + "…") : text;
 	}
 
-	/// <summary>
-	/// 解析网易 HTTP 200 响应体中的业务错误（{"code":!=0,"message"/"msg":...}）。
-	/// 无 code 字段或 code==0 视为成功返回 null；body 不是 JSON 时也返回 null（保持旧行为）。
-	/// </summary>
 	private static string? ExtractBusinessError(string? body)
 	{
 		if (string.IsNullOrWhiteSpace(body))
@@ -883,13 +910,14 @@ public static class NeteaseYggdrasil
 			}
 			JsonElement root = doc.RootElement;
 			int code = 0;
-			if (root.TryGetProperty("code", out JsonElement codeEl))
+			if (root.TryGetProperty("code", out var codeEl))
 			{
-				if (codeEl.ValueKind == JsonValueKind.Number && codeEl.TryGetInt32(out int ci))
+				int cs;
+				if (codeEl.ValueKind == JsonValueKind.Number && codeEl.TryGetInt32(out var ci))
 				{
 					code = ci;
 				}
-				else if (codeEl.ValueKind == JsonValueKind.String && int.TryParse(codeEl.GetString(), out int cs))
+				else if (codeEl.ValueKind == JsonValueKind.String && int.TryParse(codeEl.GetString(), out cs))
 				{
 					code = cs;
 				}
@@ -898,11 +926,12 @@ public static class NeteaseYggdrasil
 			{
 				return null;
 			}
-			foreach (string name in new[] { "message", "msg", "status", "error" })
+			string[] array = new string[4] { "message", "msg", "status", "error" };
+			foreach (string name in array)
 			{
-				if (root.TryGetProperty(name, out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String)
+				if (root.TryGetProperty(name, out var msgEl) && msgEl.ValueKind == JsonValueKind.String)
 				{
-					string? msg = msgEl.GetString();
+					string msg = msgEl.GetString();
 					if (!string.IsNullOrWhiteSpace(msg))
 					{
 						return msg + " (code=" + code + ")";
@@ -929,10 +958,12 @@ public static class NeteaseYggdrasil
 
 	public static async Task<(bool Ok, string? ModsJson, string Message)> FetchGameModsAsync(string entityId, string entityToken, int mcVersionId = 1012002, int gameType = 2)
 	{
-		_ = 3;
 		try
 		{
-			using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false })
+			using HttpClient http = new HttpClient(new HttpClientHandler
+			{
+				UseProxy = false
+			})
 			{
 				BaseAddress = new Uri("https://x19apigatewayobt.nie.netease.com"),
 				Timeout = TimeSpan.FromSeconds(15.0)
@@ -963,9 +994,9 @@ public static class NeteaseYggdrasil
 				return (Ok: true, ModsJson: null, Message: "mod-list 无 iid_list: " + text2);
 			}
 			List<ulong> list = new List<ulong>();
-			foreach (JsonElement item3 in value2.EnumerateArray())
+			foreach (JsonElement item7 in value2.EnumerateArray())
 			{
-				list.Add(item3.GetUInt64());
+				list.Add(item7.GetUInt64());
 			}
 			string text3 = "{\"item_id_list\":" + JsonSerializer.Serialize(list) + "}";
 			using HttpRequestMessage req2 = new HttpRequestMessage(HttpMethod.Post, "/user-item-download-v2/get-list");
@@ -996,9 +1027,9 @@ public static class NeteaseYggdrasil
 				{
 					continue;
 				}
-				foreach (JsonElement item6 in value5.EnumerateArray())
+				foreach (JsonElement item8 in value5.EnumerateArray())
 				{
-					string text5 = (item6.TryGetProperty("jar_md5", out var value6) ? (value6.GetString() ?? "") : "");
+					string text5 = (item8.TryGetProperty("jar_md5", out var value6) ? (value6.GetString() ?? "") : "");
 					string value7 = $"{value4}@{@int}@0.jar";
 					list2.Add(new Dictionary<string, string>
 					{
@@ -1012,15 +1043,17 @@ public static class NeteaseYggdrasil
 					num++;
 					value6 = default;
 					value6 = default;
+					value6 = default;
 				}
 				value5 = default;
 			}
-			string item = "{\"mods\":" + JsonSerializer.Serialize(list2) + "}";
-			return (Ok: true, ModsJson: item, Message: $"拉起 {num} 个 mod");
+			string item6 = "{\"mods\":" + JsonSerializer.Serialize(list2) + "}";
+			return (Ok: true, ModsJson: item6, Message: $"拉起 {num} 个 mod");
 		}
 		catch (Exception ex)
 		{
-			return (Ok: false, ModsJson: null, Message: ex.GetType().Name + ": " + ex.Message);
+			Exception ex2 = ex;
+			return (Ok: false, ModsJson: null, Message: ex2.GetType().Name + ": " + ex2.Message);
 		}
 	}
 
@@ -1062,7 +1095,10 @@ public static class NeteaseYggdrasil
 		{
 			return (address, port.Value);
 		}
-		using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false })
+		using HttpClient http = new HttpClient(new HttpClientHandler
+		{
+			UseProxy = false
+		})
 		{
 			Timeout = TimeSpan.FromSeconds(10.0)
 		};
@@ -1072,7 +1108,7 @@ public static class NeteaseYggdrasil
 			throw new InvalidOperationException("empty authserver.list");
 		}
 		JsonElement jsonElement = array[Rng.Next(array.Length)];
-		string? item = jsonElement.GetProperty("IP").GetString() ?? "45.253.165.190";
+		string item = jsonElement.GetProperty("IP").GetString() ?? "45.253.165.190";
 		int @int = jsonElement.GetProperty("Port").GetInt32();
 		return (item, @int);
 	}

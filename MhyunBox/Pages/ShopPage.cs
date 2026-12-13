@@ -1,7 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MhyunBox.Services;
@@ -16,7 +15,7 @@ using Windows.UI;
 
 namespace MhyunBox.Pages;
 
-public sealed class ShopPage : Page
+public sealed partial class ShopPage : Page
 {
 	private sealed class CategoryRow
 	{
@@ -92,16 +91,11 @@ public sealed class ShopPage : Page
 		}
 	}
 
-	/// <summary>
-	/// 商城列表底色：透明深色下不用 ListSurface 的不透明纯深灰（在浅色壁纸上是一块死黑，
-	/// 与半透明内容卡片风格脱节），改用半透明深色让壁纸微微透出；
-	/// 黑底深色给实黑；浅色主题维持不透明白。
-	/// </summary>
 	private static Brush ListBackground()
 	{
 		if (ThemeHelper.IsDark)
 		{
-			return new SolidColorBrush(ThemeHelper.IsBlack ? Color.FromArgb(255, 10, 10, 10) : Color.FromArgb(140, 22, 22, 22));
+			return new SolidColorBrush(ThemeHelper.IsBlack ? Color.FromArgb(byte.MaxValue, 10, 10, 10) : Color.FromArgb(140, 22, 22, 22));
 		}
 		return ThemeHelper.ListSurface();
 	}
@@ -116,7 +110,6 @@ public sealed class ShopPage : Page
 
 	private void OnLoaded(object sender, RoutedEventArgs e)
 	{
-		// 主题切换后页面重建前 Loaded 仍可能先走到：按当前主题重刷列表底色，避免旧快照
 		Brush listBg = ListBackground();
 		if (_accountList != null)
 		{
@@ -141,14 +134,15 @@ public sealed class ShopPage : Page
 		if (SelectedAccount() == null)
 		{
 			SetStatus("请先在「账号绑定」页添加并登录账号", isError: false);
-			return;
 		}
-		if (_serverBox.Items.Count == 0)
+		else if (_serverBox.Items.Count == 0)
 		{
 			SetStatus("没有可用的服务器预设（缺少 GameId），商城商品列表无法加载", isError: true);
-			return;
 		}
-		RefreshCategoriesAsync();
+		else
+		{
+			RefreshCategoriesAsync();
+		}
 	}
 
 	private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -173,42 +167,42 @@ public sealed class ShopPage : Page
 		List<AccountOption> list = new List<AccountOption>();
 		foreach (AccountStore.LocalAccount account in AccountStore.All)
 		{
-			if (string.IsNullOrWhiteSpace(account.EntityId) || string.IsNullOrWhiteSpace(account.Token))
+			if (!string.IsNullOrWhiteSpace(account.EntityId) && !string.IsNullOrWhiteSpace(account.Token))
 			{
-				continue;
+				list.Add(new AccountOption
+				{
+					Label = makeAccountLabel(account),
+					Account = account
+				});
 			}
-			list.Add(new AccountOption
-			{
-				Label = makeAccountLabel(account),
-				Account = account
-			});
 		}
 		_accountList.ItemsSource = list;
 		_loading = false;
-		if (list.Count > 0 && _accountList.SelectedIndex < 0)
+		if (list.Count <= 0 || _accountList.SelectedIndex >= 0)
 		{
-			AccountStore.LocalAccount current = AccountStore.Current;
-			int index = 0;
-			if (current != null)
+			return;
+		}
+		AccountStore.LocalAccount current = AccountStore.Current;
+		int index = 0;
+		if (current != null)
+		{
+			for (int i = 0; i < list.Count; i++)
 			{
-				for (int i = 0; i < list.Count; i++)
+				if (list[i].Account == current)
 				{
-					if (ReferenceEquals(list[i].Account, current))
-					{
-						index = i;
-						break;
-					}
+					index = i;
+					break;
 				}
 			}
-			_loading = true;
-			_accountList.SelectedIndex = index;
-			_loading = false;
 		}
+		_loading = true;
+		_accountList.SelectedIndex = index;
+		_loading = false;
 	}
 
 	private static string makeAccountLabel(AccountStore.LocalAccount account)
 	{
-		string text = string.IsNullOrWhiteSpace(account.Nickname) ? (account.Account ?? "") : account.Nickname;
+		string text = (string.IsNullOrWhiteSpace(account.Nickname) ? (account.Account ?? "") : account.Nickname);
 		return text + "（" + account.Channel + "）";
 	}
 
@@ -218,30 +212,29 @@ public sealed class ShopPage : Page
 		_serverBox.Items.Clear();
 		foreach (ServerPreset preset in ServerPresets.All)
 		{
-			if (preset.IsPending || preset.GameId <= 0)
+			if (!preset.IsPending && preset.GameId > 0)
 			{
-				continue;
-			}
-			_serverBox.Items.Add(new ComboBoxItem
-			{
-				Content = preset.Name,
-				Tag = new ServerOption
+				_serverBox.Items.Add(new ComboBoxItem
 				{
-					Id = preset.GameId.ToString(),
-					Name = preset.Name
-				}
-			});
+					Content = preset.Name,
+					Tag = new ServerOption
+					{
+						Id = preset.GameId.ToString(),
+						Name = preset.Name
+					}
+				});
+			}
 		}
 		_loading = false;
 	}
 
 	private AccountStore.LocalAccount SelectedAccount()
 	{
-		if (_accountList.SelectedItem is AccountOption option)
+		if (!(_accountList.SelectedItem is AccountOption { Account: var account }))
 		{
-			return option.Account;
+			return null;
 		}
-		return null;
+		return account;
 	}
 
 	private ServerOption SelectedServer()
@@ -255,11 +248,7 @@ public sealed class ShopPage : Page
 
 	private void AccountList_SelectionChanged(object sender, SelectionChangedEventArgs e)
 	{
-		if (_loading)
-		{
-			return;
-		}
-		if (SelectedAccount() != null)
+		if (!_loading && SelectedAccount() != null)
 		{
 			RefreshCategoriesAsync();
 		}
@@ -307,43 +296,44 @@ public sealed class ShopPage : Page
 				return;
 			}
 			await RefreshCurrencyAsync(account, token);
-			if (token.IsCancellationRequested)
+			if (!token.IsCancellationRequested)
 			{
-				return;
-			}
-			List<CategoryRow> rows = new List<CategoryRow>();
-			foreach (ShopCategory category in categories)
-			{
-				rows.Add(new CategoryRow
+				List<CategoryRow> rows = new List<CategoryRow>();
+				ShopCategory[] array = categories;
+				foreach (ShopCategory category in array)
 				{
-					Display = string.IsNullOrWhiteSpace(category.Name) ? "未命名分类" : category.Name,
-					Source = category
-				});
-			}
-			_categoryList.ItemsSource = rows;
-			if (rows.Count > 0)
-			{
-				_categoryList.SelectedIndex = 0;
-			}
-			else
-			{
-				SetStatus("该服务器暂无可用商品分类", isError: false);
+					rows.Add(new CategoryRow
+					{
+						Display = (string.IsNullOrWhiteSpace(category.Name) ? "未命名分类" : category.Name),
+						Source = category
+					});
+				}
+				_categoryList.ItemsSource = rows;
+				if (rows.Count > 0)
+				{
+					_categoryList.SelectedIndex = 0;
+				}
+				else
+				{
+					SetStatus("该服务器暂无可用商品分类", isError: false);
+				}
 			}
 		}
 		catch (OperationCanceledException)
 		{
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			if (ElsewhereLoginNotice.IsElsewhereMessage(ex.Message))
+			Exception ex3 = ex2;
+			if (ElsewhereLoginNotice.IsElsewhereMessage(ex3.Message))
 			{
 				SetStatus("账号疑似在别处登录，商城拒绝返回数据——请到「账号绑定」页重新登录该账号后再试", isError: true);
 			}
 			else
 			{
-				SetStatus("加载商店失败：" + ex.Message, isError: true);
+				SetStatus("加载商店失败：" + ex3.Message, isError: true);
 			}
-			LogHelper.DebugError(ex, "[商城] 加载商店失败（刷新链路，仅调试模式写日志）");
+			LogHelper.DebugError(ex3, "[商城] 加载商店失败（刷新链路，仅调试模式写日志）");
 		}
 		finally
 		{
@@ -357,7 +347,7 @@ public sealed class ShopPage : Page
 		try
 		{
 			ShopCategory[] categories = await NeteaseShopService.GetCategoriesAsync(account.EntityId, account.Token, serverId, token);
-			if (categories.Length > 0)
+			if (categories.Length != 0)
 			{
 				return categories;
 			}
@@ -367,16 +357,17 @@ public sealed class ShopPage : Page
 		{
 			throw;
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			firstError = ex;
-			LogHelper.DebugError(ex, "[商城] 加载分类失败，尝试跟随自动登录机制明文重取 token（刷新链路，仅调试模式写日志）");
+			Exception ex3 = ex2;
+			firstError = ex3;
+			LogHelper.DebugError(ex3, "[商城] 加载分类失败，尝试跟随自动登录机制明文重取 token（刷新链路，仅调试模式写日志）");
 		}
 		if (token.IsCancellationRequested)
 		{
 			return Array.Empty<ShopCategory>();
 		}
-		if (!await TryReloginAsync(account, token))
+		if (!(await TryReloginAsync(account, token)))
 		{
 			if (firstError != null)
 			{
@@ -390,8 +381,7 @@ public sealed class ShopPage : Page
 	private async Task<bool> TryReloginAsync(AccountStore.LocalAccount account, CancellationToken token)
 	{
 		SetStatus("登录状态可能已失效，正在自动明文重登并刷新 token…", isError: false);
-		bool ok = await AccountAutoLoginService.ReloginAsync(account, token);
-		if (!ok)
+		if (!(await AccountAutoLoginService.ReloginAsync(account, token)))
 		{
 			LogHelper.Log("[商城] 自动重新登录失败（可能未保存密码）：" + account.Channel + " " + AccountStore.Mask(account.Account));
 			return false;
@@ -414,7 +404,7 @@ public sealed class ShopPage : Page
 				{
 					account.Nickname = latest.Nickname;
 				}
-				return;
+				break;
 			}
 		}
 	}
@@ -431,11 +421,12 @@ public sealed class ShopPage : Page
 		}
 		catch (Exception ex)
 		{
+			Exception ex2 = ex;
 			if (!token.IsCancellationRequested)
 			{
 				_currencyText.Text = "货币读取失败";
 			}
-			LogHelper.DebugError(ex, "[商城] 读取货币失败（刷新链路，仅调试模式写日志）");
+			LogHelper.DebugError(ex2, "[商城] 读取货币失败（刷新链路，仅调试模式写日志）");
 		}
 	}
 
@@ -447,12 +438,24 @@ public sealed class ShopPage : Page
 		}
 		AccountStore.LocalAccount account = SelectedAccount();
 		ServerOption server = SelectedServer();
-		if (account == null || server == null || !(_categoryList.SelectedItem is CategoryRow row))
+		CategoryRow row = default;
+		int num;
+		if (account != null && server != null)
+		{
+			object selectedItem = _categoryList.SelectedItem;
+			row = selectedItem as CategoryRow;
+			num = ((row == null) ? 1 : 0);
+		}
+		else
+		{
+			num = 1;
+		}
+		if (num != 0)
 		{
 			return;
 		}
 		_itemList.ItemsSource = null;
-		CancellationToken token = (_cts != null) ? _cts.Token : CancellationToken.None;
+		CancellationToken token = ((_cts != null) ? _cts.Token : CancellationToken.None);
 		SetStatus("正在加载商品…", isError: false);
 		try
 		{
@@ -467,33 +470,34 @@ public sealed class ShopPage : Page
 				return;
 			}
 			List<ItemRow> rows = new List<ItemRow>();
-			foreach (ShopItem item in page.Items)
+			ShopItem[] items = page.Items;
+			foreach (ShopItem item in items)
 			{
 				rows.Add(new ItemRow
 				{
-					Name = string.IsNullOrWhiteSpace(item.Name) ? "未命名商品" : item.Name,
+					Name = (string.IsNullOrWhiteSpace(item.Name) ? "未命名商品" : item.Name),
 					Summary = item.Summary,
 					Price = FormatPrice(item.FinalDiamonds, item.FinalPoints),
 					Source = item
 				});
 			}
 			_itemList.ItemsSource = rows;
-			SetStatus(((page.Total > 0) ? $"共 {page.Total} 个商品" : "该分类下暂无商品（服务器未返回商品，响应已记入日志）"), isError: false);
+			SetStatus((page.Total > 0) ? $"共 {page.Total} 个商品" : "该分类下暂无商品（服务器未返回商品，响应已记入日志）", isError: false);
 		}
 		catch (OperationCanceledException)
 		{
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			if (ElsewhereLoginNotice.IsElsewhereMessage(ex.Message))
+			if (ElsewhereLoginNotice.IsElsewhereMessage(ex2.Message))
 			{
 				SetStatus("账号疑似在别处登录，商城拒绝返回商品——请到「账号绑定」页重新登录该账号后再试", isError: true);
 			}
 			else
 			{
-				SetStatus("加载商品失败：" + ex.Message, isError: true);
+				SetStatus("加载商品失败：" + ex2.Message, isError: true);
 			}
-			LogHelper.DebugError(ex, "[商城] 加载商品失败（刷新链路，仅调试模式写日志）");
+			LogHelper.DebugError(ex2, "[商城] 加载商品失败（刷新链路，仅调试模式写日志）");
 		}
 	}
 
@@ -503,7 +507,7 @@ public sealed class ShopPage : Page
 		try
 		{
 			ShopPageResult page = await NeteaseShopService.GetItemsAsync(account.EntityId, account.Token, serverId, categoryId, 0, 100, token);
-			if (page.Items.Length > 0)
+			if (page.Items.Length != 0)
 			{
 				return page;
 			}
@@ -513,16 +517,17 @@ public sealed class ShopPage : Page
 		{
 			throw;
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			firstError = ex;
-			LogHelper.DebugError(ex, "[商城] 加载商品失败，尝试跟随自动登录机制明文重取 token（刷新链路，仅调试模式写日志）");
+			Exception ex3 = ex2;
+			firstError = ex3;
+			LogHelper.DebugError(ex3, "[商城] 加载商品失败，尝试跟随自动登录机制明文重取 token（刷新链路，仅调试模式写日志）");
 		}
 		if (token.IsCancellationRequested)
 		{
 			return new ShopPageResult();
 		}
-		if (!await TryReloginAsync(account, token))
+		if (!(await TryReloginAsync(account, token)))
 		{
 			if (firstError != null)
 			{
@@ -556,7 +561,7 @@ public sealed class ShopPage : Page
 		if (element is ListViewItem listViewItem && listViewItem.Content is ItemRow row)
 		{
 			_itemList.SelectedItem = row;
-			_ = BuyItemAsync(row);
+			BuyItemAsync(row);
 		}
 	}
 
@@ -569,15 +574,13 @@ public sealed class ShopPage : Page
 		}
 		ShopItem item = row.Source;
 		string priceText = FormatPrice(item.FinalDiamonds, item.FinalPoints);
-		ContentDialogResult confirm = await DialogGate.ShowAsync(new ContentDialog
-		{
-			Title = "确认购买",
-			Content = "商品：" + row.Name + "\n价格：" + priceText + "\n\n购买后道具将发放到当前账号，是否继续？",
-			PrimaryButtonText = "确认购买",
-			CloseButtonText = "取消",
-			XamlRoot = XamlRoot
-		});
-		if (confirm != ContentDialogResult.Primary)
+		ContentDialog contentDialog = new ContentDialog();
+		contentDialog.Title = "确认购买";
+		contentDialog.Content = "商品：" + row.Name + "\n价格：" + priceText + "\n\n购买后道具将发放到当前账号，是否继续？";
+		contentDialog.PrimaryButtonText = "确认购买";
+		contentDialog.CloseButtonText = "取消";
+		contentDialog.XamlRoot = XamlRoot;
+		if (await DialogGate.ShowAsync(contentDialog) != ContentDialogResult.Primary)
 		{
 			return;
 		}
@@ -585,7 +588,7 @@ public sealed class ShopPage : Page
 		try
 		{
 			ShopPurchaseResult result = await NeteaseShopService.PurchaseAsync(account.EntityId, account.Token, item.Id, item.FinalDiamonds, item.FinalPoints);
-			SetStatus(result.Message, isError: !result.Success);
+			SetStatus(result.Message, !result.Success);
 			MainWindow.Instance?.ShowToast(result.Message, result.Success);
 			await RefreshCurrencyAsync(account, CancellationToken.None);
 		}
@@ -620,7 +623,7 @@ public sealed class ShopPage : Page
 		await DialogGate.ShowAsync(new ContentDialog
 		{
 			Title = "网易钻石充值说明",
-			Content = RechargeNotice,
+			Content = "1. 选择充值将打开网易官方充值页面，充值、登录和支付都在网页中完成。\n2. 充值必须选择 Android 或者 PC，iOS 和安卓 PC 不互通。\n3. 安卓每日前三次充值有 9 折优惠，PC 平台没有优惠；如需 9 折充值，需先用手机下载 Android 我的世界客户端登录一次账号。\n4. 安卓端充值的钻石 PC 端也可以用，赠送的绑定钻石只有安卓可以用。\n5. 充值前请确认登录账号、平台、商品金额和到账角色，避免充错账号。\n6. 本程序只是打开充值页面，不对充值过程中的任何环节负责，如有问题请联系网易客服。",
 			CloseButtonText = "知道了",
 			XamlRoot = XamlRoot
 		});
@@ -628,29 +631,25 @@ public sealed class ShopPage : Page
 
 	private async Task PromptRechargeAsync(string message)
 	{
-		ContentDialogResult result = await DialogGate.ShowAsync(new ContentDialog
+		if (await DialogGate.ShowAsync(new ContentDialog
 		{
 			Title = "网易钻石充值",
 			Content = message,
 			PrimaryButtonText = "打开充值页面",
 			CloseButtonText = "取消",
 			XamlRoot = XamlRoot
-		});
-		if (result != ContentDialogResult.Primary)
+		}) == ContentDialogResult.Primary)
 		{
-			return;
-		}
-		if (OpenRechargePage())
-		{
-			SetStatus("已打开网易官方充值页，充值后在网页内完成支付。", isError: false);
-			MainWindow.Instance?.ShowToast("已打开网易官方充值页");
-		}
-		else
-		{
+			if (OpenRechargePage())
+			{
+				SetStatus("已打开网易官方充值页，充值后在网页内完成支付。", isError: false);
+				MainWindow.Instance?.ShowToast("已打开网易官方充值页");
+				return;
+			}
 			await DialogGate.ShowAsync(new ContentDialog
 			{
 				Title = "无法自动打开浏览器",
-				Content = "请手动复制以下地址到浏览器打开：\n\n" + RechargeUrl,
+				Content = "请手动复制以下地址到浏览器打开：\n\nhttps://pay.ds.163.com/activity/x19?channel=yydc_cps10.czzx&guideAlipay=1&hitCrowd=1&setId=68c008ae51590a7a056065cb&wvFullScreen=true&wvStatusBarStyle=white",
 				CloseButtonText = "知道了",
 				XamlRoot = XamlRoot
 			});
@@ -661,7 +660,7 @@ public sealed class ShopPage : Page
 	{
 		try
 		{
-			Process.Start(new ProcessStartInfo(RechargeUrl)
+			Process.Start(new ProcessStartInfo("https://pay.ds.163.com/activity/x19?channel=yydc_cps10.czzx&guideAlipay=1&hitCrowd=1&setId=68c008ae51590a7a056065cb&wvFullScreen=true&wvStatusBarStyle=white")
 			{
 				UseShellExecute = true
 			});
@@ -677,9 +676,7 @@ public sealed class ShopPage : Page
 	private void SetStatus(string message, bool isError)
 	{
 		_statusText.Text = message;
-		_statusText.Foreground = isError
-			? new SolidColorBrush(Color.FromArgb(255, 232, 106, 106))
-			: new SolidColorBrush(Color.FromArgb(204, 128, 128, 128));
+		_statusText.Foreground = (isError ? new SolidColorBrush(Color.FromArgb(byte.MaxValue, 232, 106, 106)) : new SolidColorBrush(Color.FromArgb(204, 128, 128, 128)));
 	}
 
 	private FrameworkElement BuildUi()
@@ -691,11 +688,22 @@ public sealed class ShopPage : Page
 			MaxWidth = 1180.0,
 			HorizontalAlignment = HorizontalAlignment.Stretch
 		};
-		root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0.0, GridUnitType.Auto) });
-		root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0.0, GridUnitType.Auto) });
-		root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.0, GridUnitType.Star) });
-		root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0.0, GridUnitType.Auto) });
-
+		root.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(0.0, GridUnitType.Auto)
+		});
+		root.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(0.0, GridUnitType.Auto)
+		});
+		root.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(1.0, GridUnitType.Star)
+		});
+		root.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(0.0, GridUnitType.Auto)
+		});
 		TextBlock title = new TextBlock
 		{
 			Text = "商城 / 角色充值",
@@ -704,7 +712,6 @@ public sealed class ShopPage : Page
 		};
 		Grid.SetRow(title, 0);
 		root.Children.Add(title);
-
 		StackPanel topRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -733,7 +740,6 @@ public sealed class ShopPage : Page
 		_accountList.SelectionChanged += AccountList_SelectionChanged;
 		accountCol.Children.Add(_accountList);
 		topRow.Children.Add(accountCol);
-
 		StackPanel actionCol = new StackPanel
 		{
 			Orientation = Orientation.Vertical,
@@ -780,18 +786,35 @@ public sealed class ShopPage : Page
 		topRow.Children.Add(actionCol);
 		Grid.SetRow(topRow, 1);
 		root.Children.Add(topRow);
-
 		Grid body = new Grid
 		{
 			ColumnSpacing = 16.0
 		};
-		body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220.0) });
-		body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
-
-		Grid categoryPanel = new Grid { RowSpacing = 4.0 };
-		categoryPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0.0, GridUnitType.Auto) });
-		categoryPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.0, GridUnitType.Star) });
-		categoryPanel.Children.Add(new TextBlock { Text = "分类", FontWeight = FontWeights.SemiBold });
+		body.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = new GridLength(220.0)
+		});
+		body.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = new GridLength(1.0, GridUnitType.Star)
+		});
+		Grid categoryPanel = new Grid
+		{
+			RowSpacing = 4.0
+		};
+		categoryPanel.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(0.0, GridUnitType.Auto)
+		});
+		categoryPanel.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(1.0, GridUnitType.Star)
+		});
+		categoryPanel.Children.Add(new TextBlock
+		{
+			Text = "分类",
+			FontWeight = FontWeights.SemiBold
+		});
 		_categoryList = new ListView
 		{
 			SelectionMode = ListViewSelectionMode.Single,
@@ -804,11 +827,23 @@ public sealed class ShopPage : Page
 		categoryPanel.Children.Add(categoryBorder);
 		Grid.SetColumn(categoryPanel, 0);
 		body.Children.Add(categoryPanel);
-
-		Grid itemPanel = new Grid { RowSpacing = 4.0 };
-		itemPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0.0, GridUnitType.Auto) });
-		itemPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.0, GridUnitType.Star) });
-		itemPanel.Children.Add(new TextBlock { Text = "商品（双击卡片或标签直接购买）", FontWeight = FontWeights.SemiBold });
+		Grid itemPanel = new Grid
+		{
+			RowSpacing = 4.0
+		};
+		itemPanel.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(0.0, GridUnitType.Auto)
+		});
+		itemPanel.RowDefinitions.Add(new RowDefinition
+		{
+			Height = new GridLength(1.0, GridUnitType.Star)
+		});
+		itemPanel.Children.Add(new TextBlock
+		{
+			Text = "商品（双击卡片或标签直接购买）",
+			FontWeight = FontWeights.SemiBold
+		});
 		_itemList = new ListView
 		{
 			SelectionMode = ListViewSelectionMode.Single,
@@ -821,14 +856,25 @@ public sealed class ShopPage : Page
 		itemPanel.Children.Add(itemBorder);
 		Grid.SetColumn(itemPanel, 1);
 		body.Children.Add(itemPanel);
-
 		Grid.SetRow(body, 2);
 		root.Children.Add(body);
-
-		StackPanel footer = new StackPanel { Spacing = 4.0 };
-		_currencyText = new TextBlock { Text = "货币：未读取", FontSize = 13.0, Opacity = 0.9 };
+		StackPanel footer = new StackPanel
+		{
+			Spacing = 4.0
+		};
+		_currencyText = new TextBlock
+		{
+			Text = "货币：未读取",
+			FontSize = 13.0,
+			Opacity = 0.9
+		};
 		footer.Children.Add(_currencyText);
-		_statusText = new TextBlock { Text = "", FontSize = 13.0, TextWrapping = TextWrapping.Wrap };
+		_statusText = new TextBlock
+		{
+			Text = "",
+			FontSize = 13.0,
+			TextWrapping = TextWrapping.Wrap
+		};
 		footer.Children.Add(_statusText);
 		TextBlock noteText = new TextBlock
 		{
@@ -840,7 +886,6 @@ public sealed class ShopPage : Page
 		footer.Children.Add(noteText);
 		Grid.SetRow(footer, 3);
 		root.Children.Add(footer);
-
 		return root;
 	}
 

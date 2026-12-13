@@ -4,17 +4,6 @@ using System.Threading.Tasks;
 
 namespace MhyunBox.Services;
 
-/// <summary>
-/// 游戏内进入会话失败时的自动兜底（2026-11-07 修复）。
-///
-/// 旧实现「每次失败都触发重登 + 90 秒后再一次 + 先清零重试计数」，无任何全局限流，
-/// 是登录风暴主因之一。现在恢复 v3.8.0 的保守策略：
-///   1) 风控冷静期内一律跳过（RiskNotice 全局闸门）；
-///   2) 风控文案不进入计数，直接登记冷静期；
-///   3) 2 分钟窗口内累计 3 次失败才触发一次兜底；
-///   4) 触发后 10 分钟冷却，期间不再重复安排；每轮只发一次请求，取消 90 秒二次重拉。
-/// 会话失效类问题由进服链路按需处理，本兜底只负责低频保底。
-/// </summary>
 public static class AccountInvalidationDetector
 {
 	public sealed class Info
@@ -40,7 +29,6 @@ public static class AccountInvalidationDetector
 
 	private static readonly Dictionary<string, DateTime> LastAttempt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
-	/// <summary>上报一次「游戏内进入会话失败」，按低频策略安排自动兜底。</summary>
 	public static void ReportInGameSessionFailure(string channel, string account, string nickname, string reason = "")
 	{
 		string ch = channel ?? "";
@@ -50,8 +38,11 @@ public static class AccountInvalidationDetector
 		{
 			return;
 		}
-		// 2026-12-11 用户定版：登录/代理不加任何锁与限制——官方启动器在线不再跳过兜底重登。
-		// 风控文案本身不是会话失效，不应触发任何重登。
+		if (GameProcessDetector.IsOfficialLauncherRunning())
+		{
+			LogHelper.Log("[账号检测] 检测到官方启动器正在运行，跳过自动兜底重登以避免顶号：" + nick + "/" + acc);
+			return;
+		}
 		if (!string.IsNullOrWhiteSpace(reason) && NeteaseLogin.IsRiskControlText(reason))
 		{
 			AccountAutoLoginService.ReportRiskControl(ch, acc, reason);
@@ -61,7 +52,7 @@ public static class AccountInvalidationDetector
 		DateTime utcNow = DateTime.UtcNow;
 		lock (Sync)
 		{
-			if (LastAttempt.TryGetValue(key, out DateTime last) && utcNow - last < Cooldown)
+			if (LastAttempt.TryGetValue(key, out var last) && utcNow - last < Cooldown)
 			{
 				return;
 			}
@@ -70,7 +61,7 @@ public static class AccountInvalidationDetector
 				Failures[key] = (1, utcNow);
 				return;
 			}
-			if (f.Item1 + 1 < Threshold)
+			if (f.Item1 + 1 < 3)
 			{
 				Failures[key] = (f.Item1 + 1, f.Item2);
 				return;
@@ -78,13 +69,13 @@ public static class AccountInvalidationDetector
 			Failures.Remove(key);
 			LastAttempt[key] = utcNow;
 		}
-		LogHelper.Log($"[账号检测] 账号「{nick}」2 分钟内累计 {Threshold} 次进服会话失败，安排一次低频自动兜底重登（{Cooldown.TotalMinutes:F0} 分钟内不重复）{(string.IsNullOrWhiteSpace(reason) ? "" : ("（" + reason + "）"))}");
-		_ = TryAutoReloginAsync(new Info
+		LogHelper.Log($"[账号检测] 账号「{nick}」2 分钟内累计 {3} 次进服会话失败，安排一次低频自动兜底重登（{Cooldown.TotalMinutes:F0} 分钟内不重复）{(string.IsNullOrWhiteSpace(reason) ? "" : ("（" + reason + "）"))}");
+		TryAutoReloginAsync(new Info
 		{
 			Channel = ch,
 			Account = acc,
-			Nickname = string.IsNullOrWhiteSpace(nick) ? acc : nick,
-			Reason = reason ?? ""
+			Nickname = (string.IsNullOrWhiteSpace(nick) ? acc : nick),
+			Reason = (reason ?? "")
 		});
 	}
 
@@ -92,14 +83,12 @@ public static class AccountInvalidationDetector
 	{
 		try
 		{
-			bool ok = await AccountAutoLoginService.EnsureLoginForAsync(info.Channel, info.Account).ConfigureAwait(continueOnCapturedContext: false);
-			LogHelper.Log(ok
-				? "[账号检测] 账号「" + info.Nickname + "」自动兜底重登成功（不重启代理，下次进入会话使用新 token）"
-				: "[账号检测] 账号「" + info.Nickname + "」自动兜底重登未成功（本地记录保留，进服时会按需重新拉取）");
+			LogHelper.Log((await AccountAutoLoginService.EnsureLoginForAsync(info.Channel, info.Account).ConfigureAwait(continueOnCapturedContext: false)) ? ("[账号检测] 账号「" + info.Nickname + "」自动兜底重登成功（不重启代理，下次进入会话使用新 token）") : ("[账号检测] 账号「" + info.Nickname + "」自动兜底重登未成功（本地记录保留，进服时会按需重新拉取）"));
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "[账号检测] 自动兜底重登异常");
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "[账号检测] 自动兜底重登异常");
 		}
 	}
 }

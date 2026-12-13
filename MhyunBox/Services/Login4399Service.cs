@@ -361,7 +361,15 @@ public sealed class Login4399Service : IDisposable
 		catch (Exception ex2)
 		{
 			string text7 = ex2.Message.ToLowerInvariant();
-			string message = ((!text7.Contains("sessionid")) ? (text7.Contains("unactived") ? "账号未激活，请先使用官方启动器进入游戏一次" : ("4399 登录异常：" + ex2.Message)) : "4399 账号或密码错误");
+			string message;
+			if (text7.Contains("sessionid"))
+			{
+				message = "4399 账号或密码错误";
+			}
+			else
+			{
+				message = (text7.Contains("unactived") ? "账号未激活，请先使用官方启动器进入游戏一次" : ("4399 登录异常：" + ex2.Message));
+			}
 			return new Login4399Result
 			{
 				Success = false,
@@ -475,7 +483,15 @@ public sealed class Login4399Service : IDisposable
 		catch (Exception ex)
 		{
 			string text6 = ex.Message.ToLowerInvariant();
-			string message = ((!text6.Contains("sessionid")) ? (text6.Contains("unactived") ? "账号未激活，请先使用官方启动器进入游戏一次" : ("4399 短信登录异常：" + ex.Message)) : "4399 短信登录失败：会话异常");
+			string message;
+			if (text6.Contains("sessionid"))
+			{
+				message = "4399 短信登录失败：会话异常";
+			}
+			else
+			{
+				message = (text6.Contains("unactived") ? "账号未激活，请先使用官方启动器进入游戏一次" : ("4399 短信登录异常：" + ex.Message));
+			}
 			return new Login4399Result
 			{
 				Success = false,
@@ -694,7 +710,8 @@ public sealed class Login4399Service : IDisposable
 		string text = "";
 		string[] array = result.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
 		string[] array2 = array;
-		foreach (string text2 in array2)
+		string[] array3 = array2;
+		foreach (string text2 in array3)
 		{
 			text = text + text2.Split('=')[0] + " | ";
 		}
@@ -859,20 +876,22 @@ public sealed class Login4399Service : IDisposable
 		int num = 0;
 		byte[][] array = arrays;
 		byte[][] array2 = array;
-		foreach (byte[] array3 in array2)
+		byte[][] array3 = array2;
+		foreach (byte[] array4 in array3)
 		{
-			num += array3.Length;
+			num += array4.Length;
 		}
-		byte[] array4 = new byte[num];
+		byte[] array5 = new byte[num];
 		int num2 = 0;
 		array = arrays;
-		byte[][] array5 = array;
-		foreach (byte[] array6 in array5)
+		byte[][] array6 = array;
+		byte[][] array7 = array6;
+		foreach (byte[] array8 in array7)
 		{
-			Buffer.BlockCopy(array6, 0, array4, num2, array6.Length);
-			num2 += array6.Length;
+			Buffer.BlockCopy(array8, 0, array5, num2, array8.Length);
+			num2 += array8.Length;
 		}
-		return array4;
+		return array5;
 	}
 
 	private static string GenerateSAuth(string deviceId, string userid, string sdkUid, string sessionId, string timestamp)

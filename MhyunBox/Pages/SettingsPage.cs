@@ -23,14 +23,15 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.Win32;
 using WinRT;
 using WinRT.Interop;
+using WinRT.MhyunBoxVtableClasses;
 using Windows.Foundation;
 using Windows.Storage;
 using Windows.Storage.Pickers;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MhyunBox.Pages;
 
-public sealed partial class SettingsPage : Page
+[WinRTRuntimeClassName("Microsoft.UI.Xaml.IUIElementOverrides")]
+public sealed partial class SettingsPage : Page, IComponentConnector
 {
 	private static readonly string[] BackgroundExtensions = new string[10] { ".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4", ".mkv", ".mov", ".wmv", ".webm" };
 
@@ -59,7 +60,6 @@ public sealed partial class SettingsPage : Page
 	private Point _reorderStartPos;
 
 	private ScrollViewer? _listScrollViewer;
-
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private StackPanel SettingsRoot;
@@ -97,22 +97,17 @@ public sealed partial class SettingsPage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private ListView MusicListBox;
 
-
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private TextBlock Mp4FolderHint;
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private TextBox Mp4FolderBox;
 
-
-
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private TextBlock MusicFolderHint;
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private TextBox MusicFolderBox;
-
-
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private ComboBox PlaybackModeCombo;
@@ -171,25 +166,18 @@ public sealed partial class SettingsPage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private ComboBox ThemeCombo;
 
-
 	private TextBlock? _versionFooterText;
-
-	private KeepAlivePanel? _keepAlivePanel;
 
 	private ToggleSwitch? _settingsDebugSwitch;
 
 	private ToggleSwitch? _simpleModeSwitch;
 
-	/// <summary>简易模式收缩栏（开关 + 导航项勾选列表）。</summary>
 	private Expander? _simpleModeExpander;
 
-	/// <summary>简易模式导航项勾选框（Tag = 页面 key）。</summary>
 	private readonly List<CheckBox> _simplePageChecks = new List<CheckBox>();
 
-	/// <summary>程序化刷新勾选框时的防递归保护。</summary>
 	private bool _simplePageChecksLoading;
 
-	/// <summary>简易模式可勾选隐藏的导航项（key = MainWindow 页面 Tag；SettingsPage 为特殊项，5 秒后自动复原）。</summary>
 	private static readonly (string Key, string Label)[] SimpleModeCheckablePages = new (string, string)[9]
 	{
 		("HomePage", "首页"),
@@ -207,7 +195,6 @@ public sealed partial class SettingsPage : Page
 
 	private NumberBox? _settingsBackupDaysBox;
 
-	/// <summary>最近已知的播放模式，用于跨入口同步播放模式下拉框。</summary>
 	private string _lastKnownPlaybackMode = "";
 
 	private static string BackgroundsFolder => Path.Combine(AppContext.BaseDirectory, "Assets", "Backgrounds");
@@ -216,61 +203,28 @@ public sealed partial class SettingsPage : Page
 	{
 		_loading = true;
 		InitializeComponent();
-		// XAML 定义的下拉也强制不透明弹层（主题模式/背景/播放模式）
 		ThemeHelper.SolidComboPopup(ThemeCombo);
 		ThemeHelper.SolidComboPopup(BackgroundCombo);
 		ThemeHelper.SolidComboPopup(PlaybackModeCombo);
 		MusicService.InvalidateScanCache();
 		SettingsManager.Saved += OnSettingsSaved;
-		base.Unloaded += delegate
+		Unloaded += delegate
 		{
 			MusicService.StateChanged -= OnMusicStateChanged;
 			SettingsManager.Saved -= OnSettingsSaved;
 			MainWindow.SimpleModeHiddenChanged -= OnSimpleModeHiddenChanged;
 		};
-		base.Loaded += delegate
+		Loaded += delegate
 		{
-			// 页面是缓存复用的，Unloaded 会退订；重新进入时先退订再订阅，避免重复订阅或漏订阅。
 			SettingsManager.Saved -= OnSettingsSaved;
 			SettingsManager.Saved += OnSettingsSaved;
 			MainWindow.SimpleModeHiddenChanged -= OnSimpleModeHiddenChanged;
 			MainWindow.SimpleModeHiddenChanged += OnSimpleModeHiddenChanged;
 			SyncSimpleModeCheckboxes();
 			OnLoaded();
-			RelayoutSettings(base.ActualWidth);
-			EnsureKeepAlivePanel();
+			RelayoutSettings(ActualWidth);
 			EnsureVersionFooter();
 		};
-	}
-
-	/// <summary>
-	/// 账号登录环境卡片：紧跟主题/背景设置块（SettingsGrid）下方，只插一次。
-	/// 从账号绑定页迁来的兼容开关、代理模式、登录节点、保活与修复入口统一在这里。
-	/// </summary>
-	private void EnsureKeepAlivePanel()
-	{
-		try
-		{
-			if (_keepAlivePanel != null && SettingsRoot.Children.Contains(_keepAlivePanel))
-			{
-				LogHelper.Log("[设置页] 登录环境修复卡片已存在，跳过重复插入");
-				return;
-			}
-			if (_keepAlivePanel == null)
-			{
-				_keepAlivePanel = new KeepAlivePanel();
-			}
-			// 用户定版（2026-12-07）：卡片放到主题/背景设置块（SettingsGrid）上方。
-			int gridIndex = SettingsRoot.Children.IndexOf(SettingsGrid);
-			int insertAt = gridIndex >= 0 ? gridIndex : SettingsRoot.Children.Count;
-			SettingsRoot.Children.Insert(insertAt, _keepAlivePanel);
-			LogHelper.Force("[设置页] 登录环境修复卡片已插入 SettingsRoot（index=" + insertAt + "，SettingsGrid index=" + gridIndex + "）");
-		}
-		catch (Exception ex)
-		{
-			LogHelper.Force("[设置页] 插入登录环境修复卡片失败：" + ex.GetType().Name + " " + ex.Message);
-			LogHelper.DebugError(ex, "[设置页] 插入账号登录环境卡片失败");
-		}
 	}
 
 	private void EnsureVersionFooter()
@@ -279,7 +233,6 @@ public sealed partial class SettingsPage : Page
 		{
 			if (!(_versionFooterText != null))
 			{
-				// —— 简易模式：收缩栏（开关 + 导航项勾选列表），挂在「界面」分区「字体加粗」下方 ——
 				_simpleModeSwitch = new ToggleSwitch
 				{
 					Header = "开启简易模式",
@@ -290,8 +243,6 @@ public sealed partial class SettingsPage : Page
 				};
 				ToolTipService.SetToolTip(_simpleModeSwitch, "开启后按下方勾选隐藏左侧导航项，并自动关闭调试模式。");
 				_simpleModeSwitch.Toggled += SimpleModeSwitch_Toggled;
-
-				// 2026-11-20 收缩版二改：开关在最左，勾选项在其右侧两行四列往右排
 				Grid checksGrid = new Grid
 				{
 					ColumnSpacing = 4.0,
@@ -300,24 +251,30 @@ public sealed partial class SettingsPage : Page
 				};
 				for (int c = 0; c < 4; c++)
 				{
-					checksGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+					checksGrid.ColumnDefinitions.Add(new ColumnDefinition
+					{
+						Width = GridLength.Auto
+					});
 				}
 				for (int r = 0; r < (SimpleModeCheckablePages.Length + 3) / 4; r++)
 				{
-					checksGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+					checksGrid.RowDefinitions.Add(new RowDefinition
+					{
+						Height = GridLength.Auto
+					});
 				}
 				for (int i = 0; i < SimpleModeCheckablePages.Length; i++)
 				{
-					(string Key, string Label) item = SimpleModeCheckablePages[i];
+					(string, string) item = SimpleModeCheckablePages[i];
 					CheckBox check = new CheckBox
 					{
-						Content = item.Label,
-						Tag = item.Key,
-						IsChecked = SettingsManager.Instance.SimpleHiddenPages.Contains(item.Key),
+						Content = item.Item2,
+						Tag = item.Item1,
+						IsChecked = SettingsManager.Instance.SimpleHiddenPages.Contains(item.Item1),
 						MinWidth = 0.0,
 						Padding = new Thickness(4.0, 0.0, 4.0, 0.0)
 					};
-					ToolTipService.SetToolTip(check, item.Key == "SettingsPage" ? "勾选后简易模式隐藏设置入口，5 秒后自动复原。" : "简易模式下隐藏该导航页。");
+					ToolTipService.SetToolTip(check, (item.Item1 == "SettingsPage") ? "勾选后简易模式隐藏设置入口，5 秒后自动复原。" : "简易模式下隐藏该导航页。");
 					check.Checked += SimplePageCheck_Changed;
 					check.Unchecked += SimplePageCheck_Changed;
 					_simplePageChecks.Add(check);
@@ -325,11 +282,19 @@ public sealed partial class SettingsPage : Page
 					Grid.SetColumn(check, i % 4);
 					checksGrid.Children.Add(check);
 				}
-
-				// 横排容器：左 = 开关，右 = 两行四列勾选
-				Grid simpleRow = new Grid { ColumnSpacing = 16.0, Margin = new Thickness(4.0, 2.0, 0.0, 6.0) };
-				simpleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-				simpleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+				Grid simpleRow = new Grid
+				{
+					ColumnSpacing = 16.0,
+					Margin = new Thickness(4.0, 2.0, 0.0, 6.0)
+				};
+				simpleRow.ColumnDefinitions.Add(new ColumnDefinition
+				{
+					Width = GridLength.Auto
+				});
+				simpleRow.ColumnDefinitions.Add(new ColumnDefinition
+				{
+					Width = GridLength.Auto
+				});
 				_simpleModeSwitch.Margin = new Thickness(0.0, 0.0, 0.0, 0.0);
 				_simpleModeSwitch.VerticalAlignment = VerticalAlignment.Center;
 				Grid.SetColumn(_simpleModeSwitch, 0);
@@ -344,7 +309,7 @@ public sealed partial class SettingsPage : Page
 					HorizontalAlignment = HorizontalAlignment.Stretch,
 					Margin = new Thickness(0.0, 10.0, 0.0, 0.0)
 				};
-				Panel? boldHost = FontBoldSwitch?.Parent as Panel;
+				Panel boldHost = FontBoldSwitch?.Parent as Panel;
 				if (boldHost != null && FontBoldSwitch != null)
 				{
 					int boldIndex = boldHost.Children.IndexOf(FontBoldSwitch);
@@ -354,10 +319,6 @@ public sealed partial class SettingsPage : Page
 				{
 					SettingsRoot.Children.Add(_simpleModeExpander);
 				}
-				// 2026-11-20 底部排版定版（自上而下）：
-				// 冗余备份保留天数 → 调试模式 → 一键导出问题日志 → 当前版本（最底部）
-				// （代理流模式已移回账号绑定页；布吉岛 payload 日志区块已移除；「更新后自动清理」改为常开，不再提供开关）
-				// 「更新后自动清理」已改为常开（设置里强制 true），只保留保留天数输入框
 				_settingsBackupDaysBox = new NumberBox
 				{
 					Header = "冗余备份保留天数（超期移入回收站，0 = 永不清理）",
@@ -379,7 +340,6 @@ public sealed partial class SettingsPage : Page
 				};
 				_settingsDebugSwitch.Toggled += SettingsDebugSwitch_Toggled;
 				SettingsRoot.Children.Add(_settingsDebugSwitch);
-				// 一键导出问题日志：随调试模式启用（调试模式关 = 按钮禁用淡色）
 				_exportLogButton = new Button
 				{
 					Content = "一键导出问题日志（到桌面）",
@@ -388,19 +348,16 @@ public sealed partial class SettingsPage : Page
 					Opacity = (SettingsManager.Instance.DebugMode ? 1.0 : 0.4)
 				};
 				ToolTipService.SetToolTip(_exportLogButton, "把最近 3 天日志（含布吉岛代理 payload 日志）打包成 zip 保存到桌面，反馈问题时直接发送。需先开启调试模式。");
-			_exportLogButton.Click += ExportLog_Click;
-			SettingsRoot.Children.Add(_exportLogButton);
-			// 当前版本：最底部
-			_versionFooterText = new TextBlock
+				_exportLogButton.Click += ExportLog_Click;
+				SettingsRoot.Children.Add(_exportLogButton);
+				_versionFooterText = new TextBlock
 				{
-					Text = "当前版本 " + AppVersion.Display,
+					Text = "当前版本 v10.7.4",
 					FontSize = 12.0,
 					Opacity = 0.75,
 					Margin = new Thickness(0.0, 18.0, 0.0, 0.0)
 				};
 				SettingsRoot.Children.Add(_versionFooterText);
-				// 用户定版（2026-11-01）：设置页底部「本机锁（程序账号）」区块移除，
-				// 本机锁机制（程序账号/解锁弹窗/验证通道）已整体移除，启动不再要求解锁
 				AppVersion.ApplyTo(SettingsRoot);
 			}
 		}
@@ -410,22 +367,18 @@ public sealed partial class SettingsPage : Page
 		}
 	}
 
-	/// <summary>统一的代理模式写入口（设置页 / 首页 / 代理启动 / 快速启动 / 账号绑定共用）。</summary>
 	internal static void ApplyProxyMode(string mode)
 	{
 		try
 		{
 			AppSettings instance = SettingsManager.Instance;
-			if (string.Equals(instance.ProxyMode, mode, StringComparison.OrdinalIgnoreCase))
+			if (!string.Equals(instance.ProxyMode, mode, StringComparison.OrdinalIgnoreCase))
 			{
-				return;
+				instance.ProxyMode = mode;
+				SettingsManager.Save(instance);
+				LogHelper.Log("[代理模式] 切换为 " + mode + "（对新连接立即生效）");
+				MainWindow.Instance?.ShowToast((mode == "ddos") ? "已切换到防DDOS模式（节点轮换 / 预设 IP 池 / 健康探测）" : "已切换到正常代理登录模式（单目标直连，无风控限制）");
 			}
-			instance.ProxyMode = mode;
-			SettingsManager.Save(instance);
-			LogHelper.Log("[代理模式] 切换为 " + mode + "（对新连接立即生效）");
-			MainWindow.Instance?.ShowToast(mode == "ddos"
-				? "已切换到防DDOS模式（节点轮换 / 预设 IP 池 / 健康探测）"
-				: "已切换到正常代理登录模式（单目标直连，无风控限制）");
 		}
 		catch (Exception ex)
 		{
@@ -433,40 +386,31 @@ public sealed partial class SettingsPage : Page
 		}
 	}
 
-	/// <summary>
-	/// 构建可复用的「代理流模式」开关（设置页 / 首页 / 代理启动 / 快速启动 / 账号绑定共用）。
-	/// 选项格式与「调试模式」一致：一个 ToggleSwitch，关 = 正常代理登录，开 = 防DDOS模式。
-	/// withHeader=false 时不带「代理流模式」标题（账号绑定页样式，状态文字直接显示在开关右侧）。
-	/// </summary>
 	public static ToggleSwitch CreateProxyModeSelector(bool withHeader = true)
 	{
 		ToggleSwitch toggle = new ToggleSwitch
 		{
-			Header = withHeader ? "代理流模式" : null,
+			Header = (withHeader ? "代理流模式" : null),
 			OffContent = "正常代理登录",
 			OnContent = "防DDOS模式",
 			IsOn = string.Equals(SettingsManager.Instance.ProxyMode, "ddos", StringComparison.OrdinalIgnoreCase),
 			Margin = new Thickness(0.0, 8.0, 0.0, 0.0)
 		};
-		// 先设状态再订阅，避免初始化时误触发一次写入
 		toggle.Toggled += delegate
 		{
 			ApplyProxyMode(toggle.IsOn ? "ddos" : "normal");
 		};
-		// 页面可能常驻内存：每次显示时按当前设置回填，避免在别的页面切换后这里显示旧状态。
-		// 程序化改 IsOn 也会触发 Toggled，但 ApplyProxyMode 对同值直接返回，不会重复写盘。
 		toggle.Loaded += delegate
 		{
-			bool on = string.Equals(SettingsManager.Instance.ProxyMode, "ddos", StringComparison.OrdinalIgnoreCase);
-			if (toggle.IsOn != on)
+			bool flag = string.Equals(SettingsManager.Instance.ProxyMode, "ddos", StringComparison.OrdinalIgnoreCase);
+			if (toggle.IsOn != flag)
 			{
-				toggle.IsOn = on;
+				toggle.IsOn = flag;
 			}
 		};
 		return toggle;
 	}
 
-	/// <summary>简易模式：写回设置并即时生效。开启时强制关闭调试模式（并同步调试开关 UI 与日志清理逻辑）。</summary>
 	private void SimpleModeSwitch_Toggled(object sender, RoutedEventArgs e)
 	{
 		if (_loading || _simpleModeSwitch == null)
@@ -479,15 +423,14 @@ public sealed partial class SettingsPage : Page
 			instance.SimpleMode = _simpleModeSwitch.IsOn;
 			if (instance.SimpleMode && instance.DebugMode)
 			{
-				// 简易模式同时关掉调试模式
 				instance.DebugMode = false;
-				ProxyCaptureService.SetCaptureLogEnabled(false);
+				ProxyCaptureService.SetCaptureLogEnabled(enabled: false);
 				LogHelper.ClearLogs();
 				SessionLogStore.Clear();
 				SessionLogPage.SyncDebugMode();
 				try
 				{
-					BjdPayloadLog.SetEnabled(false);
+					BjdPayloadLog.SetEnabled(enabled: false);
 				}
 				catch
 				{
@@ -506,13 +449,12 @@ public sealed partial class SettingsPage : Page
 			MainWindow.Instance?.ApplySimpleModeToNav();
 			MainWindow.Instance?.ShowToast(instance.SimpleMode ? "已开启简易模式：进阶导航页已隐藏，调试模式已关闭" : "已关闭简易模式：完整导航已恢复");
 		}
-		catch (Exception exSimple)
+		catch (Exception ex)
 		{
-			LogHelper.LogError(exSimple, "[设置页] 切换简易模式失败");
+			LogHelper.LogError(ex, "[设置页] 切换简易模式失败");
 		}
 	}
 
-	/// <summary>简易模式导航项勾选变化：写回 SimpleHiddenPages 并即时应用到导航。</summary>
 	private void SimplePageCheck_Changed(object sender, RoutedEventArgs e)
 	{
 		if (_loading || _simplePageChecksLoading)
@@ -521,12 +463,16 @@ public sealed partial class SettingsPage : Page
 		}
 		try
 		{
-			if (sender is not CheckBox check || check.Tag is not string key)
+			if (!(sender is CheckBox { Tag: string key } check))
 			{
 				return;
 			}
 			AppSettings instance = SettingsManager.Instance;
-			instance.SimpleHiddenPages ??= new List<string>();
+			AppSettings appSettings = instance;
+			if (appSettings.SimpleHiddenPages == null)
+			{
+				List<string> list = (appSettings.SimpleHiddenPages = new List<string>());
+			}
 			if (check.IsChecked == true)
 			{
 				if (!instance.SimpleHiddenPages.Contains(key))
@@ -540,15 +486,14 @@ public sealed partial class SettingsPage : Page
 			}
 			SettingsManager.Save(instance);
 			MainWindow.Instance?.ApplySimpleModeToNav();
-			LogHelper.Log("[简易模式] 隐藏导航项「" + key + "」：" + (check.IsChecked == true ? "勾选（简易模式隐藏）" : "取消勾选"));
+			LogHelper.Log("[简易模式] 隐藏导航项「" + key + "」：" + ((check.IsChecked == true) ? "勾选（简易模式隐藏）" : "取消勾选"));
 		}
-		catch (Exception exCheck)
+		catch (Exception ex)
 		{
-			LogHelper.LogError(exCheck, "[设置页] 更新简易模式隐藏导航项失败");
+			LogHelper.LogError(ex, "[设置页] 更新简易模式隐藏导航项失败");
 		}
 	}
 
-	/// <summary>按当前设置刷新勾选框（页面 Loaded / 设置入口 5 秒自动复原后调用）。</summary>
 	private void SyncSimpleModeCheckboxes()
 	{
 		if (_simplePageChecks.Count == 0)
@@ -574,7 +519,6 @@ public sealed partial class SettingsPage : Page
 		}
 	}
 
-	/// <summary>MainWindow 简易模式隐藏配置变化（如设置入口 5 秒自动复原）后刷新勾选框。</summary>
 	private void OnSimpleModeHiddenChanged()
 	{
 		try
@@ -589,14 +533,15 @@ public sealed partial class SettingsPage : Page
 				}
 			}
 		}
-		catch (Exception exSync)
+		catch (Exception ex)
 		{
-			LogHelper.LogError(exSync, "[设置页] 同步简易模式勾选状态失败");
+			LogHelper.LogError(ex, "[设置页] 同步简易模式勾选状态失败");
 		}
 	}
 
 	private void SettingsDebugSwitch_Toggled(object sender, RoutedEventArgs e)
-	{		if (_exportLogButton != null)
+	{
+		if (_exportLogButton != null)
 		{
 			_exportLogButton.IsEnabled = _settingsDebugSwitch.IsOn;
 			_exportLogButton.Opacity = (_settingsDebugSwitch.IsOn ? 1.0 : 0.4);
@@ -618,25 +563,24 @@ public sealed partial class SettingsPage : Page
 			}
 			MainWindow.Instance?.ShowToast(instance.DebugMode ? "已开启调试模式（详细日志 + 抓包日志 + 布吉岛代理 payload 日志）" : "已关闭调试模式，冗余日志已停止产出并清空（仅保留错误日志）");
 			SessionLogPage.SyncDebugMode();
-			// 布吉岛代理 payload（游戏进程内原生 DLL）日志接入：开=开始镜像到本程序日志，关=停止
 			try
 			{
 				BjdPayloadLog.SetEnabled(instance.DebugMode);
 			}
-			catch (Exception exBjd)
+			catch (Exception ex)
 			{
-				LogHelper.LogError(exBjd, "[设置页] 切换 payload 日志镜像失败");
+				LogHelper.LogError(ex, "[设置页] 切换 payload 日志镜像失败");
 			}
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			LogHelper.LogError(ex, "[设置页] 切换调试模式失败");
+			LogHelper.LogError(ex2, "[设置页] 切换调试模式失败");
 		}
 	}
 
 	private async void ExportLog_Click(object sender, RoutedEventArgs e)
 	{
-		Button? button = sender as Button;
+		Button button = sender as Button;
 		if (button != null)
 		{
 			button.IsEnabled = false;
@@ -644,12 +588,13 @@ public sealed partial class SettingsPage : Page
 		try
 		{
 			string zipPath = await Task.Run(() => LogExporter.ExportToDesktop());
-			MainWindow.Instance?.ShowToast("日志已导出到桌面：" + System.IO.Path.GetFileName(zipPath), ok: true);
+			MainWindow.Instance?.ShowToast("日志已导出到桌面：" + Path.GetFileName(zipPath), true);
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "[设置页] 导出问题日志失败");
-			MainWindow.Instance?.ShowToast("导出失败：" + ex.Message, false);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "[设置页] 导出问题日志失败");
+			MainWindow.Instance?.ShowToast("导出失败：" + ex2.Message, false);
 		}
 		finally
 		{
@@ -674,12 +619,12 @@ public sealed partial class SettingsPage : Page
 			{
 				num2 = 3.0;
 			}
-			int num = (int)Math.Round(num2);
-			if (num < 0)
+			int num3 = (int)Math.Round(num2);
+			if (num3 < 0)
 			{
-				num = 0;
+				num3 = 0;
 			}
-			instance.RedundantBackupKeepDays = num;
+			instance.RedundantBackupKeepDays = num3;
 			SettingsManager.Save(instance);
 		}
 		catch (Exception ex)
@@ -754,15 +699,13 @@ public sealed partial class SettingsPage : Page
 			AppSettings instance = SettingsManager.Instance;
 			ComboBox themeCombo = ThemeCombo;
 			EnsureThemeComboItems();
-			string themeMode = instance.ThemeMode;
-			// 按 Tag 选中，避免新增主题项后硬编码索引错位。
-			ComboBoxItem themeItem = themeCombo.Items.OfType<ComboBoxItem>()
-				.FirstOrDefault((ComboBoxItem it) => string.Equals(it.Tag as string, themeMode, StringComparison.OrdinalIgnoreCase))
-				?? themeCombo.Items.OfType<ComboBoxItem>().FirstOrDefault();
-			if (themeItem != null)
+			themeCombo.SelectedIndex = instance.ThemeMode switch
 			{
-				themeCombo.SelectedItem = themeItem;
-			}
+				"black" => 3, 
+				"light" => 2, 
+				"dark" => 1, 
+				_ => 0, 
+			};
 			OpacitySlider.Value = Math.Clamp(instance.BackgroundOpacity, 0.0, 1.0) * 100.0;
 			double value = Math.Clamp(instance.FontSize, 12.0, 22.0);
 			FontSizeSlider.Value = value;
@@ -793,18 +736,13 @@ public sealed partial class SettingsPage : Page
 	{
 		if (!_loading)
 		{
-			base.DispatcherQueue.TryEnqueue(delegate
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				RefreshMusicSection();
 			});
 		}
 	}
 
-	/// <summary>
-	/// 主题下拉选项：XAML 里原本只有 跟随系统/深色/浅色 三项。
-	/// 这里把「深色」改名「透明深色」（半透明卡片浮在壁纸上），并追加第 4 项「黑底深色」
-	/// （ThemeMode=black，内容块与选项实黑底、文字清晰）。
-	/// </summary>
 	private void EnsureThemeComboItems()
 	{
 		try
@@ -813,36 +751,14 @@ public sealed partial class SettingsPage : Page
 			{
 				darkItem.Content = "透明深色（视频背景推荐）";
 			}
-			// 把「浅色」标签明确为「透明浅色」语义（卡片浮在壁纸上、面板实色不穿透）。
-			if (ThemeCombo.Items.Count > 2 && ThemeCombo.Items[2] is ComboBoxItem lightItem)
-			{
-				lightItem.Content = "浅色";
-			}
 			bool hasBlack = false;
-			bool hasGlassLight = false;
 			foreach (object item in ThemeCombo.Items)
 			{
-				if (item is not ComboBoxItem comboItem)
-				{
-					continue;
-				}
-				string itemTag = comboItem.Tag as string;
-				if (string.Equals(itemTag, "black", StringComparison.Ordinal))
+				if (item is ComboBoxItem comboItem && string.Equals(comboItem.Tag as string, "black", StringComparison.Ordinal))
 				{
 					hasBlack = true;
+					break;
 				}
-				else if (string.Equals(itemTag, "light-glass", StringComparison.Ordinal))
-				{
-					hasGlassLight = true;
-				}
-			}
-			if (!hasGlassLight)
-			{
-				ThemeCombo.Items.Add(new ComboBoxItem
-				{
-					Content = "透明浅色（视频背景推荐）",
-					Tag = "light-glass"
-				});
 			}
 			if (!hasBlack)
 			{
@@ -928,12 +844,12 @@ public sealed partial class SettingsPage : Page
 				Tag = "preset:" + Path.GetFileName(backgroundPath)
 			});
 		}
-		ComboBoxItem item = new ComboBoxItem
+		ComboBoxItem item3 = new ComboBoxItem
 		{
 			Content = "自定义…",
 			Tag = "custom"
 		};
-		BackgroundCombo.Items.Add(item);
+		BackgroundCombo.Items.Add(item3);
 		int num = 0;
 		if (!string.IsNullOrWhiteSpace(savedPath))
 		{
@@ -1023,8 +939,7 @@ public sealed partial class SettingsPage : Page
 			}
 			LogHelper.Log($"音乐列表刷新: rebuilt={flag}, noMusic={MusicService.NoMusicMode}, current={currentPath}, userSelect={text}, knownIdx={num2}, selectedIndex={MusicListBox.SelectedIndex}");
 			ComboBox playbackModeCombo = PlaybackModeCombo;
-			string playbackMode = instance.PlaybackMode ?? "random";
-			_lastKnownPlaybackMode = playbackMode;
+			string playbackMode = (_lastKnownPlaybackMode = instance.PlaybackMode ?? "random");
 			int selectedIndex2 = ((playbackMode == "loop") ? 1 : ((playbackMode == "sequential") ? 2 : 0));
 			playbackModeCombo.SelectedIndex = selectedIndex2;
 			RefreshMp4Hint();
@@ -1219,12 +1134,23 @@ public sealed partial class SettingsPage : Page
 		}
 		AppSettings appSettings = instance;
 		AppSettings appSettings2 = appSettings;
-		// 按选中项的 Tag 保存主题，防止新增项后索引与模式错配。
-		string themeMode = (ThemeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "system";
-		if (string.IsNullOrEmpty(themeMode))
+		int selectedIndex = ThemeCombo.SelectedIndex;
+		bool flag = false;
+		if (1 == 0)
 		{
-			themeMode = "system";
 		}
+		string text2 = selectedIndex switch
+		{
+			1 => "dark", 
+			2 => "light", 
+			3 => "black", 
+			_ => "system", 
+		};
+		if (1 == 0)
+		{
+		}
+		string themeMode = text2;
+		bool flag2 = false;
 		appSettings2.ThemeMode = themeMode;
 		instance.BackgroundOpacity = OpacitySlider.Value / 100.0;
 		instance.FontSize = FontSizeSlider.Value;
@@ -1277,8 +1203,6 @@ public sealed partial class SettingsPage : Page
 			MainWindow.Instance?.ShowToast(instance.DetectGameProcesses ? "已开启：开机检测游戏进程（发烧游戏平台/网易我的世界）" : "已关闭：开机检测游戏进程");
 		}
 	}
-
-	// 皮肤服务已移除：设置页皮肤分组在加载时隐藏，相关处理方法一并删除
 
 	private static void SyncAutoStartRegistry()
 	{
@@ -1374,19 +1298,19 @@ public sealed partial class SettingsPage : Page
 		SaveAndApply();
 		if (!_loading)
 		{
-			if (ReferenceEquals(sender, ShowTrayIconSwitch))
+			if (sender == ShowTrayIconSwitch)
 			{
 				MainWindow.Instance?.ShowToast(ShowTrayIconSwitch.IsOn ? "已开启托盘小图标" : "已关闭托盘小图标");
 			}
-			else if (ReferenceEquals(sender, MinimizeToTraySwitch))
+			else if (sender == MinimizeToTraySwitch)
 			{
 				MainWindow.Instance?.ShowToast(MinimizeToTraySwitch.IsOn ? "最小化时将隐藏到托盘" : "最小化时显示在任务栏");
 			}
-			else if (ReferenceEquals(sender, CloseKeepsRunningSwitch))
+			else if (sender == CloseKeepsRunningSwitch)
 			{
 				MainWindow.Instance?.ShowToast(CloseKeepsRunningSwitch.IsOn ? "关闭窗口时保留进程（托盘）" : "关闭窗口时退出程序");
 			}
-			else if (ReferenceEquals(sender, AutoStartHiddenWindowSwitch))
+			else if (sender == AutoStartHiddenWindowSwitch)
 			{
 				SyncAutoStartRegistry();
 				MainWindow.Instance?.ShowToast(AutoStartHiddenWindowSwitch.IsOn ? "开机自启时静默启动到托盘" : "开机自启时正常显示窗口");
@@ -1424,7 +1348,7 @@ public sealed partial class SettingsPage : Page
 		}
 		if (_fontRestartTimer == null)
 		{
-			_fontRestartTimer = base.DispatcherQueue.CreateTimer();
+			_fontRestartTimer = DispatcherQueue.CreateTimer();
 			_fontRestartTimer.Interval = TimeSpan.FromMilliseconds(800.0);
 			_fontRestartTimer.Tick += delegate
 			{
@@ -1452,8 +1376,8 @@ public sealed partial class SettingsPage : Page
 				PrimaryButtonText = "立即重启",
 				CloseButtonText = "暂不重启",
 				DefaultButton = ContentDialogButton.Primary,
-				XamlRoot = base.XamlRoot,
-				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+				XamlRoot = XamlRoot,
+				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 			}.ShowAsync() == ContentDialogResult.Primary)
 			{
 				MainWindow.RestartApplication();
@@ -1535,16 +1459,11 @@ public sealed partial class SettingsPage : Page
 			instance.PlaybackMode = ((PlaybackModeCombo.SelectedItem as ComboBoxItem)?.Tag as string) ?? "random";
 			_lastKnownPlaybackMode = instance.PlaybackMode;
 			SettingsManager.Save(instance);
-			// 立即应用到迷你播放器与背景视频循环状态（单曲循环不再等下一曲才生效）。
 			MainWindow.Instance?.ApplyPlaybackMode();
 			LogHelper.Log("播放模式: " + instance.PlaybackMode);
 		}
 	}
 
-	/// <summary>
-	/// 其它入口（迷你播放器按钮、命令行）改了播放模式时同步设置页下拉框。
-	/// 用 _loading 保护，避免 SelectedIndex 变化再次触发 SelectionChanged 形成递归保存。
-	/// </summary>
 	private void OnSettingsSaved(AppSettings settings)
 	{
 		if (settings == null || PlaybackModeCombo == null)
@@ -1576,14 +1495,11 @@ public sealed partial class SettingsPage : Page
 
 	private void Combo_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
 	{
-		// 只在下拉展开/获得键盘焦点时才吞掉滚轮（此时滚轮用于改值）。
-		// 否则光标扫过下拉框时整页滚不动，正是「滚轮列表不准」的手感来源之一。
-		if (sender is ComboBox { IsDropDownOpen: true })
+		if (sender is ComboBox { IsDropDownOpen: not false })
 		{
 			e.Handled = true;
-			return;
 		}
-		if (sender is Control control && control.FocusState != FocusState.Unfocused)
+		else if (sender is Control { FocusState: >FocusState.Unfocused })
 		{
 			e.Handled = true;
 		}
@@ -1730,12 +1646,51 @@ public sealed partial class SettingsPage : Page
 		return num.ToString("0.0") + " " + array[num2];
 	}
 
-	
-	
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	[DebuggerNonUserCode]
 	public IComponentConnector GetBindingConnector(int connectionId, object target)
 	{
 		return null;
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void InitializeComponent()
+	{
+		Uri resourceLocator = new Uri("ms-appx:///Pages/SettingsPage.xaml");
+		Application.LoadComponent(this, resourceLocator, ComponentResourceLocation.Application);
+		XamlScope.Bind(this);
+		XamlScope.Wire(XamlScope.Find(this, "BrowseButton"), "Click", this, "BrowseButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "PlaybackModeCombo"), "SelectionChanged", this, "PlaybackModeCombo_SelectionChanged");
+		XamlScope.Wire(XamlScope.Find(this, "FontSizeSlider"), "ValueChanged", this, "FontSizeSlider_ValueChanged");
+		XamlScope.Wire(XamlScope.Find(this, "ReloadMusicButton"), "Click", this, "ReloadMusic_Click");
+		XamlScope.Wire(XamlScope.Find(this, "MusicListBox"), "RightTapped", this, "MusicListBox_RightTapped");
+		XamlScope.Wire(XamlScope.Find(this, "MusicListBox"), "PointerPressed", this, "MusicListBox_PointerPressed");
+		XamlScope.Wire(XamlScope.Find(this, "MusicListBox"), "DoubleTapped", this, "MusicListBox_DoubleTapped");
+		XamlScope.Wire(XamlScope.Find(this, "MusicListBox"), "ItemClick", this, "MusicListBox_ItemClick");
+		XamlScope.Wire(XamlScope.Find(this, "MusicBrowseButton"), "Click", this, "MusicBrowseButton_Click");
+		XamlScope.Wire(this, "SizeChanged", this, "Page_SizeChanged");
+		XamlScope.Wire(XamlScope.Find(this, "Mp4BrowseButton"), "Click", this, "Mp4BrowseButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "OpacitySlider"), "ValueChanged", this, "OpacitySlider_ValueChanged");
+		XamlScope.Wire(XamlScope.Find(this, "ThemeCombo"), "SelectionChanged", this, "ThemeCombo_SelectionChanged");
+		XamlScope.Wire(XamlScope.Find(this, "BackgroundCombo"), "SelectionChanged", this, "BackgroundCombo_SelectionChanged");
+		XamlScope.Wire(XamlScope.Find(this, "ThemeCombo"), "PointerWheelChanged", this, "Combo_PointerWheelChanged");
+		XamlScope.Wire(XamlScope.Find(this, "BackgroundCombo"), "PointerWheelChanged", this, "Combo_PointerWheelChanged");
+		XamlScope.Wire(XamlScope.Find(this, "PlaybackModeCombo"), "PointerWheelChanged", this, "Combo_PointerWheelChanged");
+		XamlScope.Wire(XamlScope.Find(this, "FontBoldSwitch"), "Toggled", this, "FontBoldSwitch_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "ShowTrayIconSwitch"), "Toggled", this, "WindowBehavior_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "MinimizeToTraySwitch"), "Toggled", this, "WindowBehavior_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "CloseKeepsRunningSwitch"), "Toggled", this, "WindowBehavior_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "AutoStartHiddenWindowSwitch"), "Toggled", this, "WindowBehavior_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "AutoPlaySwitch"), "Toggled", this, "AutoPlaySwitch_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "AutoStartSwitch"), "Toggled", this, "AutoStartSwitch_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "AutoStartProxySwitch"), "Toggled", this, "AutoStartProxySwitch_Toggled");
+		XamlScope.Wire(XamlScope.Find(this, "DetectGameSwitch"), "Toggled", this, "DetectGameSwitch_Toggled");
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void Connect(int connectionId, object target)
+	{
 	}
 }

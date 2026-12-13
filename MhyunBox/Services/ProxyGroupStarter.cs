@@ -41,12 +41,9 @@ public static class ProxyGroupStarter
 			{
 				continue;
 			}
-			string item = ((string.IsNullOrWhiteSpace(b.AuthAccountKey) ? ("#" + b.AuthAccountIndex) : b.AuthAccountKey)) + "\0" + b.LoginName + "\0" + b.ListenPort;
+			string item = b.AuthAccountIndex + "\0" + b.LoginName + "\0" + b.ListenPort;
 			List<ProxyCaptureService.ActiveBindingInfo> list2 = (from x in ProxyCaptureService.ActiveBindingsSnapshot()
-				where (string.IsNullOrWhiteSpace(b.AuthAccountKey)
-						? x.AuthAccountIndex == b.AuthAccountIndex
-						: string.Equals(x.AuthAccountKey ?? "", b.AuthAccountKey, StringComparison.OrdinalIgnoreCase))
-					&& string.Equals(x.LoginName, b.LoginName, StringComparison.Ordinal)
+				where x.AuthAccountIndex == b.AuthAccountIndex && string.Equals(x.LoginName, b.LoginName, StringComparison.Ordinal)
 				select x).ToList();
 			if (list2.Any((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == b.ListenPort))
 			{
@@ -64,10 +61,7 @@ public static class ProxyGroupStarter
 					hashSet.Add(item);
 					continue;
 				}
-				ProxyCaptureService.ActiveBindingInfo activeBindingInfo = ProxyCaptureService.ActiveBindingsSnapshot().FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == b.ListenPort
-					&& !(string.IsNullOrWhiteSpace(b.AuthAccountKey)
-						? string.Equals(x.AuthAccountKey ?? "", b.AuthAccountKey, StringComparison.OrdinalIgnoreCase)
-						: x.AuthAccountIndex == b.AuthAccountIndex));
+				ProxyCaptureService.ActiveBindingInfo activeBindingInfo = ProxyCaptureService.ActiveBindingsSnapshot().FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == b.ListenPort && x.AuthAccountIndex != b.AuthAccountIndex);
 				if (activeBindingInfo != null)
 				{
 					log?.Invoke("状态: " + b.LoginName + " 端口 " + b.ListenPort + " 已被其他代理（" + activeBindingInfo.LoginName + "）使用，跳过（不覆盖已有代理）\n");
@@ -92,7 +86,8 @@ public static class ProxyGroupStarter
 			if (!dictionary.TryGetValue(text, out var value))
 			{
 				List<ProxyCaptureService.ProxyBinding> list3 = (dictionary[text] = new List<ProxyCaptureService.ProxyBinding>());
-				value = list3;
+				List<ProxyCaptureService.ProxyBinding> list5 = list3;
+				value = list5;
 			}
 			value.Add(item2);
 			log?.Invoke("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] 已开启分组「" + group.Name + "」代理 " + item2.LoginName + " -> " + item2.ListenPort + "（" + text + "）\n");
@@ -106,8 +101,7 @@ public static class ProxyGroupStarter
 				LoginName = x.LoginName,
 				TargetHost = x.TargetHost,
 				TargetPort = x.TargetPort,
-				AuthAccountIndex = x.AuthAccountIndex,
-				AuthAccountKey = x.AuthAccountKey
+				AuthAccountIndex = x.AuthAccountIndex
 			}).ToList();
 			ProxyStarter.RememberStarted(preset, bindings);
 		}

@@ -1,19 +1,13 @@
 using System;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace MhyunBox.Services;
 
-/// <summary>
-/// Fernet（对称认证加密）兼容实现，与 Python cryptography 库的 Fernet 完全互通。
-/// token 结构：base64url( 0x80 || timestamp(8B 大端) || iv(16B) || ciphertext(AES-128-CBC/PKCS7) || hmac-sha256(32B) )
-/// key(32B) = signing_key(16B) || encryption_key(16B)
-/// 用于 404Launcher CrcSalt 的 3 层加密剥层（404-crc-salt-layer-N:&lt;token&gt; 派生密钥）。
-/// </summary>
 public static class Fernet
 {
 	private const byte VersionByte = 128;
 
-	/// <summary>Base64Url 解码（容忍缺失 padding 与 -_ 字符）。</summary>
 	public static byte[] Base64UrlDecode(string text)
 	{
 		string s = text.Replace('-', '+').Replace('_', '/');
@@ -23,25 +17,16 @@ public static class Fernet
 		return Convert.FromBase64String(s);
 	}
 
-	/// <summary>
-	/// Base64Url 编码。
-	/// 注意：Fernet 规范要求保留 '=' padding（Python cryptography 的 Fernet 在
-	/// 构造密钥与解密 token 时都直接调用 base64.urlsafe_b64decode，缺 padding 会抛
-	/// "Incorrect padding"）。因此这里不做 TrimEnd('=')，与 404 服务端（Python 侧）完全一致。
-	/// 解码端 <see cref="Base64UrlDecode"/> 同时容忍有无 padding。
-	/// </summary>
 	public static string Base64UrlEncode(byte[] data)
 	{
 		return Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_');
 	}
 
-	/// <summary>按种子串派生 32 字节 Fernet 密钥（sha256）。</summary>
 	public static byte[] DeriveKey(string seed)
 	{
-		return SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(seed));
+		return SHA256.HashData(Encoding.UTF8.GetBytes(seed));
 	}
 
-	/// <summary>解密 Fernet token；HMAC 校验失败或格式非法返回 false。</summary>
 	public static bool TryDecrypt(byte[] key, string token, out byte[]? plaintext)
 	{
 		plaintext = null;
@@ -58,11 +43,11 @@ public static class Fernet
 		{
 			return false;
 		}
-		if (data.Length < 1 + 8 + 16 + 16 + 32)
+		if (data.Length < 73)
 		{
 			return false;
 		}
-		if (data[0] != VersionByte)
+		if (data[0] != 128)
 		{
 			return false;
 		}
@@ -74,7 +59,7 @@ public static class Fernet
 		{
 			expected = h.ComputeHash(signed.ToArray());
 		}
-		if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected.AsSpan(), hmac))
+		if (!CryptographicOperations.FixedTimeEquals(expected.AsSpan(), hmac))
 		{
 			return false;
 		}
@@ -98,8 +83,7 @@ public static class Fernet
 		}
 	}
 
-	/// <summary>加密生成 Fernet token（调试/联调用）。</summary>
-	public static string Encrypt(byte[] key, byte[] plaintext, long unixTimestamp = 0)
+	public static string Encrypt(byte[] key, byte[] plaintext, long unixTimestamp = 0L)
 	{
 		if (key == null || key.Length != 32)
 		{
@@ -121,8 +105,8 @@ public static class Fernet
 		{
 			Array.Reverse(ts);
 		}
-		byte[] body = new byte[1 + 8 + 16 + cipher.Length];
-		body[0] = VersionByte;
+		byte[] body = new byte[25 + cipher.Length];
+		body[0] = 128;
 		Array.Copy(ts, 0, body, 1, 8);
 		Array.Copy(iv, 0, body, 9, 16);
 		Array.Copy(cipher, 0, body, 25, cipher.Length);

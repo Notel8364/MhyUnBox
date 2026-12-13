@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -52,6 +52,10 @@ public static class MusicService
 	private static volatile bool _switchingTrack;
 
 	public static long LastFlyoutClickTicks;
+
+	private static readonly Regex QualityTagRegex = new Regex("(?i)[\\s_\\-·]*(?:\\d+\\s*k|\\d+\\s*fps|\\d+\\s*帧)(?![a-z])[\\s_\\-·]*", RegexOptions.Compiled);
+
+	private static readonly Regex EmptyBracketRegex = new Regex("（\\s*）|\\(\\s*\\)|\\[\\s*\\]|【\\s*】|\\{\\s*\\}", RegexOptions.Compiled);
 
 	public static bool RestartVideoRequested { get; set; }
 
@@ -453,9 +457,6 @@ public static class MusicService
 
 	private static void ApplySavedOrder()
 	{
-		// 2026-11-07 修复：旧实现用 list.AddRange(HashSet) 追加「未在保存顺序里」的文件，
-		// HashSet 枚举顺序不稳定，且新增文件按文件系统枚举顺序插入，导致每次扫描后
-		// 设置页列表与播放顺序看起来都在乱跳。改为：保存顺序优先 + 新文件按文件名稳定排序追加。
 		List<string> scanned = new List<string>(KnownMusic);
 		List<string> musicOrder = SettingsManager.Instance.MusicOrder;
 		HashSet<string> remaining = new HashSet<string>(scanned, StringComparer.OrdinalIgnoreCase);
@@ -689,7 +690,7 @@ public static class MusicService
 
 	private static void OnTransportButtonPressed(SystemMediaTransportControls sender, SystemMediaTransportControlsButtonPressedEventArgs args)
 	{
-		_dispatcher?.TryEnqueue(delegate
+		_dispatcher?.TryEnqueue(() =>
 		{
 			try
 			{
@@ -734,8 +735,6 @@ public static class MusicService
 				return;
 			}
 			systemMediaTransportControls.IsEnabled = true;
-			// 上行：文件名去后缀 + 去画质/帧率标记（4K/30fps/60帧之类）；
-			// 下行：改回完整路径显示（曾固定成程序名「MhyUnBox」，用户要求改回来）。
 			string rawName = Path.GetFileNameWithoutExtension(currentPath);
 			string fileName = CleanQualityTags(rawName);
 			if (string.IsNullOrWhiteSpace(fileName))
@@ -756,22 +755,6 @@ public static class MusicService
 		}
 	}
 
-	// 画质/帧率标记：4K、2K、8K、24/30/60/120fps、60帧 之类，大小写不限。
-	// 「4King」这种 K 后面跟着字母的不算；标记与名字之间的 _ - · 空白一起吃掉。
-	private static readonly Regex QualityTagRegex = new(
-		@"(?i)[\s_\-·]*(?:\d+\s*k|\d+\s*fps|\d+\s*帧)(?![a-z])[\s_\-·]*",
-		RegexOptions.Compiled);
-
-	// 剥完标记后可能残留空括号（如「名字（4K）」→「名字（）」），一并清掉。
-	private static readonly Regex EmptyBracketRegex = new(
-		@"（\s*）|\(\s*\)|\[\s*\]|【\s*】|\{\s*\}",
-		RegexOptions.Compiled);
-
-	/// <summary>
-	/// 展示用的媒体名：去掉文件后缀之后，再把 4K / 30fps / 60帧 这类画质帧率
-	/// 标记剥掉（「xxx 4K 60fps」→「xxx」）。全部被剥光时返回空串，
-	/// 由调用方退回原始名兜底。
-	/// </summary>
 	public static string CleanQualityTags(string? text)
 	{
 		if (string.IsNullOrWhiteSpace(text))
@@ -782,8 +765,7 @@ public static class MusicService
 		{
 			string cleaned = QualityTagRegex.Replace(text, " ").Trim();
 			cleaned = EmptyBracketRegex.Replace(cleaned, "").Trim();
-			cleaned = Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
-			return cleaned;
+			return Regex.Replace(cleaned, "\\s{2,}", " ").Trim();
 		}
 		catch
 		{
@@ -839,7 +821,7 @@ public static class MusicService
 		}
 		NotifyStateChanged();
 		MediaPlaybackStatus status = ComputePlaybackStatus(sender);
-		_dispatcher?.TryEnqueue(delegate
+		_dispatcher?.TryEnqueue(() =>
 		{
 			try
 			{
@@ -865,7 +847,7 @@ public static class MusicService
 	private static void OnMediaOpened(MediaPlayer sender, object args)
 	{
 		MediaSource pendingSource = _pendingSource;
-		if (pendingSource == null || !ReferenceEquals(sender.Source, pendingSource))
+		if (pendingSource == null || sender.Source != pendingSource)
 		{
 			return;
 		}
@@ -904,7 +886,7 @@ public static class MusicService
 			LogHelper.Log("忽略切歌引起的 MediaEnded");
 			return;
 		}
-		_dispatcher?.TryEnqueue(delegate
+		_dispatcher?.TryEnqueue(() =>
 		{
 			AdvanceToNext();
 		});
@@ -938,8 +920,6 @@ public static class MusicService
 		}
 		else if (playbackMode == "sequential")
 		{
-			// 当前曲目被标记跳过 / 不在可播放列表时，按它在完整列表中的相对位置继续往后，
-			// 而不是每次都回到第 0 首（旧行为表现为「列表循环总从头开始、顺序乱跳」）。
 			index = ((num >= 0) ? ((num + 1) % list.Count) : NextPlayableAfterCurrent(list));
 		}
 		else if (list.Count == 1)
@@ -963,10 +943,6 @@ public static class MusicService
 		Play(list[index]);
 	}
 
-	/// <summary>
-	/// 当前曲目不在可播放列表（被标记跳过 / 视频源切换）时，
-	/// 按完整 KnownMusic 顺序找到它之后的第一个可播放项；找不到才回到列表开头。
-	/// </summary>
 	private static int NextPlayableAfterCurrent(List<string> playable)
 	{
 		if (CurrentPath == null || playable.Count == 0)
@@ -978,7 +954,8 @@ public static class MusicService
 		{
 			return 0;
 		}
-		for (int i = raw + 1; i < KnownMusic.Count; i++)
+		int i;
+		for (i = raw + 1; i < KnownMusic.Count; i++)
 		{
 			int found = playable.FindIndex((string f) => string.Equals(f, KnownMusic[i], StringComparison.OrdinalIgnoreCase));
 			if (found >= 0)
@@ -991,7 +968,7 @@ public static class MusicService
 
 	public static void PlayNext()
 	{
-		_dispatcher?.TryEnqueue(delegate
+		_dispatcher?.TryEnqueue(() =>
 		{
 			if (NoMusicMode)
 			{
@@ -1013,7 +990,7 @@ public static class MusicService
 
 	public static void PlayPrevious()
 	{
-		_dispatcher?.TryEnqueue(delegate
+		_dispatcher?.TryEnqueue(() =>
 		{
 			if (NoMusicMode)
 			{
@@ -1040,7 +1017,7 @@ public static class MusicService
 		{
 			return false;
 		}
-		return skippedMusic.Contains<string>(path, StringComparer.OrdinalIgnoreCase);
+		return skippedMusic.Contains(path, StringComparer.OrdinalIgnoreCase);
 	}
 
 	public static void ToggleSkip(string path)

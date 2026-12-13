@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -24,10 +23,6 @@ public static class DialogGate
 
 	public static bool IsDialogVisible => _dialogVisible;
 
-	/// <summary>
-	/// 修复登录环境等低频高风险操作前调用：若上一次弹窗异常退出，锁可能没还回来，
-	/// 表现为点按钮没反应。这里只在确实没有可见弹窗时释放残留门控。
-	/// </summary>
 	public static void ResetStaleGate()
 	{
 		if (_dialogVisible)
@@ -36,11 +31,17 @@ public static class DialogGate
 		}
 		while (_gate.CurrentCount == 0)
 		{
-			try { _gate.Release(); } catch (SemaphoreFullException) { break; }
+			try
+			{
+				_gate.Release();
+			}
+			catch (SemaphoreFullException)
+			{
+				break;
+			}
 		}
 	}
 
-	/// <summary>弹窗跟随主窗口主题（避免深色程序界面弹出白底对话框）。</summary>
 	public static void ApplyTheme(ContentDialog dialog)
 	{
 		try
@@ -49,23 +50,25 @@ public static class DialogGate
 			{
 				return;
 			}
-			ElementTheme theme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default;
-			dialog.RequestedTheme = theme;
-			// 弹窗必须实色：原先只在深色时刷半透明卡片色，浅色/透明主题下弹窗沿用
-			// 系统的 Acrylic 画笔，在壁纸/视频背景上被穿透。这里按当前主题刷不透明底色。
-			Color surface = MhyunBox.Services.ThemeHelper.DialogSurfaceColor();
-			dialog.Background = new SolidColorBrush(surface);
-			// 黑底深色主题下弹窗进一步刷纯黑，与左侧导航栏一致。
-			MhyunBox.Services.ThemeHelper.ApplyBlackDialogSurface(dialog);
+			ElementTheme theme = (dialog.RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default);
+			if (theme == ElementTheme.Dark)
+			{
+				Brush surface = ThemeHelper.CardBackground();
+				if (surface != null)
+				{
+					dialog.Background = surface;
+				}
+			}
 		}
 		catch (Exception ex)
 		{
 			LogHelper.DebugError(ex, "[弹窗] 应用主题失败");
 		}
 	}
+
 	public static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
 	{
-		if (!await _gate.WaitAsync(TimeSpan.FromSeconds(5.0)))
+		if (!(await _gate.WaitAsync(TimeSpan.FromSeconds(5.0))))
 		{
 			LogHelper.LogError(new TimeoutException("DialogGate 门控等待超时（可能有弹窗未正常关闭）"), "弹窗打开失败");
 			MainWindow.Instance?.ShowToast("弹窗打开异常，请重试", false);
@@ -78,16 +81,15 @@ public static class DialogGate
 				ApplyTheme(dialog);
 				return await dialog.ShowAsync();
 			}
-			// HResult 是 int（0x8000FFFF 这类在 int 里是负数），直接和 uint 常量比较永远不成立，
-			// 导致这条「弹窗宿主已销毁」的兜底从来没生效过；先转成无符号再比。
-			catch (COMException ex) when (unchecked((uint)ex.HResult) == 2147483673u)
+			catch (COMException ex) when (ex.HResult == -2147483623)
 			{
 				return ContentDialogResult.None;
 			}
-			catch (Exception ex)
+			catch (Exception ex2)
 			{
-				LogHelper.LogError(ex, "弹窗显示失败");
-				MainWindow.Instance?.ShowToast("弹窗打开失败：" + ex.Message, false);
+				Exception ex3 = ex2;
+				LogHelper.LogError(ex3, "弹窗显示失败");
+				MainWindow.Instance?.ShowToast("弹窗打开失败：" + ex3.Message, false);
 				return ContentDialogResult.None;
 			}
 			finally
@@ -145,7 +147,7 @@ public static class DialogGate
 		Grid.SetColumn(textBlock2, 1);
 		bar.Children.Add(textBlock2);
 		bool dragging = false;
-		bar.AddHandler(UIElement.PointerPressedEvent, (PointerEventHandler)delegate(object sender, PointerRoutedEventArgs e)
+		bar.AddHandler(UIElement.PointerPressedEvent, (PointerEventHandler)((object sender, PointerRoutedEventArgs e) =>
 		{
 			if (!dragging && e.GetCurrentPoint(bar).Properties.IsLeftButtonPressed)
 			{
@@ -157,7 +159,7 @@ public static class DialogGate
 					dragging = false;
 				}
 			}
-		}, handledEventsToo: true);
+		}), handledEventsToo: true);
 		PointerEventHandler handler = delegate
 		{
 			dragging = false;

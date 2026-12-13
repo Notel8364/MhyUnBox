@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -15,7 +15,7 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace MhyunBox.Pages;
 
-public sealed class ProxyStartDialog : ContentDialog
+public sealed partial class ProxyStartDialog : ContentDialog
 {
 	private sealed class AccountPickItem
 	{
@@ -120,20 +120,20 @@ public sealed class ProxyStartDialog : ContentDialog
 		_defaultTargetHost = ((!string.IsNullOrWhiteSpace(_targetHost)) ? _targetHost : (serverPreset?.Host ?? "netease1.yszscraft.cn"));
 		_defaultTargetPort = ((_targetPort > 0) ? _targetPort : (serverPreset?.Port ?? 25019));
 		_accounts = AccountStore.All.ToList();
-		base.Closed += delegate
+		Closed += delegate
 		{
 			if (_enableAutoPcl)
 			{
 				AppSettings instance = SettingsManager.Instance;
-				instance.PclAutoLaunchGame = _autoPclCheck?.IsChecked == true;
+				instance.PclAutoLaunchGame = (_autoPclCheck?.IsChecked == true);
 				SettingsManager.Save(instance);
 			}
 		};
-		base.Title = "启动代理（选择登录账号 / 角色）";
-		base.PrimaryButtonText = "启动";
-		base.CloseButtonText = "取消";
-		base.DefaultButton = ContentDialogButton.Primary;
-		base.PrimaryButtonClick += OnPrimaryClick;
+		Title = "启动代理（选择登录账号 / 角色）";
+		PrimaryButtonText = "启动";
+		CloseButtonText = "取消";
+		DefaultButton = ContentDialogButton.Primary;
+		PrimaryButtonClick += OnPrimaryClick;
 		_configRoot = BuildConfigPanel();
 		_runRoot = BuildRunPanel();
 		_runRoot.Visibility = Visibility.Collapsed;
@@ -159,16 +159,16 @@ public sealed class ProxyStartDialog : ContentDialog
 			Padding = new Thickness(0.0, 12.0, 0.0, 12.0),
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto
 		};
-		base.Loaded += delegate
+		Loaded += delegate
 		{
 			ApplyScrollMaxHeight();
 		};
 		stackPanel2.Children.Add(_scroll);
 		stackPanel2.Children.Add(_statusText);
-		base.RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default;
-		base.Content = stackPanel2;
+		RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default;
+		Content = stackPanel2;
 		AccountStore.Changed += OnAccountsChanged;
-		_changedDebounce = base.DispatcherQueue.CreateTimer();
+		_changedDebounce = DispatcherQueue.CreateTimer();
 		_changedDebounce.Interval = TimeSpan.FromMilliseconds(400.0);
 		_changedDebounce.IsRepeating = false;
 		_changedDebounce.Tick += delegate
@@ -196,7 +196,7 @@ public sealed class ProxyStartDialog : ContentDialog
 			{
 			}
 		};
-		base.Closed += delegate
+		Closed += delegate
 		{
 			AccountStore.Changed -= OnAccountsChanged;
 			try
@@ -217,7 +217,7 @@ public sealed class ProxyStartDialog : ContentDialog
 		{
 			return;
 		}
-		base.DispatcherQueue.TryEnqueue(delegate
+		DispatcherQueue.TryEnqueue(() =>
 		{
 			try
 			{
@@ -236,7 +236,16 @@ public sealed class ProxyStartDialog : ContentDialog
 		{
 			return;
 		}
-		// 2026-12-11 用户定版：登录/代理不加任何锁与限制——角色刷新不再因兼容模式/官方启动器在线而跳过。
+		if (SettingsManager.Instance.CompatNeteaseLauncher)
+		{
+			LogHelper.Log("[代理角色刷新] 兼容网易发烧启动器已开启，跳过自动角色刷新（避免顶掉官方会话）");
+			return;
+		}
+		if (GameProcessDetector.IsOfficialLauncherRunning())
+		{
+			SetStatus("检测到官方启动器正在运行，已跳过自动角色刷新（避免顶号）", ok: false);
+			return;
+		}
 		_refreshingRoles = true;
 		try
 		{
@@ -253,8 +262,6 @@ public sealed class ProxyStartDialog : ContentDialog
 			{
 				try
 				{
-					// 只检测不建会话：uni_sauth 校验 Cookie，不请求 login-otp，
-					// 因此不会把另一台电脑上同账号的游戏会话顶掉。
 					NeteaseLoginResult probe;
 					using (NeteaseLogin login = new NeteaseLogin())
 					{
@@ -273,11 +280,11 @@ public sealed class ProxyStartDialog : ContentDialog
 					(bool, Dictionary<string, List<string>>, string) tuple = await NeteaseRoleService.CaptureRolesAsync(acc.EntityId, acc.Token, serverNames);
 					if (tuple.Item1)
 					{
-						// 只写角色白名单，不写 EntityId/Token/CookieJson：会话仍归各电脑自己所有
 						AccountStore.UpdateRoles(acc.Channel, acc.Account, tuple.Item2);
 						any = true;
 					}
 					LogHelper.Log("[代理角色刷新] " + acc.Account + " => " + tuple.Item3 + "（仅检测）");
+					probe = null;
 				}
 				catch (Exception ex)
 				{
@@ -289,7 +296,7 @@ public sealed class ProxyStartDialog : ContentDialog
 				return;
 			}
 			_accounts = AccountStore.All.ToList();
-			base.DispatcherQueue.TryEnqueue(delegate
+			DispatcherQueue.TryEnqueue(() =>
 			{
 				try
 				{
@@ -314,9 +321,9 @@ public sealed class ProxyStartDialog : ContentDialog
 	{
 		try
 		{
-			if (!(base.XamlRoot == null))
+			if (!(XamlRoot == null))
 			{
-				double val = base.XamlRoot.Size.Height - 175.0;
+				double val = XamlRoot.Size.Height - 175.0;
 				_scroll.MaxHeight = Math.Max(300.0, Math.Min(520.0, val));
 			}
 		}
@@ -368,16 +375,15 @@ public sealed class ProxyStartDialog : ContentDialog
 					SetStatus("端口无效（" + pick.Port.Text.Trim() + "），未启动", ok: false);
 					return false;
 				}
-			list.Add(new ProxyCaptureService.ProxyBinding
-			{
-				ListenPort = result,
-				LoginName = (string.IsNullOrWhiteSpace(pick.RoleName) ? null : pick.RoleName),
-				TargetHost = (flag ? host : pick.TargetHost),
-				TargetPort = (flag ? port : pick.TargetPort),
-				AuthAccountIndex = pick.AccountIndex,
-				// 固化账号键：对话框构造/角色刷新会重建 _accounts，启动前的索引必须能对准当前账号列表
-				AuthAccountKey = ProxyStarter.AuthKeyAt(pick.AccountIndex)
-			});
+				list.Add(new ProxyCaptureService.ProxyBinding
+				{
+					ListenPort = result,
+					LoginName = (string.IsNullOrWhiteSpace(pick.RoleName) ? null : pick.RoleName),
+					TargetHost = (flag ? host : pick.TargetHost),
+					TargetPort = (flag ? port : pick.TargetPort),
+					AuthAccountIndex = pick.AccountIndex,
+					AuthAccountKey = ProxyStarter.AuthKeyAt(pick.AccountIndex)
+				});
 			}
 		}
 		if (list.Count == 0)
@@ -424,9 +430,9 @@ public sealed class ProxyStartDialog : ContentDialog
 		_configRoot.Visibility = Visibility.Collapsed;
 		_runRoot.Visibility = Visibility.Visible;
 		BuildRunPanel();
-		base.PrimaryButtonText = "";
-		base.CloseButtonText = "";
-		base.DefaultButton = ContentDialogButton.None;
+		PrimaryButtonText = "";
+		CloseButtonText = "";
+		DefaultButton = ContentDialogButton.None;
 		SetStatus("代理已启动。", ok: true);
 		ProxyStarted?.Invoke();
 		AutoCloseAsync();
@@ -435,7 +441,7 @@ public sealed class ProxyStartDialog : ContentDialog
 	private async Task AutoCloseAsync()
 	{
 		await Task.Delay(10000);
-		base.DispatcherQueue.TryEnqueue(delegate
+		DispatcherQueue.TryEnqueue(() =>
 		{
 			try
 			{
@@ -549,11 +555,11 @@ public sealed class ProxyStartDialog : ContentDialog
 			if (!_syncing)
 			{
 				bool valueOrDefault = _allUseCheck.IsChecked == true;
-				foreach (CheckBox accCheck in _accChecks)
+				foreach (CheckBox current in _accChecks)
 				{
-					if (accCheck.IsEnabled)
+					if (current.IsEnabled)
 					{
-						object tag = accCheck.Tag;
+						object tag = current.Tag;
 						AccountStore.LocalAccount accItem = tag as AccountStore.LocalAccount;
 						if (accItem != null)
 						{
@@ -563,14 +569,14 @@ public sealed class ProxyStartDialog : ContentDialog
 								continue;
 							}
 						}
-						accCheck.IsChecked = valueOrDefault;
+						current.IsChecked = valueOrDefault;
 					}
 				}
-				foreach (AccountPickItem pick in _picks)
+				foreach (AccountPickItem current2 in _picks)
 				{
-					if (!pick.AlreadyActive)
+					if (!current2.AlreadyActive)
 					{
-						pick.Use.IsChecked = valueOrDefault;
+						current2.Use.IsChecked = valueOrDefault;
 					}
 				}
 				SyncSelectionState();
@@ -624,11 +630,11 @@ public sealed class ProxyStartDialog : ContentDialog
 				if (!_syncing)
 				{
 					bool? isChecked = accUse.IsChecked;
-					foreach (AccountPickItem pick2 in _picks)
+					foreach (AccountPickItem current in _picks)
 					{
-						if (pick2.Account == acc && !pick2.AlreadyActive)
+						if (current.Account == acc && !current.AlreadyActive)
 						{
-							pick2.Use.IsChecked = isChecked;
+							current.Use.IsChecked = isChecked;
 						}
 					}
 					SyncSelectionState();
@@ -651,7 +657,7 @@ public sealed class ProxyStartDialog : ContentDialog
 					FontWeight = FontWeights.SemiBold,
 					Opacity = 0.9
 				});
-				foreach (string item in value.OrderBy<string, string>((string r) => r, StringComparer.Ordinal))
+				foreach (string item in value.OrderBy((string r) => r, StringComparer.Ordinal))
 				{
 					AddPickRow(stackPanel, ref cursor, acc, item, item, serverPreset.Host, serverPreset.Port, activeSnapshot);
 				}
@@ -666,7 +672,7 @@ public sealed class ProxyStartDialog : ContentDialog
 					FontWeight = FontWeights.SemiBold,
 					Opacity = 0.9
 				});
-				foreach (string item2 in value2.OrderBy<string, string>((string r) => r, StringComparer.Ordinal))
+				foreach (string item2 in value2.OrderBy((string r) => r, StringComparer.Ordinal))
 				{
 					AddPickRow(stackPanel, ref cursor, acc, item2, item2, null, 0, activeSnapshot);
 				}
@@ -752,7 +758,7 @@ public sealed class ProxyStartDialog : ContentDialog
 		bool flag = activeSnapshot.Any((ProxyCaptureService.ActiveBindingInfo b) => b.AuthAccountIndex == accountIndex && string.Equals(b.LoginName, roleName, StringComparison.Ordinal) && string.Equals(b.TargetHost ?? "", effHost ?? "", StringComparison.OrdinalIgnoreCase) && b.TargetPort == effPort);
 		string key = PickKey(acc, roleName, targetHost, targetPort);
 		bool flag2 = _pickCheckedMemory.TryGetValue(key, out var value);
-		bool preselectMatch = (!string.IsNullOrWhiteSpace(_preselectAccount) && string.Equals(acc.Account, _preselectAccount, StringComparison.Ordinal) && (string.IsNullOrWhiteSpace(_preselectRole) ? (roleName == null) : string.Equals(roleName, _preselectRole, StringComparison.Ordinal)));
+		bool preselectMatch = !string.IsNullOrWhiteSpace(_preselectAccount) && string.Equals(acc.Account, _preselectAccount, StringComparison.Ordinal) && (string.IsNullOrWhiteSpace(_preselectRole) ? (roleName == null) : string.Equals(roleName, _preselectRole, StringComparison.Ordinal));
 		CheckBox checkBox = new CheckBox
 		{
 			Content = (flag ? (label + "（已运行）") : label),
@@ -822,7 +828,7 @@ public sealed class ProxyStartDialog : ContentDialog
 			TextWrapping = TextWrapping.Wrap
 		});
 		IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> source = ProxyCaptureService.ActiveBindingsSnapshot();
-		List<(string Label, string Address)> rows = new List<(string, string)>();
+		List<(string, string)> rows = new List<(string, string)>();
 		foreach (AccountPickItem pick in _picks)
 		{
 			if (pick.Use.IsChecked != true)
@@ -846,9 +852,8 @@ public sealed class ProxyStartDialog : ContentDialog
 		};
 		foreach (var item in rows)
 		{
-			stackPanel.Children.Add(BuildRunRow(item.Label, item.Address));
+			stackPanel.Children.Add(BuildRunRow(item.Item1, item.Item2));
 		}
-		// 底部占满宽的关闭键（运行状态下不再用对话框右上角按钮）
 		Button closeBtn = new Button
 		{
 			Content = "关闭",
@@ -949,7 +954,6 @@ public sealed class ProxyStartDialog : ContentDialog
 		}
 	}
 
-	// 主题笔刷统一走 ThemeHelper（App.xaml 未定义 ThemeDictionaries，本地查表在深色主题下会拿到浅色画笔）
 	private static Brush? ThemeBrush(string key)
 	{
 		return ThemeHelper.Resolve(key);

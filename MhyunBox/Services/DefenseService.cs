@@ -200,7 +200,8 @@ public sealed class DefenseService : IDisposable
 		{
 			string[] array = File.ReadAllLines(ManifestPath);
 			string[] array2 = array;
-			foreach (string text in array2)
+			string[] array3 = array2;
+			foreach (string text in array3)
 			{
 				if (!string.IsNullOrWhiteSpace(text) && File.Exists(text))
 				{
@@ -220,7 +221,7 @@ public sealed class DefenseService : IDisposable
 		List<string> list = DeployedFiles();
 		lock (_lock)
 		{
-			foreach (IGrouping<string, string> item in list.GroupBy<string, string>((string p) => Path.GetDirectoryName(p) ?? "", StringComparer.OrdinalIgnoreCase))
+			foreach (IGrouping<string, string> item in list.GroupBy((string p) => Path.GetDirectoryName(p) ?? "", StringComparer.OrdinalIgnoreCase))
 			{
 				HashSet<string> watchFiles = new HashSet<string>(item.Select(Path.GetFileName), StringComparer.OrdinalIgnoreCase);
 				FileSystemWatcher fileSystemWatcher;
@@ -239,15 +240,15 @@ public sealed class DefenseService : IDisposable
 					LogHelper.LogError(ex, "创建文件监控失败: " + item.Key);
 					continue;
 				}
-				fileSystemWatcher.Changed += delegate(object _, FileSystemEventArgs e)
+				fileSystemWatcher.Changed += (object _, FileSystemEventArgs e) =>
 				{
 					OnFileEvent(watchFiles, e.Name, e.FullPath, "修改");
 				};
-				fileSystemWatcher.Deleted += delegate(object _, FileSystemEventArgs e)
+				fileSystemWatcher.Deleted += (object _, FileSystemEventArgs e) =>
 				{
 					OnFileEvent(watchFiles, e.Name, e.FullPath, "删除");
 				};
-				fileSystemWatcher.Renamed += delegate(object _, RenamedEventArgs e)
+				fileSystemWatcher.Renamed += (object _, RenamedEventArgs e) =>
 				{
 					OnFileEvent(watchFiles, e.OldName, e.OldFullPath, "重命名");
 				};
@@ -373,7 +374,8 @@ public sealed class DefenseService : IDisposable
 		};
 		string[] exclusionSubKeys = ExclusionSubKeys;
 		string[] array = exclusionSubKeys;
-		foreach (string text in array)
+		string[] array2 = array;
+		foreach (string text in array2)
 		{
 			foreach (string item in EnumerateValueNames("HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\" + text))
 			{
@@ -430,7 +432,8 @@ public sealed class DefenseService : IDisposable
 		catch (Exception ex2)
 		{
 			Exception ex3 = ex2;
-			LogHelper.LogError(ex3, "恢复蜜罐文件失败: " + path);
+			Exception ex4 = ex3;
+			LogHelper.LogError(ex4, "恢复蜜罐文件失败: " + path);
 		}
 		finally
 		{
@@ -516,19 +519,7 @@ public sealed class DefenseService : IDisposable
 			}
 			else
 			{
-				string text4 = string.Join("、", list.Select<(string, bool), string>(delegate((string Name, bool Enabled) a)
-				{
-					string result;
-					if (a.Enabled)
-					{
-						(result, _) = a;
-					}
-					else
-					{
-						result = a.Name + "（已禁用！）";
-					}
-					return result;
-				}));
+				string text4 = string.Join("、", list.Select(((string Name, bool Enabled) a) => a.Enabled ? a.Name : (a.Name + "（已禁用！）")));
 				sb.AppendLine("· 已安装杀软：" + text4);
 			}
 		}
@@ -746,7 +737,15 @@ public sealed class DefenseService : IDisposable
 		string text = hivePath.Substring(0, num);
 		string name = hivePath.Substring(num + 1);
 		string text2 = text;
-		RegistryKey registryKey = ((!(text2 == "HKLM")) ? ((!(text2 == "HKCU")) ? null : Registry.CurrentUser) : Registry.LocalMachine);
+		RegistryKey registryKey;
+		if (text2 == "HKLM")
+		{
+			registryKey = Registry.LocalMachine;
+		}
+		else
+		{
+			registryKey = ((!(text2 == "HKCU")) ? null : Registry.CurrentUser);
+		}
 		if (registryKey == null)
 		{
 			yield break;
@@ -807,7 +806,8 @@ public sealed class DefenseService : IDisposable
 		}
 		string[] subKeyNames = registryKey.GetSubKeyNames();
 		string[] array = subKeyNames;
-		foreach (string text in array)
+		string[] array2 = array;
+		foreach (string text in array2)
 		{
 			try
 			{

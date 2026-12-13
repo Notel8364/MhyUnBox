@@ -1,22 +1,17 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
-using System.Linq;
+using MhyunBox.Services;
+using MhyunBox.Settings;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using MhyunBox.Services;
-using MhyunBox.Settings;
 
 namespace MhyunBox.Pages;
 
-/// <summary>
-/// 「启动客户端」独立页：复用快速启动页的客户端配置与启动卡片，
-/// 内存大小 / Java 参数单独放在下方卡片，并提供各页面是否显示客户端配置卡的选择。
-/// </summary>
-public sealed class ClientLaunchPage : Page
+public sealed partial class ClientLaunchPage : Page
 {
 	private readonly RoleLauncherPanel _panel = new RoleLauncherPanel();
+
 	private readonly StackPanel _visibilityChecks = new StackPanel
 	{
 		Orientation = Orientation.Horizontal,
@@ -43,12 +38,10 @@ public sealed class ClientLaunchPage : Page
 			Opacity = 0.7,
 			TextWrapping = TextWrapping.Wrap
 		});
-
 		root.Children.Add(Card(_panel.Root));
 		root.Children.Add(Card(BuildTuningCard()));
 		root.Children.Add(Card(BuildVisibilityCard()));
 		root.Children.Add(Card(BuildClientCardsCard()));
-
 		Content = new ScrollViewer
 		{
 			Content = root,
@@ -72,7 +65,10 @@ public sealed class ClientLaunchPage : Page
 
 	private FrameworkElement BuildTuningCard()
 	{
-		StackPanel content = new StackPanel { Spacing = 8.0 };
+		StackPanel content = new StackPanel
+		{
+			Spacing = 8.0
+		};
 		content.Children.Add(new TextBlock
 		{
 			Text = "启动参数与内存",
@@ -92,7 +88,10 @@ public sealed class ClientLaunchPage : Page
 
 	private FrameworkElement BuildVisibilityCard()
 	{
-		StackPanel content = new StackPanel { Spacing = 8.0 };
+		StackPanel content = new StackPanel
+		{
+			Spacing = 8.0
+		};
 		content.Children.Add(new TextBlock
 		{
 			Text = "客户端配置卡显示位置",
@@ -114,7 +113,10 @@ public sealed class ClientLaunchPage : Page
 
 	private FrameworkElement BuildClientCardsCard()
 	{
-		StackPanel content = new StackPanel { Spacing = 8.0 };
+		StackPanel content = new StackPanel
+		{
+			Spacing = 8.0
+		};
 		content.Children.Add(new TextBlock
 		{
 			Text = "角色组与客户端卡",
@@ -135,19 +137,16 @@ public sealed class ClientLaunchPage : Page
 		int count = 0;
 		foreach (ServerPreset preset in ServerPresets.All)
 		{
-			if (preset == null || preset.IsPending || string.IsNullOrWhiteSpace(preset.Host))
+			if (preset != null && !preset.IsPending && !string.IsNullOrWhiteSpace(preset.Host))
 			{
-				continue;
+				row.Children.Add(BuildClientCardTile(preset.Name, TailPath(preset.Host + ":" + preset.Port, 48), "服务器预设"));
+				count++;
 			}
-			row.Children.Add(BuildClientCardTile(preset.Name, TailPath(preset.Host + ":" + preset.Port, 48), "服务器预设"));
-			count++;
 		}
 		foreach (ClientLaunchCard card in SettingsManager.Instance.ClientLaunchCards ?? new List<ClientLaunchCard>())
 		{
 			string direct = (card.DirectAddress ?? "").Trim();
-			row.Children.Add(BuildClientCardTile("启动卡 · " + card.Name,
-				"目录：" + TailPath(card.ClientRoot),
-				"直连：" + (direct.Length == 0 ? "未保存" : direct)));
+			row.Children.Add(BuildClientCardTile("启动卡 · " + card.Name, "目录：" + TailPath(card.ClientRoot), "直连：" + ((direct.Length == 0) ? "未保存" : direct)));
 			count++;
 		}
 		if (count == 0)
@@ -174,7 +173,10 @@ public sealed class ClientLaunchPage : Page
 
 	private FrameworkElement BuildClientCardTile(string display, string line1, string line2)
 	{
-		StackPanel body = new StackPanel { Spacing = 3.0 };
+		StackPanel body = new StackPanel
+		{
+			Spacing = 3.0
+		};
 		body.Children.Add(new TextBlock
 		{
 			Text = display,
@@ -212,7 +214,10 @@ public sealed class ClientLaunchPage : Page
 			MinHeight = 28.0,
 			Padding = new Thickness(10.0, 0.0, 10.0, 0.0)
 		};
-		launch.Click += (_, _) => _panel.LaunchEntryFromOutside(display);
+		launch.Click += (object _, RoutedEventArgs _) =>
+		{
+			_panel.LaunchEntryFromOutside(display);
+		};
 		buttons.Children.Add(launch);
 		Button load = new Button
 		{
@@ -221,7 +226,10 @@ public sealed class ClientLaunchPage : Page
 			MinHeight = 28.0,
 			Padding = new Thickness(10.0, 0.0, 10.0, 0.0)
 		};
-		load.Click += (_, _) => _panel.SelectEntryFromOutside(display);
+		load.Click += (object _, RoutedEventArgs _) =>
+		{
+			_panel.SelectEntryFromOutside(display);
+		};
 		buttons.Children.Add(load);
 		body.Children.Add(buttons);
 		return new Border
@@ -242,12 +250,21 @@ public sealed class ClientLaunchPage : Page
 		{
 			return "（留空自动查找）";
 		}
-		return value.Length <= maxLen ? value : "…" + value[^maxLen..];
+		string result;
+		if (value.Length > maxLen)
+		{
+			result = "…" + value.Substring(value.Length - maxLen);
+		}
+		else
+		{
+			result = value;
+		}
+		return result;
 	}
 
 	private CheckBox VisibilityCheck(string pageKey, string label)
 	{
-		bool hidden = SettingsManager.Instance.ClientLauncherHiddenPages?.Contains(pageKey) == true;
+		bool hidden = SettingsManager.Instance.ClientLauncherHiddenPages?.Contains(pageKey) ?? false;
 		CheckBox check = new CheckBox
 		{
 			Content = label,
@@ -255,23 +272,25 @@ public sealed class ClientLaunchPage : Page
 			FontSize = 13.0,
 			VerticalAlignment = VerticalAlignment.Center
 		};
-		check.Click += (_, _) =>
+		check.Click += (object _, RoutedEventArgs _) =>
 		{
 			try
 			{
-				AppSettings settings = SettingsManager.Instance;
-				settings.ClientLauncherHiddenPages ??= new List<string>();
-				bool show = check.IsChecked == true;
-				settings.ClientLauncherHiddenPages.RemoveAll(x => string.Equals(x, pageKey, StringComparison.OrdinalIgnoreCase));
-				if (!show)
+				AppSettings instance = SettingsManager.Instance;
+				AppSettings appSettings = instance;
+				if (appSettings.ClientLauncherHiddenPages == null)
 				{
-					settings.ClientLauncherHiddenPages.Add(pageKey);
+					List<string> list = (appSettings.ClientLauncherHiddenPages = new List<string>());
 				}
-				SettingsManager.Save(settings);
+				bool valueOrDefault = check.IsChecked == true;
+				instance.ClientLauncherHiddenPages.RemoveAll((string x) => string.Equals(x, pageKey, StringComparison.OrdinalIgnoreCase));
+				if (!valueOrDefault)
+				{
+					instance.ClientLauncherHiddenPages.Add(pageKey);
+				}
+				SettingsManager.Save(instance);
 				MainWindow.Instance?.ReloadCachedPages();
-				MainWindow.Instance?.ShowToast(show
-					? ("已显示「" + label + "」的客户端配置卡")
-					: ("已隐藏「" + label + "」的客户端配置卡"));
+				MainWindow.Instance?.ShowToast(valueOrDefault ? ("已显示「" + label + "」的客户端配置卡") : ("已隐藏「" + label + "」的客户端配置卡"));
 			}
 			catch (Exception ex)
 			{

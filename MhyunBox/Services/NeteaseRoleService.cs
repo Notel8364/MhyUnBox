@@ -73,7 +73,6 @@ public static class NeteaseRoleService
 		public long ExpireTime { get; set; }
 	}
 
-	/// <summary>角色条目（含删除冷静期信息，供角色管理弹窗使用）。</summary>
 	public sealed class RoleInfo
 	{
 		public string EntityId { get; set; } = "";
@@ -82,13 +81,11 @@ public static class NeteaseRoleService
 
 		public long ExpireTime { get; set; }
 
-		/// <summary>pre-delete 是 30 天软删除：expire_time 大于当前时间即处于删除冷静期，可撤回。</summary>
 		public bool IsPendingDelete => ExpireTime > 0;
 
-		public string DisplayName => IsPendingDelete ? Name + "（删除中·可撤回）" : Name;
+		public string DisplayName => IsPendingDelete ? (Name + "（删除中·可撤回）") : Name;
 	}
 
-	// 抓包确认：POST /game-character 请求体（创建角色），game_type 为数字、entity_id 固定 "0"、create_time 为哨兵值 555555
 	private sealed class EntityCreateGameCharacter
 	{
 		[JsonPropertyName("entity_id")]
@@ -110,7 +107,6 @@ public static class NeteaseRoleService
 		public long CreateTime { get; set; } = 555555L;
 	}
 
-	// 抓包确认：POST /game-character/pre-delete 请求体（删除角色），仅需角色 entity_id
 	private sealed class EntityDeleteGameCharacter
 	{
 		[JsonPropertyName("entity_id")]
@@ -124,6 +120,17 @@ public static class NeteaseRoleService
 
 		[JsonPropertyName("entities")]
 		public T[] Data { get; set; } = Array.Empty<T>();
+	}
+
+	public sealed class NeteaseSessionKickedException : Exception
+	{
+		public int Code { get; }
+
+		public NeteaseSessionKickedException(string message, int code = 22)
+			: base(message)
+		{
+			Code = code;
+		}
 	}
 
 	private const string ApiBase = "https://x19apigatewayobt.nie.netease.com";
@@ -177,7 +184,8 @@ public static class NeteaseRoleService
 				string[] gameTypeCandidates = GameTypeCandidates;
 				string[] array = gameTypeCandidates;
 				string[] array2 = array;
-				foreach (string gameType in array2)
+				string[] array3 = array2;
+				foreach (string gameType in array3)
 				{
 					if (names.Count >= 20)
 					{
@@ -219,7 +227,8 @@ public static class NeteaseRoleService
 		string[] masterTypeCandidates = MasterTypeCandidates;
 		string[] array = masterTypeCandidates;
 		string[] array2 = array;
-		foreach (string masterType in array2)
+		string[] array3 = array2;
+		foreach (string masterType in array3)
 		{
 			for (int offset = 0; offset < 1000; offset += 100)
 			{
@@ -317,18 +326,6 @@ public static class NeteaseRoleService
 		}
 	}
 
-	/// <summary>会话被顶（code=22「您的帐号在另一处登录」）：同账号单点登录，官方启动器在线/重新登录会把本应用的 token 顶掉。
-	/// 页面层捕获后可走 AccountAutoLoginService.ReloginAsync 自动换新会话并重试一次。</summary>
-	public sealed class NeteaseSessionKickedException : Exception
-	{
-		public int Code { get; }
-
-		public NeteaseSessionKickedException(string message, int code = 22) : base(message)
-		{
-			Code = code;
-		}
-	}
-
 	private static void ThrowIfSessionKicked(int code, string message)
 	{
 		if (code == 22)
@@ -337,30 +334,6 @@ public static class NeteaseRoleService
 		}
 	}
 
-	/// <summary>
-	/// code=10「请先登录」：本机保存的 EntityId/Token 本身已失效（会话过期/被游戏内新会话替换）。
-	/// 与 code=22（被别处顶掉）不同，但处理方式一致：换一张新会话后重试一次。
-	/// 旧版 7.5.0 在页面层直接 EnsureLoginFor 重登，所以用户看不到该错误；新版把自动链路改成「只检测不建会话」后才暴露。
-	/// </summary>
-	public sealed class NeteaseSessionExpiredException : Exception
-	{
-		public int Code { get; }
-
-		public NeteaseSessionExpiredException(string message, int code = 10) : base(message)
-		{
-			Code = code;
-		}
-	}
-
-	private static void ThrowIfSessionExpired(int code, string message)
-	{
-		if (code == 10)
-		{
-			throw new NeteaseSessionExpiredException(string.IsNullOrWhiteSpace(message) ? "请先登录（本机保存的网易会话已失效）" : message);
-		}
-	}
-
-	/// <summary>创建角色：POST /game-character（抓包逆向自官方启动器 1.15.34）</summary>
 	public static async Task<(bool Ok, string Message, string? EntityId)> CreateRoleAsync(string userId, string userToken, string gameId, string name, int gameType = 2, CancellationToken ct = default(CancellationToken))
 	{
 		if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(userToken))
@@ -383,13 +356,13 @@ public static class NeteaseRoleService
 			var (status, text) = await PostAsync("/game-character", body, userId, userToken, ct);
 			var (code, message) = ParseCode(text);
 			LogHelper.Log($"[角色创建] POST /game-character game_id={gameId} name={name} => HTTP {status} code={code} msg={message} body={Truncate(text)}");
-			string? entityId = null;
+			string entityId = null;
 			try
 			{
 				using JsonDocument doc = JsonDocument.Parse(text);
 				if (doc.RootElement.TryGetProperty("entity", out var ent) && ent.TryGetProperty("entity_id", out var eid))
 				{
-					entityId = eid.ValueKind == JsonValueKind.String ? eid.GetString() : eid.ToString();
+					entityId = ((eid.ValueKind == JsonValueKind.String) ? eid.GetString() : eid.ToString());
 				}
 			}
 			catch
@@ -397,10 +370,10 @@ public static class NeteaseRoleService
 			}
 			if (code == 0)
 			{
-				return (Ok: true, Message: "角色「" + name + "」创建成功" + (entityId != null ? "（entity_id=" + entityId + "）" : ""), EntityId: entityId);
+				return (Ok: true, Message: "角色「" + name + "」创建成功" + ((entityId != null) ? ("（entity_id=" + entityId + "）") : ""), EntityId: entityId);
 			}
 			ThrowIfSessionKicked(code, message);
-			return (Ok: false, Message: "创建角色失败 code=" + code + (string.IsNullOrEmpty(message) ? "" : "：" + message), EntityId: null);
+			return (Ok: false, Message: "创建角色失败 code=" + code + (string.IsNullOrEmpty(message) ? "" : ("：" + message)), EntityId: null);
 		}
 		catch (Exception ex)
 		{
@@ -409,7 +382,6 @@ public static class NeteaseRoleService
 		}
 	}
 
-	/// <summary>删除角色：POST /game-character/pre-delete（抓包逆向自官方启动器 1.15.34）</summary>
 	public static async Task<(bool Ok, string Message)> DeleteRoleAsync(string userId, string userToken, string characterEntityId, CancellationToken ct = default(CancellationToken))
 	{
 		if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(userToken))
@@ -434,7 +406,7 @@ public static class NeteaseRoleService
 				return (Ok: true, Message: "角色删除成功");
 			}
 			ThrowIfSessionKicked(code, message);
-			return (Ok: false, Message: "删除角色失败 code=" + code + (string.IsNullOrEmpty(message) ? "" : "：" + message));
+			return (Ok: false, Message: "删除角色失败 code=" + code + (string.IsNullOrEmpty(message) ? "" : ("：" + message)));
 		}
 		catch (Exception ex)
 		{
@@ -443,8 +415,6 @@ public static class NeteaseRoleService
 		}
 	}
 
-	/// <summary>取消删除角色：POST /game-character/cancel-pre-delete（抓包逆向自官方启动器 1.15.34）。
-	/// pre-delete 是 30 天冷静期软删除，cancel-pre-delete 将 expire_time 归零恢复角色。</summary>
 	public static async Task<(bool Ok, string Message)> CancelDeleteRoleAsync(string userId, string userToken, string characterEntityId, CancellationToken ct = default(CancellationToken))
 	{
 		if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(userToken))
@@ -469,7 +439,7 @@ public static class NeteaseRoleService
 				return (Ok: true, Message: "已取消删除，角色恢复");
 			}
 			ThrowIfSessionKicked(code, message);
-			return (Ok: false, Message: "取消删除失败 code=" + code + (string.IsNullOrEmpty(message) ? "" : "：" + message));
+			return (Ok: false, Message: "取消删除失败 code=" + code + (string.IsNullOrEmpty(message) ? "" : ("：" + message)));
 		}
 		catch (Exception ex)
 		{
@@ -478,7 +448,6 @@ public static class NeteaseRoleService
 		}
 	}
 
-	/// <summary>查询服务器下全部角色（含 entity_id 与删除冷静期状态，供角色管理弹窗使用）。</summary>
 	public static async Task<List<RoleInfo>> QueryRolesAsync(string userId, string userToken, string gameId, CancellationToken ct = default(CancellationToken))
 	{
 		List<RoleInfo> roles = new List<RoleInfo>();
@@ -486,11 +455,11 @@ public static class NeteaseRoleService
 		{
 			return roles;
 		}
-		// 与 CaptureRolesAsync 同款：game_type 依次尝试已知取值，取到非空即止（正常联机服务器为 "2"）
 		int lastCode = 0;
-		string? lastMessage = null;
+		string lastMessage = null;
 		bool anySucceeded = false;
-		foreach (string gameType in GameTypeCandidates)
+		string[] gameTypeCandidates = GameTypeCandidates;
+		foreach (string gameType in gameTypeCandidates)
 		{
 			string body = JsonSerializer.Serialize(new EntityQueryGameCharacters
 			{
@@ -505,7 +474,6 @@ public static class NeteaseRoleService
 			LogHelper.Log($"[角色管理] POST /game-character/query/user-game-characters game_id={gameId} game_type={gameType} => HTTP {status} code={code} msg={message} body={Truncate(text)}");
 			if (code == 22)
 			{
-				// 会话被顶：继续换 game_type 试没有意义，直接抛出让页面层走自动重登
 				ThrowIfSessionKicked(code, message);
 			}
 			if (code != 0)
@@ -517,14 +485,12 @@ public static class NeteaseRoleService
 			anySucceeded = true;
 			try
 			{
-				List<RoleInfo> page = JsonSerializer.Deserialize<Entities<EntityGameCharacter>>(text)?.Data?
-					.Where((EntityGameCharacter c) => !string.IsNullOrWhiteSpace(c.Name))
-					.Select((EntityGameCharacter c) => new RoleInfo
-					{
-						EntityId = c.EntityId,
-						Name = c.Name,
-						ExpireTime = c.ExpireTime
-					}).ToList() ?? new List<RoleInfo>();
+				List<RoleInfo> page = JsonSerializer.Deserialize<Entities<EntityGameCharacter>>(text)?.Data?.Where((EntityGameCharacter c) => !string.IsNullOrWhiteSpace(c.Name)).Select((EntityGameCharacter c) => new RoleInfo
+				{
+					EntityId = c.EntityId,
+					Name = c.Name,
+					ExpireTime = c.ExpireTime
+				}).ToList() ?? new List<RoleInfo>();
 				if (page.Count > 0)
 				{
 					roles.AddRange(page);
@@ -535,15 +501,13 @@ public static class NeteaseRoleService
 			{
 			}
 		}
-		// 2026-11-20 修复：所有 game_type 都失败时不能再静默返回空列表（弹窗会误报「还没有角色」）
 		if (!anySucceeded)
 		{
-			throw new InvalidOperationException("角色查询失败 code=" + lastCode + (string.IsNullOrEmpty(lastMessage) ? "" : "：" + lastMessage));
+			throw new InvalidOperationException("角色查询失败 code=" + lastCode + (string.IsNullOrEmpty(lastMessage) ? "" : ("：" + lastMessage)));
 		}
 		return roles;
 	}
 
-	/// <summary>查询服务器下角色（含 entity_id，用于删除）</summary>
 	public static async Task<List<(string EntityId, string Name)>> QueryCharacterEntitiesAsync(string userId, string userToken, string gameId, string gameType, CancellationToken ct)
 	{
 		string body = JsonSerializer.Serialize(new EntityQueryGameCharacters
@@ -563,9 +527,7 @@ public static class NeteaseRoleService
 		}
 		try
 		{
-			return JsonSerializer.Deserialize<Entities<EntityGameCharacter>>(text)?.Data?
-				.Select((EntityGameCharacter c) => (c.EntityId, c.Name))
-				.ToList() ?? new List<(string, string)>();
+			return JsonSerializer.Deserialize<Entities<EntityGameCharacter>>(text)?.Data?.Select((EntityGameCharacter c) => (EntityId: c.EntityId, Name: c.Name)).ToList() ?? new List<(string, string)>();
 		}
 		catch
 		{
@@ -575,8 +537,10 @@ public static class NeteaseRoleService
 
 	private static async Task<(int Status, string Body)> PostAsync(string path, string body, string userId, string userToken, CancellationToken ct)
 	{
-		// 角色拉取是登录成功后的第一步，必须直连（用户挂加速器时系统代理会劫持网易 API）
-		using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false });
+		using HttpClient http = new HttpClient(new HttpClientHandler
+		{
+			UseProxy = false
+		});
 		using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "https://x19apigatewayobt.nie.netease.com" + path);
 		request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 		foreach (KeyValuePair<string, string> item2 in NeteaseCipher.ComputeHttpRequestToken(path, body, userId, userToken))

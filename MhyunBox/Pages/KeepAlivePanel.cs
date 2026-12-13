@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -18,7 +18,7 @@ namespace MhyunBox.Pages;
 /// 换节点保活 / 重置指纹保活 / 修复登录环境按钮。
 /// 从账号绑定页迁来并重新排版（2026-12-07）。
 /// </summary>
-public sealed class KeepAlivePanel : StackPanel
+public sealed partial class KeepAlivePanel : StackPanel
 {
 	private ComboBox _nodeCombo;
 	private ToggleSwitch _compatSwitch;
