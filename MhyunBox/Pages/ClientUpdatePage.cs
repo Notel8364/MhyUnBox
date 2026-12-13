@@ -29,6 +29,7 @@ public sealed partial class ClientUpdatePage : Page
 	private TextBlock _warnText;
 
 	private CheckBox _snapCheck;
+	private CheckBox _recycleCheck;
 
 	private TextBox _pclPathBox;
 
@@ -170,6 +171,12 @@ public sealed partial class ClientUpdatePage : Page
 			IsChecked = true
 		};
 		stackPanel2.Children.Add(_snapCheck);
+		_recycleCheck = new CheckBox
+		{
+			Content = "删除本地包时自动移入回收站",
+			IsChecked = true
+		};
+		stackPanel2.Children.Add(_recycleCheck);
 		stackPanel.Children.Add(stackPanel2);
 		stackPanel.Children.Add(new TextBlock
 		{
@@ -611,6 +618,7 @@ public sealed partial class ClientUpdatePage : Page
 
 	private void AppendLog(string msg)
 	{
+		LogHelper.Log("[更新客户端] " + msg);
 		_queue.TryEnqueue(() =>
 		{
 			TextBlock logBox = _logBox;
@@ -621,6 +629,7 @@ public sealed partial class ClientUpdatePage : Page
 
 	private void SetBusy(bool busy, string status)
 	{
+		LogHelper.Log("[更新客户端] 状态=" + status);
 		_queue.TryEnqueue(() =>
 		{
 			_progress.Visibility = ((!busy) ? Visibility.Collapsed : Visibility.Visible);
@@ -789,7 +798,8 @@ public sealed partial class ClientUpdatePage : Page
 		ClientUpdater.LocalPkgInfo pkg = _pkgItems[selectedIndex];
 		try
 		{
-			File.Delete(pkg.Path);
+			if (_recycleCheck?.IsChecked == true) { RecycleFile(pkg.Path); }
+			else { File.Delete(pkg.Path); }
 			string marker = pkg.Path + ".installed";
 			if (File.Exists(marker))
 			{
@@ -1009,6 +1019,7 @@ public sealed partial class ClientUpdatePage : Page
 
 	private async Task<string?> FetchLatestUrlCoreAsync(CancellationToken ct)
 	{
+		LogHelper.Log("[更新客户端] 开始自动获取资源包地址…");
 		long gameId = Selected()?.GameId ?? 0;
 		if (gameId <= 0)
 		{
@@ -1282,6 +1293,43 @@ public sealed partial class ClientUpdatePage : Page
 		}
 		catch
 		{
+		}
+	}
+
+	// ===== 2026-12-13：本地包移入回收站（不永久删除）=====
+	[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+	private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
+
+	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+	private struct SHFILEOPSTRUCT
+	{
+		public IntPtr hwnd;
+		public uint wFunc;
+		public string pFrom;
+		public string pTo;
+		public ushort fFlags;
+		public bool fAnyOperationsAborted;
+		public IntPtr hNameMappings;
+		public string lpszProgressTitle;
+	}
+
+	private static void RecycleFile(string path)
+	{
+		try
+		{
+			var fo = new SHFILEOPSTRUCT
+			{
+				hwnd = IntPtr.Zero,
+				wFunc = 3, // FO_DELETE
+				pFrom = path + "\0\0",
+				fFlags = 0x10 | 0x40 // FOF_ALLOWUNDO | FOF_NOCONFIRMATION
+			};
+			SHFileOperation(ref fo);
+		}
+		catch (Exception ex)
+		{
+			LogHelper.Log("[更新客户端] 移入回收站失败，改为直接删除：" + ex.Message);
+			if (File.Exists(path)) { File.Delete(path); }
 		}
 	}
 

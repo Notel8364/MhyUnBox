@@ -337,7 +337,15 @@ public static class OfficialClientLauncher
 			}
 			if (root == null)
 			{
-				result.Message = "「布吉岛」需要用官方 1.20.1 脱盒版客户端启动（目录内需有 versions\\1.20\\1.20.json）；当前目录不是可识别的官方客户端：" + ((explicitRoot.Length > 0) ? explicitRoot : "(未指定)");
+				// 2026-12-13：root==null（如布吉岛 1.21.11 PCL 版本目录）必须回退 PCL Detect，
+				// 否则用户选了合法 PCL 目录也会被误判"需要 1.20.1"。
+				PclClientInfo bjdPcl = PclClientLauncher.Detect(explicitRoot)
+					?? PclClientLauncher.Detect(SettingsManager.Instance.OfficialClientRoot ?? "");
+				if (bjdPcl != null)
+				{
+					return LaunchViaPcl(bjdPcl, targetHost, targetPort, loginName, authAccountIndex, uid, javaHome, consoleJava, memoryArg, extraJvmArgs);
+				}
+				result.Message = "未找到可识别的官方/PCL 客户端目录（需含 versions/<版本>/<版本>.json）：" + ((explicitRoot.Length > 0) ? explicitRoot : "(未指定)");
 				LogHelper.Log("[官方客户端] " + result.Message);
 				return result;
 			}

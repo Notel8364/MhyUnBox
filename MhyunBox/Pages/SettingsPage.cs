@@ -226,6 +226,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			OnLoaded();
 			RelayoutSettings(ActualWidth);
 			EnsureVersionFooter();
+			EnsureKeepAlivePanel();
 		};
 	}
 

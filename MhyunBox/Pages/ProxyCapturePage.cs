@@ -318,8 +318,8 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 	{
 		try
 		{
-			// 2026-12-13：按用户要求把「打开抓取目录」「停止全部代理」两个键移到「一键启动」后面
-			//（同一行），不再放在第二行。
+			// 2026-12-13 定版：只把「打开抓取目录」放到「一键启动」后面同一行；
+			// 「停止全部代理」单独放第二行（用户要求，避免一行过挤和右边框沉边）。
 			if (!(XamlScope.Find(this, "OneClickStartButton") is FrameworkElement oneClick))
 			{
 				oneClick = XamlScope.Find(this, "StopButton") as FrameworkElement;
@@ -339,16 +339,32 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 			{
 				baseIndex = firstRow.Children.Count;
 			}
-			if ((object)stopAll.Parent != firstRow || (object)captureDir.Parent != firstRow
-				|| firstRow.Children.IndexOf(captureDir) != baseIndex + 1
-				|| firstRow.Children.IndexOf(stopAll) != baseIndex + 2)
+			// 打开抓取目录 → 一键启动后
+			if ((object)captureDir.Parent != firstRow || firstRow.Children.IndexOf(captureDir) != baseIndex + 1)
 			{
-				MoveTo(firstRow, stopAll, baseIndex + 1);
 				MoveTo(firstRow, captureDir, baseIndex + 1);
-				if (captureDir.Parent == firstRow && stopAll.Parent == firstRow)
+			}
+			// 停止全部代理 → 独立第二行
+			Panel host = firstRow.Parent as Panel;
+			if (host == null)
+			{
+				return;
+			}
+			int rowIndex = host.Children.IndexOf(firstRow);
+			if ((object)stopAll.Parent != host)
+			{
+				if (stopAll.Parent is Panel oldParent)
 				{
-					CleanEmptyButtonRows(firstRow.Parent as Panel);
+					oldParent.Children.Remove(stopAll);
 				}
+				StackPanel secondRow = new StackPanel
+				{
+					Orientation = Orientation.Horizontal,
+					Spacing = 20.0,
+					Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
+				};
+				host.Children.Insert(Math.Min(rowIndex + 1, host.Children.Count), secondRow);
+				secondRow.Children.Add(stopAll);
 			}
 		}
 		catch (Exception ex)
@@ -1846,7 +1862,16 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 		{
 			Title = "查看端口",
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-			XamlRoot = XamlRoot
+			XamlRoot = XamlRoot,
+			// 2026-12-13：背景图片模式下弹窗不能跟着透明——按明暗主题给实色背景，
+			// 同时补一圈边框消除右边框"沉边"。
+			Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(ThemeHelper.IsDark
+				? Windows.UI.Color.FromArgb(255, 32, 32, 36)
+				: Windows.UI.Color.FromArgb(255, 248, 248, 250)),
+			BorderThickness = new Thickness(1.0),
+			BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(ThemeHelper.IsDark
+				? Windows.UI.Color.FromArgb(255, 90, 90, 100)
+				: Windows.UI.Color.FromArgb(255, 210, 210, 218))
 		};
 		Button button2 = new Button
 		{

@@ -1891,13 +1891,11 @@ public sealed partial class RoleLauncherPanel
 				{
 					proxyPort = ResolveProxyPort(preset.Host);
 				}
+				// 2026-12-13：不要求代理先行——无代理也允许启动客户端（进主菜单，
+				// 进服时再由客户端/模组直连或用户手动开代理）。port=0 时 Launch 按主菜单模式启动。
 				if (proxyPort == 0)
 				{
-					string noProxy = "「" + preset.Name + "」还没有运行中的代理：请先在「代理启动」页启动角色代理；也可在直连端口填 127.0.0.1:端口";
-					SetNotice(noProxy, 20);
-					MainWindow.Instance?.ShowToast(noProxy, false);
-					LogHelper.Log("[启动客户端] " + noProxy);
-					return;
+					SetNotice("未检测到角色代理，将以无代理模式启动客户端（仅进主菜单）…", 8);
 				}
 				ResolveBindingRole(proxyPort, out var roleName, out var uid, out var accountIndex);
 				FakeLauncherService fake = FakeLauncherService.Start(9876, "127.0.0.1", proxyPort, preset.Name);
