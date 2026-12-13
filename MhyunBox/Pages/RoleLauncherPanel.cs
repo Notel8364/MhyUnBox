@@ -668,13 +668,13 @@ public sealed partial class RoleLauncherPanel
 		else if (IsBjd(preset))
 		{
 			int port = ResolveLoopbackPort((_directBox.Text ?? "").Trim());
-			bool bjdShared = false;
+
 			if (port == 0)
 			{
 				port = ResolveProxyPort(preset.Host);
-				bjdShared = port > 0 && BjdProxyService.IsActive && BjdProxyService.ActivePort == port && ResolveProxyPort(preset.Host) == 0;
+
 			}
-			_status.Text = ((port > 0) ? ("「" + preset.Name + "」代理 127.0.0.1:" + port + (bjdShared ? "（布吉岛 A/B 会话共享）" : "") + "，点「启动客户端」脱盒进服") : ("「" + preset.Name + "」暂无运行中的代理：请先在「代理启动」页启动角色代理，或启动布吉岛 A/B 会话共享代理；也可在直连端口填 127.0.0.1:端口"));
+			_status.Text = ((port > 0) ? ("「" + preset.Name + "」代理 127.0.0.1:" + port + "，点「启动客户端」脱盒进服") : ("「" + preset.Name + "」暂无运行中的代理：请先在「代理启动」页启动角色代理，也可在直连端口填 127.0.0.1:端口"));
 		}
 		else
 		{
@@ -1884,16 +1884,16 @@ public sealed partial class RoleLauncherPanel
 			LogHelper.Log("[启动客户端] 本次启动内存参数: " + memoryArg + "（模式=" + (settings.OfficialClientMemoryMode ?? "global") + "），附加参数=" + ((extraJvm.Length == 0) ? "(无)" : extraJvm));
 			if (IsBjd(preset))
 			{
+				// 2026-12-13：去掉 A/B 会话共享代理（该方案与作用已被官方修复，不再需要双会话）。
+				// 启动键只启动一次客户端：有角色代理就连，没有就提示。
 				int proxyPort = ResolveLoopbackPort(directText);
-				bool bjdShared = false;
 				if (proxyPort == 0)
 				{
-					proxyPort = ResolveProxyPort(preset.Host, includeBjdPort: true);
-					bjdShared = proxyPort > 0 && ResolveProxyPort(preset.Host) == 0;
+					proxyPort = ResolveProxyPort(preset.Host);
 				}
 				if (proxyPort == 0)
 				{
-					string noProxy = "「" + preset.Name + "」还没有运行中的代理：请先在「代理启动」页启动角色代理，或启动布吉岛 A/B 会话共享代理；也可在直连端口填 127.0.0.1:端口";
+					string noProxy = "「" + preset.Name + "」还没有运行中的代理：请先在「代理启动」页启动角色代理；也可在直连端口填 127.0.0.1:端口";
 					SetNotice(noProxy, 20);
 					MainWindow.Instance?.ShowToast(noProxy, false);
 					LogHelper.Log("[启动客户端] " + noProxy);
@@ -1901,7 +1901,7 @@ public sealed partial class RoleLauncherPanel
 				}
 				ResolveBindingRole(proxyPort, out var roleName, out var uid, out var accountIndex);
 				FakeLauncherService fake = FakeLauncherService.Start(9876, "127.0.0.1", proxyPort, preset.Name);
-				SetNotice("正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort + (bjdShared ? " · 布吉岛 A/B 会话共享" : "") + "）…", 8);
+				SetNotice("正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort + "）…", 8);
 				OfficialClientLaunchResult r = await Task.Run(() => OfficialClientLauncher.Launch(proxyPort, (roleName.Length == 0) ? null : roleName, accountIndex, (launchRoot.Length == 0) ? null : launchRoot, consoleJava: false, null, 2, fake.Port, uid, null, (javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm));
 				if (!r.Ok)
 				{

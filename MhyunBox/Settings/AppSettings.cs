@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 namespace MhyunBox.Settings;
 
@@ -241,4 +241,41 @@ public class AppSettings
 	public bool ShowAdvancedSessionInfo { get; set; }
 
 	public bool ShowNexusNoticesOnStartup { get; set; }
+	// ===== 2026-12-13 从 12/8 快照移植：布吉岛指纹/登录节点/设备指纹保活相关设置 =====
+		/// 机理：code=32「地区维护」并非真维护，是命中的接入节点按本机环境拒绝；
+	/// 手动指定另一接入节点可绕开，对齐沙盒换节点后能进服的效果。
+	/// </summary>
+	public string LoginCoreNode { get; set; } = "";
+		/// BootstrapMd5=1.21.11.jar 的 MD5（1C752FEE…，launchwrapper 语义实证下的主 jar 候选）。
+	/// 关（默认）= 沿用 1.12.2 指纹（历史可用，未知服务端是否强校验时保守不动）。
+	/// </summary>
+	public bool BjdFingerprint1211 { get; set; }
+
+	// ===== 2026-12-11 白端指纹对齐（hosts + 单端口分发）的持久化配置 =====
+		/// （与官方启动器完全一致），并用 hosts 劫持把域名指到本机分发器。
+	/// 默认 true：这是「正常对局匹配」的必要条件，关掉会退回下发 127.0.0.1:&lt;角色端口&gt; 的旧行为。
+	/// </summary>
+	public bool BjdWhiteFingerprint { get; set; } = true;
+		/// 2026-12-11 白端新号抓包实证：2 = 正常对局（1799 回执 ret=0, gameid=2）；0 = 黑屋/挂号场景。
+	/// 持久化为可配置项，服务端调整时无需重新编译。
+	/// </summary>
+	public int BjdPlayGameId { get; set; } = 2;
+		/// 关闭后仍会下发 pc.bjdmc.net:25565，但客户端会连到真实服务器（不走本地代理），
+	/// 角色改写能力会失效 —— 仅在排障时使用。
+	/// </summary>
+	public bool BjdAutoHostsRedirect { get; set; } = true;
+		/// 程序退出时是否还原 hosts。默认 true：避免残留项影响其它程序。
+	/// 若为 false，hosts 中的 pc.bjdmc.net 会一直指向 127.0.0.1（下次启动若未开分发器会导致无法连服）。
+	/// </summary>
+	public bool BjdRestoreHostsOnExit { get; set; } = true;
+		/// <summary>
+	/// 上次成功分流到的角色名（诊断用，记录白端指纹对齐链路最近一次生效的角色）。
+	/// </summary>
+	public string BjdLastRoutedRole { get; set; } = "";
+		/// <summary>上次白端指纹对齐生效的时间戳（ISO8601，诊断用）。</summary>
+	public string BjdLastFingerprintAt { get; set; } = "";
+		/// <summary>客户端更新安装完成后自动删除下载的资源包（默认不删，保留便于重装/复用）。</summary>
+	public bool AutoDeleteResPkgAfterInstall { get; set; }
+
+	/// <summary>旧版 Cookie 级保活间隔（分钟）；保活机制已改为账密重登，此字段不再读取。</summary>
 }

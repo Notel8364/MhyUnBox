@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -1531,4 +1531,58 @@ public sealed class NeteaseLogin : IDisposable
 		}
 		return stringBuilder.ToString();
 	}
+	// ===== 2026-12-13 从 12/8 快照移植：登录节点自选（登录环境修复卡依赖）=====
+	public static void ResetCoreEndpoints()
+	{
+		lock (CoreEndpointsGate)
+		{
+			_coreEndpoints = null;
+			_coreEndpointsAt = DateTime.MinValue;
+		}
+		LogHelper.Log("[网易登录] 已清除接入点缓存，下次登录按当前自选节点重建");
+	}
+
+	private static string HostForEndpoint(string endpoint)
+	{
+		try
+		{
+			string noScheme = endpoint.Replace("https://", "").Replace("http://", "");
+			int colon = noScheme.IndexOf(':');
+			string host = colon >= 0 ? noScheme.Substring(0, colon) : noScheme;
+			if (IPAddress.TryParse(host, out _))
+			{
+				return CoreHost;
+			}
+			return host;
+		}
+		catch
+		{
+			return CoreHost;
+		}
+	}
+
+	// ===== 2026-12-13 从 12/8 快照移植：登录网关节点清单 =====
+
+
+
+	/// <summary>
+	/// 账号绑定页可选的登录网关节点。value = 传给 GetCoreEndpoints 的 host（可带端口），
+	/// 空 value = 自动（域名 + DNS 解析 IP 轮换）。这些 host 来自线上 release.json 与 SDK 二进制字符串，
+	/// 均为网易官方域名，仅在请求 Host 头与 SNI 上切换，不改协议、不改账号凭据。
+	/// </summary>
+	public static readonly IReadOnlyList<KeyValuePair<string, string>> CoreNodeChoices =
+		new List<KeyValuePair<string, string>>
+		{
+			new KeyValuePair<string, string>("自动（推荐）", ""),
+			new KeyValuePair<string, string>("主网关 x19obtcore（默认）", CoreHost + ":8443"),
+			new KeyValuePair<string, string>("主网关 x19obtcore · 443", CoreHost + ":443"),
+			new KeyValuePair<string, string>("灰度 x19mclobtgray · 9443", "x19mclobtgray.nie.netease.com:9443"),
+			new KeyValuePair<string, string>("备用 Web x19mclobt", "x19mclobt.nie.netease.com:8443"),
+			new KeyValuePair<string, string>("认证 g79authobt", "g79authobt.nie.netease.com:8443")
+		};
+
+	/// <summary>
+	/// Host 头：域名节点（含自选的灰度/备用域名）用自身 host，只有纯 IP 直连节点才回落到
+
+
 }

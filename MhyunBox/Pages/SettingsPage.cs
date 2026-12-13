@@ -199,6 +199,8 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 	private static string BackgroundsFolder => Path.Combine(AppContext.BaseDirectory, "Assets", "Backgrounds");
 
+	private KeepAlivePanel? _keepAlivePanel;
+
 	public SettingsPage()
 	{
 		_loading = true;
@@ -1693,4 +1695,31 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 	public void Connect(int connectionId, object target)
 	{
 	}
+	/// <summary>
+	/// 账号登录环境卡片：紧跟主题/背景设置块（SettingsGrid）下方，只插一次。
+	/// 兼容开关、代理模式、登录节点、保活与修复入口统一在这里（2026-12-13 恢复）。
+	/// </summary>
+	private void EnsureKeepAlivePanel()
+	{
+		try
+		{
+			if (_keepAlivePanel != null && SettingsRoot.Children.Contains(_keepAlivePanel))
+			{
+				return;
+			}
+			if (_keepAlivePanel == null)
+			{
+				_keepAlivePanel = new KeepAlivePanel();
+			}
+			int gridIndex = SettingsRoot.Children.IndexOf(SettingsGrid);
+			int insertAt = gridIndex >= 0 ? gridIndex : SettingsRoot.Children.Count;
+			SettingsRoot.Children.Insert(insertAt, _keepAlivePanel);
+			LogHelper.Log("[设置页] 登录环境修复卡片已插入 SettingsRoot（index=" + insertAt + "）");
+		}
+		catch (Exception ex)
+		{
+			LogHelper.Log("[设置页] 登录环境修复卡片插入失败：" + ex.Message);
+		}
+	}
+
 }

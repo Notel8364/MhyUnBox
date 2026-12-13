@@ -317,14 +317,15 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 	{
 		try
 		{
-			FrameworkElement stop = XamlScope.Find(this, "StopButton") as FrameworkElement;
-			if (!(stop?.Parent is Panel firstRow))
+			// 2026-12-13：按用户要求把「打开抓取目录」「停止全部代理」两个键移到「一键启动」后面
+			//（同一行），不再放在第二行。
+			if (!(XamlScope.Find(this, "OneClickStartButton") is FrameworkElement oneClick))
+			{
+				oneClick = XamlScope.Find(this, "StopButton") as FrameworkElement;
+			}
+			if (!(oneClick?.Parent is Panel firstRow))
 			{
 				return;
-			}
-			if (XamlScope.Find(this, "OneClickStartButton") is FrameworkElement { Parent: Panel row } oneClick)
-			{
-				row.Children.Remove(oneClick);
 			}
 			FrameworkElement stopAll = XamlScope.Find(this, "StopAllButton") as FrameworkElement;
 			FrameworkElement captureDir = XamlScope.Find(this, "OpenCaptureDirButton") as FrameworkElement;
@@ -332,11 +333,17 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 			{
 				return;
 			}
-			int stopIndex = firstRow.Children.IndexOf(stop);
-			if ((object)stopAll.Parent != firstRow || (object)captureDir.Parent != firstRow || firstRow.Children.IndexOf(stopAll) != stopIndex + 1 || firstRow.Children.IndexOf(captureDir) != stopIndex + 2)
+			int baseIndex = firstRow.Children.IndexOf(oneClick);
+			if (baseIndex < 0)
 			{
-				MoveTo(firstRow, captureDir, stopIndex + 1);
-				MoveTo(firstRow, stopAll, stopIndex + 1);
+				baseIndex = firstRow.Children.Count;
+			}
+			if ((object)stopAll.Parent != firstRow || (object)captureDir.Parent != firstRow
+				|| firstRow.Children.IndexOf(captureDir) != baseIndex + 1
+				|| firstRow.Children.IndexOf(stopAll) != baseIndex + 2)
+			{
+				MoveTo(firstRow, stopAll, baseIndex + 1);
+				MoveTo(firstRow, captureDir, baseIndex + 1);
 				if (captureDir.Parent == firstRow && stopAll.Parent == firstRow)
 				{
 					CleanEmptyButtonRows(firstRow.Parent as Panel);

@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using MhyunBox.Services.BjdProxy;
 using MhyunBox.Settings;
 
 namespace MhyunBox.Services;
@@ -102,6 +103,40 @@ public sealed class NeteaseAuthBridge
 			throw new InvalidOperationException("尚未生成 secret 或解析公钥");
 		}
 		return ComputeSha1Hex(_serverIdStr, _ownSecret, _realPubDer);
+	}
+
+	/// <summary>
+	/// join 指纹集中构造（2026-12-13 恢复 12/8 实现）：三处 join 原本各自硬编码 1.12.2 指纹。
+	/// 「布吉岛 1.21.11 指纹拟真」开关（AppSettings.BjdFingerprint1211）开启且当前为布吉岛时
+	/// 改用官方 1.21.11 真值（内存抓包实证）；其它服务器与默认状态保持 1.12.2 历史值。
+	/// 该开关只影响布吉岛 1.21.11 客户端的 join 指纹，1.12.2 机器人（失落世界/元素之诗）不受影响。
+	/// </summary>
+	public static YggdrasilGameProfile BuildJoinProfile(long gameId, string entityId, string token, string modsJson)
+	{
+		bool use1211 = gameId == BjdGate.GameId && SettingsManager.Instance.BjdFingerprint1211;
+		if (use1211)
+		{
+			return new YggdrasilGameProfile
+			{
+				GameId = gameId.ToString(),
+				GameVersion = "1.21.11",
+				BootstrapMd5 = "1C752FEE9812E10096BCFEBD1DFE0A06",
+				DatFileMd5 = "AEEA6416F00E6ECDE4B21FAB15882043",
+				ModsJson = modsJson,
+				UserId = int.Parse(entityId),
+				UserToken = token
+			};
+		}
+		return new YggdrasilGameProfile
+		{
+			GameId = gameId.ToString(),
+			GameVersion = "1.12.2",
+			BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
+			DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
+			ModsJson = modsJson,
+			UserId = int.Parse(entityId),
+			UserToken = token
+		};
 	}
 
 	public async Task<bool> JoinServerAsync(CancellationToken ct)
@@ -340,16 +375,7 @@ public sealed class NeteaseAuthBridge
 							{
 								LogHelper.Log("[认证] GameStart 成功(code=10重登重试): " + text7);
 								string modsJson3 = await GetModsJsonAsync(fresh3.EntityId, fresh3.Token, ct);
-								YggdrasilGameProfile profile3 = new YggdrasilGameProfile
-								{
-									GameId = GameId.ToString(),
-									GameVersion = "1.12.2",
-									BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
-									DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
-									ModsJson = modsJson3,
-									UserId = int.Parse(fresh3.EntityId),
-									UserToken = fresh3.Token
-								};
+								YggdrasilGameProfile profile3 = BuildJoinProfile(GameId, fresh3.EntityId, fresh3.Token, modsJson3);
 								YggdrasilResult retryResult3 = await NeteaseYggdrasil.JoinServerAsync(profile3, certification, null, null, ct);
 								if (retryResult3.Success)
 								{
@@ -381,16 +407,7 @@ public sealed class NeteaseAuthBridge
 			}
 			LogHelper.Log("[认证] GameStart 成功: " + tuple.Item2);
 			string modsJson4 = await GetModsJsonAsync(entityId, token, ct);
-			YggdrasilGameProfile profile4 = new YggdrasilGameProfile
-			{
-				GameId = GameId.ToString(),
-				GameVersion = "1.12.2",
-				BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
-				DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
-				ModsJson = modsJson4,
-				UserId = int.Parse(entityId),
-				UserToken = token
-			};
+			YggdrasilGameProfile profile4 = BuildJoinProfile(GameId, entityId, token, modsJson4);
 			YggdrasilResult yggdrasilResult = await NeteaseYggdrasil.JoinServerAsync(profile4, certification, null, null, ct);
 			if (!yggdrasilResult.Success)
 			{
@@ -418,16 +435,7 @@ public sealed class NeteaseAuthBridge
 							{
 								LogHelper.Log("[认证] GameStart 成功(重试): " + text8);
 								string modsJson5 = await GetModsJsonAsync(fresh4.EntityId, fresh4.Token, ct);
-								YggdrasilGameProfile profile5 = new YggdrasilGameProfile
-								{
-									GameId = GameId.ToString(),
-									GameVersion = "1.12.2",
-									BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
-									DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
-									ModsJson = modsJson5,
-									UserId = int.Parse(fresh4.EntityId),
-									UserToken = fresh4.Token
-								};
+								YggdrasilGameProfile profile5 = BuildJoinProfile(GameId, fresh4.EntityId, fresh4.Token, modsJson5);
 								YggdrasilResult retryResult4 = await NeteaseYggdrasil.JoinServerAsync(profile5, certification, null, null, ct);
 								if (retryResult4.Success)
 								{

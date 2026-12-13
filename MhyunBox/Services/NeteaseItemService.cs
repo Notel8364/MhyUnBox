@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Text;
@@ -370,4 +370,100 @@ public static class NeteaseItemService
 		}
 		return (s.Length > 300) ? (s.Substring(0, 300) + "…") : s;
 	}
+	// ===== 2026-12-13 从 12/8 快照移植：ItemFetchResult/VerboseAsync =====
+	public sealed class ItemFetchResult
+	{
+		public string? Url;
+
+		public string? FailReason;
+
+		public bool AuthFailed;
+	}
+
+	public static async Task<ItemFetchResult> FetchLatestItemUrlVerboseAsync(long gameId, string userId, string userToken, Action<string>? log, CancellationToken ct)
+	{
+		ItemFetchResult result = new ItemFetchResult();
+		if (gameId <= 0)
+		{
+			result.FailReason = "gameId 无效";
+			log?.Invoke("[item] gameId 无效");
+			return result;
+		}
+		if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(userToken))
+		{
+			result.FailReason = "缺少网易游戏会话（EntityId/Token）";
+			log?.Invoke("[item] 缺少网易游戏会话（EntityId/Token），请先到账号绑定页绑定并验证账号");
+			return result;
+		}
+		try
+		{
+			// 首选：item_id 直接用 gameId（网易物品体系里服务器实体的 entity_id 即 gameId）
+			string body = "{\"offset\":0,\"length\":0,\"item_id\":\"" + gameId.ToString() + "\"}";
+			var (status, text) = await PostAsync(DownloadPath, body, userId, userToken, ct);
+			log?.Invoke($"[item] POST {DownloadPath} item_id={gameId} => HTTP {status} {Truncate(text)}");
+			result.AuthFailed |= IsAuthFailureCode(text);
+			string? url = ExtractItemUrl(text, out string? failReason);
+			if (url != null)
+			{
+				result.Url = url;
+				log?.Invoke("[item] 已获取下载地址: " + url);
+				return result;
+			}
+			result.FailReason = failReason;
+			log?.Invoke("[item] 直接按 gameId 获取失败：" + (failReason ?? "响应中未找到下载地址"));
+			// 回退：查可用 item 列表，按 entity_id 找该服实体，取其 iid 再试
+			string? iid = await QueryItemIdForGameAsync(gameId, userId, userToken, log, ct);
+			if (!string.IsNullOrWhiteSpace(iid) && iid != gameId.ToString())
+			{
+				string body2 = "{\"offset\":0,\"length\":0,\"item_id\":\"" + iid + "\"}";
+				var (status2, text2) = await PostAsync(DownloadPath, body2, userId, userToken, ct);
+				log?.Invoke($"[item] POST {DownloadPath} item_id={iid} => HTTP {status2} {Truncate(text2)}");
+				result.AuthFailed |= IsAuthFailureCode(text2);
+				string? url2 = ExtractItemUrl(text2, out string? failReason2);
+				if (url2 != null)
+				{
+					result.Url = url2;
+					log?.Invoke("[item] 已获取下载地址(iid): " + url2);
+					return result;
+				}
+				result.FailReason = failReason2;
+				log?.Invoke("[item] 按 iid 获取失败：" + (failReason2 ?? "响应中未找到下载地址"));
+			}
+			else
+			{
+				log?.Invoke("[item] 可用 item 列表中未找到该服务器的 iid（可能账号未包含该服或接口有变）");
+			}
+			if (!string.IsNullOrWhiteSpace(result.FailReason))
+			{
+				log?.Invoke("[item] 失败原因：" + result.FailReason);
+			}
+			return result;
+		}
+		catch (Exception ex)
+		{
+			result.FailReason = "异常: " + ex.Message;
+			log?.Invoke("[item] 异常: " + ex.Message);
+			return result;
+		}
+	}
+
+	// ===== 2026-12-13 从 12/8 快照移植：认证失败码判定 =====
+	private static bool IsAuthFailureCode(string json)
+	{
+		if (string.IsNullOrWhiteSpace(json))
+		{
+			return false;
+		}
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(json);
+			int code = TryGetInt(doc.RootElement, "code");
+			return code == 10 || code == 22;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
 }

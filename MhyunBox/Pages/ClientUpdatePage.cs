@@ -14,6 +14,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
+using System.Text;
+
 namespace MhyunBox.Pages;
 
 public sealed partial class ClientUpdatePage : Page
@@ -1201,4 +1203,86 @@ public sealed partial class ClientUpdatePage : Page
 			}
 		});
 	}
+	// ===== 2026-12-13 从 12/8 快照移植：更新客户端的账号会话恢复与诊断修复 =====
+	private static bool AnyBoundAccountWithCookie()
+	{
+		return AccountStore.All.Any((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson));
+	}
+
+	private static List<AccountStore.LocalAccount> BuildUpdateAccountCandidates(string? serverName)
+	{
+		List<AccountStore.LocalAccount> result = new List<AccountStore.LocalAccount>();
+		HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		if (!string.IsNullOrWhiteSpace(serverName))
+		{
+			foreach (SavedProxyBinding binding in SettingsManager.Instance.LastProxyBindings ?? new List<SavedProxyBinding>())
+			{
+				if (!string.Equals(binding.ServerName, serverName, StringComparison.Ordinal))
+				{
+					continue;
+				}
+				AccountStore.LocalAccount? matched = AccountStore.FindByKey((binding.Channel ?? "") + "|" + (binding.Account ?? ""));
+				if (matched != null && !string.IsNullOrWhiteSpace(matched.CookieJson) && seen.Add(AccountStore.KeyOf(matched)))
+				{
+					result.Add(matched);
+				}
+			}
+		}
+		foreach (AccountStore.LocalAccount account in AccountStore.All)
+		{
+			if (!string.IsNullOrWhiteSpace(account.CookieJson) && seen.Add(AccountStore.KeyOf(account)))
+			{
+				result.Add(account);
+			}
+		}
+		return result;
+	}
+
+	private static async Task<string?> FetchUrlWithSessionRecoveryAsync(long gameId, AccountStore.LocalAccount acc, Action<string> log, CancellationToken ct)
+	{
+		NeteaseItemService.ItemFetchResult result = await NeteaseItemService.FetchLatestItemUrlVerboseAsync(gameId, acc.EntityId, acc.Token, log, ct);
+		if (!string.IsNullOrWhiteSpace(result.Url))
+		{
+			return result.Url;
+		}
+		if (!result.AuthFailed)
+		{
+			return null;
+		}
+		log("[item] 接口返回 code=10/22：本机保存的会话已失效（" + AccountStore.Mask(acc.Account) + "），尝试换新会话后重试…");
+		if (!await AccountAutoLoginService.EnsureSessionForResourceAsync(acc.Channel, acc.Account, ct))
+		{
+			log("[item] 换新会话未成功（账号在游戏内 / 官方启动器在线 / 无账密），请到账号绑定页重新验证该账号");
+			return null;
+		}
+		AccountStore.LocalAccount? fresh = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) =>
+			string.Equals(a.Channel, acc.Channel, StringComparison.Ordinal) && string.Equals(a.Account, acc.Account, StringComparison.OrdinalIgnoreCase));
+		if (fresh == null || string.IsNullOrWhiteSpace(fresh.EntityId) || string.IsNullOrWhiteSpace(fresh.Token))
+		{
+			return null;
+		}
+		log("[item] 已换新会话，重试获取资源包地址…");
+		result = await NeteaseItemService.FetchLatestItemUrlVerboseAsync(gameId, fresh.EntityId, fresh.Token, log, ct);
+		return result.Url;
+	}
+
+	private static void Trace(string msg)
+	{
+		// 2026-12-13 用户定版：恒写日志也统一接入调试模式门控。
+		if (!LogHelper.DebugEnabled)
+		{
+			return;
+		}
+		try
+		{
+			string dir = Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Logs");
+			Directory.CreateDirectory(dir);
+			File.AppendAllText(Path.Combine(dir, "ClientUpdate.log"),
+				$"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {msg}{Environment.NewLine}", Encoding.UTF8);
+		}
+		catch
+		{
+		}
+	}
+
 }

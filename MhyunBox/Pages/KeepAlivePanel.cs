@@ -67,9 +67,29 @@ public sealed partial class KeepAlivePanel : StackPanel
 		{
 			LogHelper.DebugError(exMode, "[登录环境] 代理流模式开关构建失败");
 		}
+		// 2026-12-13：按用户要求加回"1.12.2 指纹"开关（图3 键位）。
+		// 语义限定：仅对布吉岛 1.21.11 客户端的 join 指纹生效（BuildJoinProfile 的
+		// BjdFingerprint1211 分支），1.12.2 机器人（失落世界/元素之诗）不受影响。
+		ToggleSwitch fpSwitch = new ToggleSwitch
+		{
+			OnContent = "1.12.2 指纹开",
+			OffContent = "1.12.2 指纹",
+			IsOn = SettingsManager.Instance.BjdFingerprint1211,
+			Margin = new Thickness(0.0, 2.0, 0.0, 0.0)
+		};
+		ToolTipService.SetToolTip(fpSwitch,
+			"开启后，布吉岛 1.21.11 客户端的 join 指纹改用官方 1.21.11 真值（内存抓包实证）；\n"
+			+ "关闭则沿用 1.12.2 历史指纹。该开关只影响布吉岛 1.21.11 客户端，不对 1.12.2 机器人生效。");
+		fpSwitch.Toggled += (_, _) =>
+		{
+			SettingsManager.Instance.BjdFingerprint1211 = fpSwitch.IsOn;
+			SettingsManager.Save(SettingsManager.Instance);
+			LogHelper.Log("[登录环境] 布吉岛 1.21.11 指纹拟真 = " + fpSwitch.IsOn);
+		};
+		switchRow.Children.Add(fpSwitch);
+
 		Children.Add(switchRow);
 
-		// 2026-12-12：布吉岛 1.21.11 指纹拟真开关**已移除**。
 		// 原因（用户确认）：1.12.2 那套历史指纹值对布吉岛 1.21.11 没有意义 ——
 		// 1.21.11 的 join 报文需要 GameVersion=1.21.11 / DatFileMd5 / BootstrapMd5 全部对齐官方真值，
 		// 旧的 1.12.2 指纹只适用于 1.12.2 时代的失落世界/元素之诗，对布吉岛必然产生

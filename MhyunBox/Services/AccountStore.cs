@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -484,4 +484,36 @@ public static class AccountStore
 		SaveList(list);
 		Changed?.Invoke();
 	}
+	// ===== 2026-12-13 从 12/8 快照移植：AccountStore.FindByKey/KeyOf =====
+	public static LocalAccount? FindByKey(string? key)
+	{
+		if (string.IsNullOrWhiteSpace(key))
+		{
+			return null;
+		}
+		string[] parts = key.Split('|', 2);
+		if (parts.Length != 2 || parts[1].Length == 0)
+		{
+			return null;
+		}
+		foreach (LocalAccount account in All)
+		{
+			if (string.Equals(account.Channel ?? "", parts[0], StringComparison.Ordinal)
+				&& string.Equals(account.Account ?? "", parts[1], StringComparison.OrdinalIgnoreCase))
+			{
+				return account;
+			}
+		}
+		return null;
+	}
+
+	public static string KeyOf(LocalAccount? account)
+	{
+		if (account == null)
+		{
+			return "";
+		}
+		return (account.Channel ?? "") + "|" + (account.Account ?? "");
+	}
+
 }

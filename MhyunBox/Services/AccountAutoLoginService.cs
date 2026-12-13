@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -739,4 +739,31 @@ public static class AccountAutoLoginService
 		StatusText = text ?? "";
 		StatusChanged?.Invoke();
 	}
+	// ===== 2026-12-13 从 12/8 快照移植：EnsureSessionForResourceAsync =====
+	public static async Task<bool> EnsureSessionForResourceAsync(string channel, string account, CancellationToken token = default(CancellationToken))
+	{
+		AccountStore.LocalAccount? acc = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, channel, StringComparison.Ordinal) && string.Equals(a.Account, account, StringComparison.OrdinalIgnoreCase));
+		if (acc == null)
+		{
+			return false;
+		}
+		// 注意：这里不能因为「本地已有 EntityId/Token」就直接返回 true——
+		// 调用方正是在接口回了 code=10/22 之后才进来的，说明这张凭证已经失效，必须换新的。
+		// 2026-12-11 用户定版：资源接口命中会话失效就直接换新会话，不做「游戏内/兼容模式/官方启动器」拦截。
+		LogHelper.Force("[自动登录] " + Mask(acc.Account) + " 资源接口命中会话失效，按需重登换新会话");
+		bool ok = await ReloginAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false);
+		if (!ok)
+		{
+			return false;
+		}
+		AccountStore.LocalAccount? fresh = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, acc.Channel, StringComparison.Ordinal) && string.Equals(a.Account, acc.Account, StringComparison.OrdinalIgnoreCase));
+		return HasUsableSession(fresh);
+	}
+
+	// ===== 2026-12-13 从 12/8 快照移植：会话可用性检测 =====
+	private static bool HasUsableSession(AccountStore.LocalAccount? acc)
+	{
+		return acc != null && !string.IsNullOrWhiteSpace(acc.EntityId) && !string.IsNullOrWhiteSpace(acc.Token);
+	}
+
 }
