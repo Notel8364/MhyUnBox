@@ -1628,12 +1628,13 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>从代理绑定里取该端口的角色名 / uid / 账号索引。</summary>
-	private static void ResolveBindingRole(int proxyPort, out string roleName, out long uid, out int accountIndex)
+	/// <summary>从代理绑定里取该端口的角色名 / uid / 账号索引（按键重新对准，索引漂移时也取到同一账号）。</summary>
+	private static void ResolveBindingRole(int proxyPort, out string roleName, out long uid, out int accountIndex, out string accountKey)
 	{
 		roleName = "";
 		uid = 0L;
 		accountIndex = -1;
+		accountKey = "";
 		try
 		{
 			ProxyCaptureService.ActiveBindingInfo? binding = ProxyCaptureService.ActiveBindingsSnapshot()
@@ -1642,6 +1643,14 @@ public sealed class RoleLauncherPanel
 			{
 				roleName = binding.LoginName ?? "";
 				accountIndex = binding.AuthAccountIndex;
+				accountKey = binding.AuthAccountKey ?? "";
+				// 按键回查：绑定里记的下标可能已经漂移，重新算出当前真实下标。
+				AccountStore.LocalAccount? acc = AccountStore.ResolveByIndexOrKey(accountIndex, accountKey);
+				if (acc != null)
+				{
+					accountKey = AccountStore.KeyOf(acc);
+					accountIndex = AccountStore.IndexOfKey(accountKey);
+				}
 			}
 			ResolveAccount(roleName, out uid);
 		}
@@ -1786,24 +1795,123 @@ public sealed class RoleLauncherPanel
 			ResolveAccount(role, out long uid);
 			if (BjdGate.IsBjd(preset))
 			{
+				// 2026-12-12：布吉岛客户端固定连 127.0.0.1:9876 的 IPC，且「一账号一客户端」。
+				// 启动前必须清理上一次的残留客户端，否则会出现
+				//   「点一次启动 → 两个客户端，其中一个连接无效」
+				// （旧的僵尸 java 占着 9876 / 连着旧假启动器，新的抢不到端口）。
+				// 这里的清理只看「本程序记录的活跃客户端 + 系统僵死的小内存 java」，
+				// 不会误杀正在正常游戏的其它客户端。
+				try
+				{
+					var (killedIds, killMsg) = OfficialClientLauncher.KillStaleClientsBeforeLaunch(includeTracked: true);
+					LogHelper.Force("[启动客户端] " + killMsg);
+					// 端口可能还没释放干净，等一下（本方法非 async，用阻塞等待；总计不超过 1.2 秒）
+					if (killedIds.Count > 0)
+					{
+						System.Threading.Thread.Sleep(1200);
+					}
+				}
+				catch (Exception exKill)
+				{
+					LogHelper.Force("[启动客户端] 启动前清理旧客户端异常（继续启动）：" + exKill.Message);
+				}
+
 				int proxyPort = ResolveLoopbackPort(expandedDirect);
 				if (proxyPort == 0)
 				{
 					proxyPort = ResolveProxyPort(preset!.Host, includeBjdPort: true);
 				}
-				if (proxyPort == 0)
+				// 2026-12-09：代理未就绪不再直接失败——客户端 GameState.launcherport=9876 的 IPC
+				// 是硬依赖，假启动器不建则客户端 onSocketConnectFail → Close Game 自杀。
+				bool proxyReady = proxyPort > 0;
+				if (!proxyReady)
 				{
-					result.Message = "「" + preset!.Name + "」没有运行中的代理（通用角色代理与布吉岛 A/B 会话共享代理均未就绪）";
-					return result;
+					proxyPort = 1;
+					LogHelper.Log("[启动客户端] 「" + preset!.Name + "」没有运行中的代理：仍启动假启动器，客户端将停在主菜单");
 				}
-				ResolveBindingRole(proxyPort, out string bindingRole, out long bindingUid, out int accountIndex);
-				FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", proxyPort, preset.Name);
-				result = OfficialClientLauncher.Launch(proxyPort,
+				ResolveBindingRole(proxyPort, out string bindingRole, out long bindingUid, out int accountIndex, out string bindingAccountKey);
+
+				// ===== 2026-12-11 白端指纹对齐（hosts + 单端口分发）=====
+				// 白端抓包（127.0.0.1:12263）实证：ReplyJoinGame 下发的房间是
+				//   host="pc.bjdmc.net" port=25565 room="布吉岛·新玩法上线"
+				// 若下发 127.0.0.1:<角色端口>，IPC 指纹与白端不一致，是「环境登录方式异常」的来源之一。
+				// 做法：
+				//   hosts: pc.bjdmc.net → 127.0.0.1
+				//   分发器监听 127.0.0.1:25565，按 LoginStart 用户名把连接转给对应角色代理
+				//   → 客户端与服务端看到的都是 pc.bjdmc.net:25565
+				bool useWhiteFingerprint = false;
+				if (BjdGate.IsBjd(preset) && settings.BjdWhiteFingerprint)
+				{
+					var (portFree, portMsg) = BjdHostsRedirect.CheckPort(BjdHostsRedirect.BjdPort);
+					if (!portFree)
+					{
+						LogHelper.Force("[启动客户端] 白端端口占用，未启用指纹对齐：" + portMsg);
+					}
+					else if (!settings.BjdAutoHostsRedirect)
+					{
+						// 用户关闭了 hosts 自动劫持：仍下发 pc.bjdmc.net:25565（指纹一致），
+						// 但客户端会连真实服务器，不走本地代理（角色改写失效）。
+						useWhiteFingerprint = true;
+						LogHelper.Force("[启动客户端] 已按设置跳过 hosts 劫持，直接下发白端地址（角色改写将失效）");
+					}
+					else
+					{
+						var (hostsOk, hostsMsg) = BjdHostsRedirect.Apply();
+						if (!hostsOk)
+						{
+							LogHelper.Force("[启动客户端] hosts 劫持失败，未启用指纹对齐：" + hostsMsg);
+						}
+						else
+						{
+							var roleMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+							try
+							{
+								foreach (var bi in ProxyCaptureService.ActiveBindingsSnapshot())
+								{
+									if (bi.ListenPort <= 0) { continue; }
+									string rn = (bi.LoginName ?? "").Trim();
+									if (rn.Length == 0) { continue; }
+									if (!roleMap.ContainsKey(rn)) { roleMap[rn] = bi.ListenPort; }
+								}
+							}
+							catch (Exception ex)
+							{
+								LogHelper.Log("[启动客户端] 读取代理绑定失败：" + ex.Message);
+							}
+							if (proxyReady && bindingRole.Length > 0 && !roleMap.ContainsKey(bindingRole))
+							{
+								roleMap[bindingRole] = proxyPort;
+							}
+							if (roleMap.Count > 0)
+							{
+								BjdRouterService.EnsureStarted(BjdHostsRedirect.BjdPort, roleMap);
+								useWhiteFingerprint = true;
+								LogHelper.Force("[启动客户端] 已启用白端指纹对齐："
+									+ BjdHostsRedirect.BjdHost + ":" + BjdHostsRedirect.BjdPort
+									+ " → 分发器（角色 " + roleMap.Count + " 个）");
+							}
+							else
+							{
+								LogHelper.Force("[启动客户端] 没有可用的角色代理绑定，未启用指纹对齐");
+							}
+						}
+					}
+				}
+
+				// 布吉岛 1.21.11：客户端 NetworkSocket 固定连 GameState.launcherport 默认值 9876（该字段无 Java 写入者，
+				// 由 native SDK 填充、MhyunBox 环境不发生），假启动器必须监听 9876 才能建立 IPC；其它预设动态端口。
+				int fakePort = BjdGate.IsBjd(preset) ? 9876 : 0;
+				// 指纹对齐时：1799 下发白端值 pc.bjdmc.net:25565
+				string roomHost = useWhiteFingerprint ? BjdHostsRedirect.BjdHost : "127.0.0.1";
+				int roomPort = useWhiteFingerprint ? BjdHostsRedirect.BjdPort : proxyPort;
+				FakeLauncherService fake = FakeLauncherService.Start(fakePort, roomHost, roomPort, preset.Name);
+				result = OfficialClientLauncher.Launch(proxyReady ? proxyPort : 0,
 					(bindingRole.Length == 0) ? null : bindingRole,
 					accountIndex,
 					(launchRoot.Length == 0) ? null : launchRoot,
 					false, null, 2, fake.Port, bindingUid, null,
-					(javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm);
+					(javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm,
+					authAccountKey: bindingAccountKey);
 				if (!result.Ok)
 				{
 					FakeLauncherService.StopInstance(fake);
@@ -1813,7 +1921,7 @@ public sealed class RoleLauncherPanel
 			int anyProxyPort = (preset != null) ? ResolveProxyPort(preset.Host) : 0;
 			if (anyProxyPort > 0)
 			{
-				ResolveBindingRole(anyProxyPort, out string bindingRole, out long bindingUid, out _);
+				ResolveBindingRole(anyProxyPort, out string bindingRole, out long bindingUid, out _, out _);
 				if (bindingRole.Length > 0)
 				{
 					role = bindingRole;
@@ -1906,20 +2014,111 @@ public sealed class RoleLauncherPanel
 					proxyPort = ResolveProxyPort(preset!.Host, includeBjdPort: true);
 					bjdShared = proxyPort > 0 && ResolveProxyPort(preset!.Host, includeBjdPort: false) == 0;
 				}
-				if (proxyPort == 0)
+				// 2026-12-09 修订：代理未就绪时**不再直接 return**。
+				// 实测（logs\latest.log 12:28:07）客户端 GameState.launcherport=9876 的 IPC 是硬依赖：
+				//   NetworkSocket.init() 连不上 → onSocketConnectFail() → Close Game → 客户端自杀。
+				// 所以假启动器必须先于客户端存在；代理没起只是「进不了服」，不该连带客户端都起不来。
+				bool proxyReady = proxyPort > 0;
+				if (!proxyReady)
 				{
-					string noProxy = "「" + preset!.Name + "」还没有运行中的代理：请先在「代理启动」页启动角色代理，或启动布吉岛 A/B 会话共享代理；也可在直连端口填 127.0.0.1:端口";
-					SetNotice(noProxy, 20);
+					proxyPort = 1;   // 占位：假启动器仍监听 9876，房间指向一个不可用端口，表现为「停在主菜单不进服」
+					string noProxy = "「" + preset!.Name + "」还没有运行中的代理：客户端会正常加载并停在主菜单，"
+						+ "但不会进服。请先在「代理启动」页启动角色代理后再启动客户端，或在直连端口填 127.0.0.1:端口。";
+					SetNotice(noProxy, 25);
 					MainWindow.Instance?.ShowToast(noProxy, ok: false);
 					LogHelper.Log("[启动客户端] " + noProxy);
-					return;
 				}
-				ResolveBindingRole(proxyPort, out string roleName, out long uid, out int accountIndex);
-				FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", proxyPort, preset.Name);
+				ResolveBindingRole(proxyPort, out string roleName, out long uid, out int accountIndex, out string accountKey);
+
+				// ===== 2026-12-12：与 LaunchEntryFromOutside 分支对齐 =====
+				// 这一段此前只写在「外部入口」那条分支里，走「面板内启动」时完全缺失，
+				// 于是白端指纹对齐从未生效（日志里 [假启动器] 房间下发一直是 127.0.0.1:角色端口）。
+				// 现在两个入口统一：启动前清残留客户端 → hosts 劫持 → 单端口分发器 → 下发 pc.bjdmc.net:25565。
+				try
+				{
+					var (killedIds, killMsg) = OfficialClientLauncher.KillStaleClientsBeforeLaunch(includeTracked: true);
+					LogHelper.Force("[启动客户端] " + killMsg);
+					if (killedIds.Count > 0)
+					{
+						SetNotice(killMsg, 6);
+						await Task.Delay(1200);
+					}
+				}
+				catch (Exception exKill)
+				{
+					LogHelper.Force("[启动客户端] 启动前清理旧客户端异常（继续启动）：" + exKill.Message);
+				}
+
+				bool useWhiteFingerprint = false;
+				if (settings.BjdWhiteFingerprint)
+				{
+					var (portFree, portMsg) = BjdHostsRedirect.CheckPort(BjdHostsRedirect.BjdPort);
+					if (!portFree)
+					{
+						LogHelper.Force("[启动客户端] 白端端口占用，未启用指纹对齐：" + portMsg);
+					}
+					else if (!settings.BjdAutoHostsRedirect)
+					{
+						useWhiteFingerprint = true;
+						LogHelper.Force("[启动客户端] 已按设置跳过 hosts 劫持，直接下发白端地址（角色改写将失效）");
+					}
+					else
+					{
+						var (hostsOk, hostsMsg) = BjdHostsRedirect.Apply();
+						if (!hostsOk)
+						{
+							LogHelper.Force("[启动客户端] hosts 劫持失败，未启用指纹对齐：" + hostsMsg);
+						}
+						else
+						{
+							var roleMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+							try
+							{
+								foreach (var bi in ProxyCaptureService.ActiveBindingsSnapshot())
+								{
+									if (bi.ListenPort <= 0) { continue; }
+									string rn = (bi.LoginName ?? "").Trim();
+									if (rn.Length == 0) { continue; }
+									if (!roleMap.ContainsKey(rn)) { roleMap[rn] = bi.ListenPort; }
+								}
+							}
+							catch (Exception ex)
+							{
+								LogHelper.Log("[启动客户端] 读取代理绑定失败：" + ex.Message);
+							}
+							if (proxyReady && roleName.Length > 0 && !roleMap.ContainsKey(roleName))
+							{
+								roleMap[roleName] = proxyPort;
+							}
+							if (roleMap.Count > 0)
+							{
+								BjdRouterService.EnsureStarted(BjdHostsRedirect.BjdPort, roleMap);
+								useWhiteFingerprint = true;
+								LogHelper.Force("[启动客户端] 已启用白端指纹对齐："
+									+ BjdHostsRedirect.BjdHost + ":" + BjdHostsRedirect.BjdPort
+									+ " → 分发器（角色 " + roleMap.Count + " 个）");
+							}
+							else
+							{
+								LogHelper.Force("[启动客户端] 没有可用的角色代理绑定，未启用指纹对齐");
+							}
+						}
+					}
+				}
+
+				// 布吉岛 1.21.11：客户端 NetworkSocket 固定连 GameState.launcherport 默认值 9876（该字段无 Java 写入者，
+				// 由 native SDK 填充、MhyunBox 环境不发生），假启动器必须监听 9876 才能建立 IPC；其它预设动态端口。
+				int fakePort = BjdGate.IsBjd(preset) ? 9876 : 0;
+				string roomHost2 = useWhiteFingerprint ? BjdHostsRedirect.BjdHost : "127.0.0.1";
+				int roomPort2 = useWhiteFingerprint ? BjdHostsRedirect.BjdPort : proxyPort;
+				FakeLauncherService fake = FakeLauncherService.Start(fakePort, roomHost2, roomPort2, preset.Name);
 				SetNotice("正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort
-					+ (bjdShared ? " · 布吉岛 A/B 会话共享" : "") + "）…", 8);
+					+ (bjdShared ? " · 布吉岛 A/B 会话共享" : "")
+					+ (proxyReady ? "" : " · ⚠ 代理未启动，只到主菜单") + "）…", 8);
 				OfficialClientLaunchResult r = await Task.Run(() => OfficialClientLauncher.Launch(
-					proxyPort,
+					// 代理未就绪时把「目标」传 0：走官方脱盒客户端的布吉岛分支（带 launcherPort=9876），
+					// 只是没有 --server/--port，客户端停在主菜单而不是自杀。
+					proxyReady ? proxyPort : 0,
 					(roleName.Length == 0) ? null : roleName,
 					accountIndex,
 					(launchRoot.Length == 0) ? null : launchRoot,
@@ -1932,7 +2131,8 @@ public sealed class RoleLauncherPanel
 					(javaHome.Length == 0) ? null : javaHome,
 					null,
 					memoryArg,
-					extraJvm));
+					extraJvm,
+					authAccountKey: accountKey));
 				if (!r.Ok)
 				{
 					FakeLauncherService.StopInstance(fake);
@@ -1954,7 +2154,7 @@ public sealed class RoleLauncherPanel
 			int anyProxyPort = (preset != null) ? ResolveProxyPort(preset.Host) : 0;
 			if (anyProxyPort > 0)
 			{
-				ResolveBindingRole(anyProxyPort, out string bindingRole, out long bindingUid, out _);
+				ResolveBindingRole(anyProxyPort, out string bindingRole, out long bindingUid, out _, out _);
 				if (bindingRole.Length > 0)
 				{
 					role2 = bindingRole;

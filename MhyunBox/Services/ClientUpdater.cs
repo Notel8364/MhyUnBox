@@ -26,7 +26,7 @@ public static class ClientUpdater
 
 	private static readonly string LogPath = Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Logs", "ClientUpdate.log");
 
-	public static async Task<string> RunAsync(string url, long gameId, string installRoot, bool force, bool writeSnapshot, Action<string> log, CancellationToken ct, string? extraMergeTarget = null)
+	public static async Task<string> RunAsync(string url, long gameId, string installRoot, bool force, bool writeSnapshot, Action<string> log, CancellationToken ct, string? extraMergeTarget = null, bool deletePackageAfterInstall = false)
 	{
 		ItemUrl parsed = ItemUrl.Parse(url);
 		if (parsed == null)
@@ -195,7 +195,29 @@ public static class ClientUpdater
 		catch
 		{
 		}
-		return await InstallFromPackageAsync(parsed, pkg, targetId, installRoot, writeSnapshot, log, ct, extraMergeTarget, url, work, md5);
+		string result = await InstallFromPackageAsync(parsed, pkg, targetId, installRoot, writeSnapshot, log, ct, extraMergeTarget, url, work, md5);
+		// 更新页「自动删除下载的资源包」：安装成功后才删，失败保留现场便于重试/复用。
+		if (deletePackageAfterInstall)
+		{
+			try
+			{
+				if (File.Exists(pkg))
+				{
+					File.Delete(pkg);
+					L(log, "已按勾选删除下载的资源包：" + Path.GetFileName(pkg));
+				}
+				string markerPath = pkg + ".installed";
+				if (File.Exists(markerPath))
+				{
+					File.Delete(markerPath);
+				}
+			}
+			catch (Exception ex2)
+			{
+				L(log, "删除资源包失败（不影响已安装内容）：" + ex2.Message);
+			}
+		}
+		return result;
 	}
 
 	// 资源包下载/工作目录：自定义 > 本机「下载」目录\MhyunBox资源包（旧 temp 目录仅扫描时兼容）

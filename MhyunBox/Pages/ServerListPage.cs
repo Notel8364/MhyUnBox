@@ -297,13 +297,8 @@ public sealed class ServerListPage : Page
 	{
 		try
 		{
-			if (SettingsManager.Instance.CompatNeteaseLauncher)
-			{
-				LogHelper.Log("[会话恢复] code=22 会话被顶，但兼容网易发烧启动器已开启，不自动重登（避免顶回官方会话）");
-				MainWindow.Instance?.ShowToast("会话被其他登录占用（兼容模式已让出优先级）。可到账号绑定页手动重登，或关闭该模式后自动抢回。", false);
-				return null;
-			}
-			LogHelper.Log($"[会话恢复] code=22 会话被顶，自动重登 {stale.Channel}/{AccountStore.Mask(stale.Account)}…");
+			// 2026-12-11 用户定版：登录/代理不加任何锁与限制——不再因兼容模式放弃自动重登。
+			LogHelper.Log($"[会话恢复] 会话失效/被顶，自动重登 {stale.Channel}/{AccountStore.Mask(stale.Account)}…");
 			MainWindow.Instance?.ShowToast("检测到会话被其他登录顶掉（官方启动器在线？），正在自动重登…", false);
 			bool ok = await AccountAutoLoginService.ReloginAsync(stale);
 			AccountStore.ReloadFromStore();
@@ -412,10 +407,11 @@ public sealed class ServerListPage : Page
 			{
 				list = await NeteaseServerListService.ListServersAsync(account.EntityId, account.Token, offset, PageSize, null, ct);
 			}
-			catch (NeteaseRoleService.NeteaseSessionKickedException sk)
+			catch (Exception sk) when (sk is NeteaseRoleService.NeteaseSessionKickedException || sk is NeteaseRoleService.NeteaseSessionExpiredException)
 			{
-				// 会话被顶：自动重登换新会话后重试一次
-				SetStatus("会话被其他登录顶掉，正在自动重登…");
+				// 会话被顶（22）或本机 Token 已失效（10）：自动重登换新会话后重试一次（旧版 7.5.0 的页面层就是这么做的）
+				bool expired = sk is NeteaseRoleService.NeteaseSessionExpiredException;
+				SetStatus(expired ? "本机会话已失效（code=10），正在自动换新会话…" : "会话被其他登录顶掉，正在自动重登…");
 				AccountStore.LocalAccount? fresh = await RecoverSessionAsync(account);
 				if (fresh == null)
 				{

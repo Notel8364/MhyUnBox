@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using MhyunBox.Services;
@@ -27,6 +28,8 @@ public sealed class ClientUpdatePage : Page
 	private TextBlock _warnText;
 
 	private CheckBox _snapCheck;
+
+	private CheckBox _autoDelPkgCheck;
 
 	private TextBox _pclPathBox;
 
@@ -174,6 +177,26 @@ public sealed class ClientUpdatePage : Page
 			IsChecked = true
 		};
 		stackPanel2.Children.Add(_snapCheck);
+		_autoDelPkgCheck = new CheckBox
+		{
+			Content = "安装完成后自动删除下载的资源包",
+			IsChecked = SettingsManager.Instance.AutoDeleteResPkgAfterInstall
+		};
+		_autoDelPkgCheck.Click += delegate
+		{
+			try
+			{
+				AppSettings settings = SettingsManager.Instance;
+				settings.AutoDeleteResPkgAfterInstall = _autoDelPkgCheck.IsChecked == true;
+				SettingsManager.Save(settings);
+				Trace("[设置] 自动删除资源包 = " + settings.AutoDeleteResPkgAfterInstall);
+			}
+			catch (Exception ex)
+			{
+				Trace("[设置] 保存自动删除资源包失败: " + ex.Message);
+			}
+		};
+		stackPanel2.Children.Add(_autoDelPkgCheck);
 		stackPanel.Children.Add(stackPanel2);
 		stackPanel.Children.Add(new TextBlock
 		{
@@ -236,9 +259,21 @@ public sealed class ClientUpdatePage : Page
 		{
 			Content = "下载最新资源包\n（如近期服务器有更新时可点击此按钮下载官方最新资源合并）"
 		};
-		_updateBtn.Click += delegate
+		_updateBtn.Click += async delegate
 		{
-			RunResourcePackAsync();
+			Trace("[点击] 下载最新资源包");
+			MainWindow.Instance?.ShowToast("已开始更新资源包，进度见页面日志…", true);
+			try
+			{
+				await RunResourcePackAsync();
+			}
+			catch (Exception ex)
+			{
+				Trace("[点击] 未捕获异常: " + ex);
+				AppendLog("ERROR: " + ex.Message);
+			}
+			Trace("[点击] 本次流程结束，状态=" + _statusText.Text);
+			MainWindow.Instance?.ShowToast(_statusText.Text, _statusText.Text.StartsWith("完成"));
 		};
 		_cancelBtn = new Button
 		{
@@ -626,12 +661,37 @@ public sealed class ClientUpdatePage : Page
 
 	private void AppendLog(string msg)
 	{
+		Trace(msg);
 		_queue.TryEnqueue(delegate
 		{
 			TextBlock logBox = _logBox;
 			logBox.Text = logBox.Text + msg + "\n";
 			_logScroller.ChangeView(null, _logScroller.ScrollableHeight, null, disableAnimation: true);
 		});
+	}
+
+	/// <summary>
+	/// 更新页恒写日志（不受「调试模式」门控）：设置里的调试开关会被简易模式/清日志顺手关掉，
+	/// 导致用户点「下载最新资源包」后现场完全没有日志。这里单独落 ClientUpdate.log，
+	/// 只记流程节点与接口 code，不写 Cookie/Token。
+	/// </summary>
+	private static void Trace(string msg)
+	{
+		// 2026-12-13 用户定版：恒写日志也统一接入调试模式门控。
+		if (!LogHelper.DebugEnabled)
+		{
+			return;
+		}
+		try
+		{
+			string dir = Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Logs");
+			Directory.CreateDirectory(dir);
+			File.AppendAllText(Path.Combine(dir, "ClientUpdate.log"),
+				$"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {msg}{Environment.NewLine}", Encoding.UTF8);
+		}
+		catch
+		{
+		}
 	}
 
 	private void SetBusy(bool busy, string status)
@@ -900,6 +960,75 @@ public sealed class ClientUpdatePage : Page
 		_dragonMergeBtn.IsEnabled = !busy;
 	}
 
+	// --- 账号候选（客户端更新「从账号侧索取资源包地址」用）---
+	// 旧逻辑 AccountStore.All.Where(HasCookie).Take(3)：只取列表前 3 个，
+	// 账号一多（或旧版本迁移后顺序变化）绑定该服的账号根本轮不到 → 表现为「更新客户端对账号侧索取资源无效」。
+	// 现在：优先该服上次代理绑定过的账号，其次其余已绑定 Cookie 的账号，按 Channel|Account 去重，全量尝试。
+	private static List<AccountStore.LocalAccount> BuildUpdateAccountCandidates(string? serverName)
+	{
+		List<AccountStore.LocalAccount> result = new List<AccountStore.LocalAccount>();
+		HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		if (!string.IsNullOrWhiteSpace(serverName))
+		{
+			foreach (SavedProxyBinding binding in SettingsManager.Instance.LastProxyBindings ?? new List<SavedProxyBinding>())
+			{
+				if (!string.Equals(binding.ServerName, serverName, StringComparison.Ordinal))
+				{
+					continue;
+				}
+				AccountStore.LocalAccount? matched = AccountStore.FindByKey((binding.Channel ?? "") + "|" + (binding.Account ?? ""));
+				if (matched != null && !string.IsNullOrWhiteSpace(matched.CookieJson) && seen.Add(AccountStore.KeyOf(matched)))
+				{
+					result.Add(matched);
+				}
+			}
+		}
+		foreach (AccountStore.LocalAccount account in AccountStore.All)
+		{
+			if (!string.IsNullOrWhiteSpace(account.CookieJson) && seen.Add(AccountStore.KeyOf(account)))
+			{
+				result.Add(account);
+			}
+		}
+		return result;
+	}
+
+	private static bool AnyBoundAccountWithCookie()
+	{
+		return AccountStore.All.Any((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson));
+	}
+
+	// 取资源包地址 + 「会话失效自动换新会话重试一次」。
+	// 旧版 7.5.0 的页面层是 EnsureLoginFor（必要时重登）后再请求，所以用户看不到 code=10；
+	// 新版把自动链路改成只检测不建会话后，Token 失效就直接 code=10。这里按「没人占着会话才重登」的条件补回。
+	private static async Task<string?> FetchUrlWithSessionRecoveryAsync(long gameId, AccountStore.LocalAccount acc, Action<string> log, CancellationToken ct)
+	{
+		NeteaseItemService.ItemFetchResult result = await NeteaseItemService.FetchLatestItemUrlVerboseAsync(gameId, acc.EntityId, acc.Token, log, ct);
+		if (!string.IsNullOrWhiteSpace(result.Url))
+		{
+			return result.Url;
+		}
+		if (!result.AuthFailed)
+		{
+			return null;
+		}
+		log("[item] 接口返回 code=10/22：本机保存的会话已失效（" + AccountStore.Mask(acc.Account) + "），尝试换新会话后重试…");
+		if (!await AccountAutoLoginService.EnsureSessionForResourceAsync(acc.Channel, acc.Account, ct))
+		{
+			log("[item] 换新会话未成功（账号在游戏内 / 官方启动器在线 / 无账密），请到账号绑定页重新验证该账号");
+			return null;
+		}
+		AccountStore.LocalAccount? fresh = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) =>
+			string.Equals(a.Channel, acc.Channel, StringComparison.Ordinal) && string.Equals(a.Account, acc.Account, StringComparison.OrdinalIgnoreCase));
+		if (fresh == null || string.IsNullOrWhiteSpace(fresh.EntityId) || string.IsNullOrWhiteSpace(fresh.Token))
+		{
+			return null;
+		}
+		log("[item] 已换新会话，重试获取资源包地址…");
+		result = await NeteaseItemService.FetchLatestItemUrlVerboseAsync(gameId, fresh.EntityId, fresh.Token, log, ct);
+		return result.Url;
+	}
+
 	// 诊断拉取：把下拉里所有服务器（内置 + 额外预设，跳过「自定义」）逐个走一遍
 	// 「会话刷新 → 取 item 下载地址 → 下载 .7z」，验证其它服务器的客户端包能否拉取；
 	// 成功的包存到 程序目录\MhyunBox_Clients\<服务器>\ 下，取不到的在日志里说明原因。
@@ -930,8 +1059,7 @@ public sealed class ClientUpdatePage : Page
 					targets.Add((p.GameId, p.Name));
 				}
 			}
-			List<AccountStore.LocalAccount> accounts = AccountStore.All.Where((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson)).Take(3).ToList();
-			if (accounts.Count == 0)
+			if (!AnyBoundAccountWithCookie())
 			{
 				_statusText.Text = "尚未绑定网易账号，请先到「账号绑定」页完成绑定后再试";
 				return;
@@ -943,6 +1071,13 @@ public sealed class ClientUpdatePage : Page
 			{
 				cts.Token.ThrowIfCancellationRequested();
 				AppendLog($"[诊断] ===== {name}（gameId={gameId}）=====");
+				// 每个服单独排候选：该服绑定过的账号排最前，其余账号兜底，全部尝试（不再 Take(3)）。
+				List<AccountStore.LocalAccount> accounts = BuildUpdateAccountCandidates(name);
+				if (accounts.Count == 0)
+				{
+					AppendLog("[诊断] ✗ " + name + "：没有可用于探测的账号（需在账号绑定页保存过 Cookie）");
+					continue;
+				}
 				string? url = null;
 				foreach (AccountStore.LocalAccount acc in accounts)
 				{
@@ -962,7 +1097,7 @@ public sealed class ClientUpdatePage : Page
 						AppendLog("[诊断] 会话有效但本机无 EntityId/Token，跳过(" + AccountStore.Mask(acc.Account) + ")");
 						continue;
 					}
-					url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, acc.EntityId, acc.Token, AppendLog, cts.Token);
+					url = await FetchUrlWithSessionRecoveryAsync(gameId, acc, AppendLog, cts.Token);
 					if (!string.IsNullOrWhiteSpace(url))
 					{
 						break;
@@ -970,7 +1105,7 @@ public sealed class ClientUpdatePage : Page
 				}
 				if (string.IsNullOrWhiteSpace(url))
 				{
-					AppendLog("[诊断] ✗ " + name + "：取不到客户端包地址（账号可能未包含该服，或该服没有可下载的 item 包）");
+					AppendLog("[诊断] ✗ " + name + "：取不到客户端包地址（已尝试 " + accounts.Count + " 个账号；账号可能未包含该服，或该服没有可下载的 item 包）");
 					continue;
 				}
 				string dir = Path.Combine(root, string.Join("", name.Split(Path.GetInvalidFileNameChars())));
@@ -1038,7 +1173,7 @@ public sealed class ClientUpdatePage : Page
 			_statusText.Text = "「自定义」没有固定 gameId，无法自动获取；请选具体服务器或手动粘贴 URL";
 			return null;
 		}
-		List<AccountStore.LocalAccount> accounts = AccountStore.All.Where((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson)).Take(3).ToList();
+		List<AccountStore.LocalAccount> accounts = BuildUpdateAccountCandidates(sel?.Item2);
 		if (accounts.Count == 0)
 		{
 			_statusText.Text = "尚未绑定网易账号，请先到「账号绑定」页完成绑定后再更新资源包";
@@ -1053,23 +1188,32 @@ public sealed class ClientUpdatePage : Page
 			{
 				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false);
 			}
+			// 2026-12-12：会话「只读校验」失败**不再阻断**取下载地址。
+			// 原因：手机号通道的 uni_sauth 返回
+			//   {"code":400,"subcode":1,"status":"invalid param: client_login_sn"}
+			// 属接口参数差异，会话本身往往仍可用；旧逻辑据此 continue，
+			// 导致「已绑定账号全部试过，均未获取到最新地址」。
+			// 现在：校验失败只记日志，继续用本地保存的 EntityId/Token 请求下载地址，
+			// 真正失效由 /user-item-download-v2 的 code=10/22 判定。
 			if (!probe.Success)
 			{
-				AppendLog("[自动获取] 会话检测失败：" + probe.Message);
-				continue;
+				AppendLog("[自动获取] 会话只读校验未通过（" + probe.Message + "），仍用本地 Token 尝试取地址…");
 			}
 			if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
 			{
-				AppendLog("[自动获取] 会话有效但本机无 EntityId/Token，跳过该账号");
+				AppendLog("[自动获取] 本机无 EntityId/Token，跳过该账号");
 				continue;
 			}
-			string? url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, acc.EntityId, acc.Token, AppendLog, ct);
+			string? url = await FetchUrlWithSessionRecoveryAsync(gameId, acc, AppendLog, ct);
 			if (!string.IsNullOrWhiteSpace(url))
 			{
 				return url;
 			}
+			// code=10「请先登录」/ code=22「账号在别处登录」都说明本机保存的 Token 已失效：
+			// 这一页按设计只检测不建会话（建会话会顶掉官方启动器/游戏内会话），所以只能换下一个账号继续试。
+			AppendLog("[自动获取] 该账号未能提供下载地址，继续尝试下一个账号（账号 " + AccountStore.Mask(acc.Account) + "）");
 		}
-		_statusText.Text = "所有已绑定账号均未能获取该服务器的最新地址（详见日志；可改用手动粘贴或「扫描抓包日志」）";
+		_statusText.Text = "已尝试 " + accounts.Count + " 个已绑定账号，均未获取到该服务器的最新地址（详见日志；可改用手动粘贴或「扫描抓包日志」）";
 		return null;
 	}
 
@@ -1121,6 +1265,9 @@ public sealed class ClientUpdatePage : Page
 		_cts?.Cancel();
 		_cts = new CancellationTokenSource();
 		SetBusy(busy: true, "更新资源包中...");
+		AppendLog("[更新] 开始：所选服务器=" + (Selected()?.Name ?? "(未选)")
+			+ " gameId=" + (Selected()?.GameId ?? 0)
+			+ " URL输入=" + (_urlBox.Text.Trim().Length == 0 ? "(空，将自动获取)" : _urlBox.Text.Trim()));
 		try
 		{
 			long gameId = Selected()?.GameId ?? 0;
@@ -1153,7 +1300,8 @@ public sealed class ClientUpdatePage : Page
 			MainWindow.Instance?.ShowToast("下载期间游戏可能卡顿，建议先退出游戏，更新完成后再进服");
 			await Task.Run(async delegate
 			{
-				await ClientUpdater.RunAsync(url, gameId, InstallRoot(), force: true, snap, AppendLog, _cts.Token, extraTarget);
+				await ClientUpdater.RunAsync(url, gameId, InstallRoot(), force: true, snap, AppendLog, _cts.Token, extraTarget,
+					deletePackageAfterInstall: _autoDelPkgCheck?.IsChecked == true);
 			});
 			_statusText.Text = "完成";
 		}

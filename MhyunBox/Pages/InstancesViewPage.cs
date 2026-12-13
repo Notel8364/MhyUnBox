@@ -1830,13 +1830,17 @@ public sealed class InstancesViewPage : Page
 					// 端口归脱盒代理所有：只挂断该机器人的连接，保留脱盒监听。
 					stopped = ProxyCaptureService.DropNexusSessions(e.ListenPort, botUser) > 0;
 				}
-				if (!stopped && releaseForRestart)
+				if (!stopped)
 				{
-					// 重启路径：连脱盒侧监听一起释放，否则 StartBatch 只能改端口。
+					// 2026-12-08 修复"点停止没反应"：程序重启时服务器代理自启会把机器人端口
+					//（20201-20223 等）按脱盒 tag 先建监听，机器人侧 sameRole 复用后，
+					// binding.Tag 不是 nexus- 前缀，StopNexusBinding 被"保护脱盒代理"逻辑拒绝。
+					// 复用侧已经按"同角色"放行，停止侧必须同一语义：按登录名+目标核对，
+					// 是同一角色的监听就允许停止（不限重启路径）。核对不过（真是别人的脱盒代理）仍拒绝。
 					if (ProxyCaptureService.StopBindingForRole(e.ListenPort, botUser))
 					{
 						stopped = true;
-						LogHelper.Log("[实例多开] 重启前释放端口 " + e.ListenPort + " 上的占位代理（角色 " + botUser + "）");
+						LogHelper.Log("[实例多开] 端口 " + e.ListenPort + " 上的同角色监听（" + botUser + "）已随卡片停止释放");
 					}
 				}
 				NexusEndpointService.RemoveBotAccountFromAllClients(botUser, e.ListenPort);
@@ -1978,14 +1982,21 @@ public sealed class InstancesViewPage : Page
 	private const int ChatFreshSeconds = 10;
 
 	/// <summary>
-	/// 该端口是否算「已进服」：会话在、且最近 10 秒内还收到过聊天栏内容。
-	/// 停止机器人或长时间收不到聊天（掉线/被踢/退回大厅）都不再显示已进服。
+	/// 该端口是否算「已进服」：会话在、且当前活跃会话收到过 Join Game（或 10 秒内仍有聊天流动）。
+	/// 2026-12-07 修复：程序重启后机器人自愈重连，游戏已在服内但聊天栏安静时，
+	/// 旧的「最近 10 秒有聊天」判定会永远不成立，卡片一直显示「监听中」；
+	/// 现在只要会话活着且见过 Join Game（1.12.2 pid=35 / 1.20.1 pid=41）就算已进服。
+	/// 停止机器人或会话断开（Sessions 归 0）都不再显示已进服。
 	/// </summary>
 	private static bool IsConnected(Dictionary<int, ProxyCaptureService.TrafficInfo> traffic, int port)
 	{
 		if (!traffic.TryGetValue(port, out ProxyCaptureService.TrafficInfo? t) || t.Sessions <= 0)
 		{
 			return false;
+		}
+		if (t.SawJoinGame)
+		{
+			return true;
 		}
 		if (t.LastChatUtc == default)
 		{
@@ -2298,12 +2309,12 @@ public sealed class InstancesViewPage : Page
 	{
 		Color bg = ThemeHelper.IsBlack
 			? Color.FromArgb(255, 24, 24, 24)
-			: (Application.Current.RequestedTheme == ApplicationTheme.Dark
+			: (ThemeHelper.IsDark
 				? Color.FromArgb(255, 44, 44, 44)
 				: Color.FromArgb(255, 249, 249, 249));
 		Color border = ThemeHelper.IsBlack
 			? Color.FromArgb(255, 56, 56, 56)
-			: (Application.Current.RequestedTheme == ApplicationTheme.Dark
+			: (ThemeHelper.IsDark
 				? Color.FromArgb(255, 80, 80, 80)
 				: Color.FromArgb(255, 214, 214, 214));
 		combo.Resources["ComboBoxDropDownBackground"] = new SolidColorBrush(bg);
@@ -2314,7 +2325,7 @@ public sealed class InstancesViewPage : Page
 	{
 		Color c = ThemeHelper.IsBlack
 			? Color.FromArgb(255, 12, 12, 12)
-			: (Application.Current.RequestedTheme == ApplicationTheme.Dark
+			: (ThemeHelper.IsDark
 				? Color.FromArgb(255, 32, 32, 32)
 				: Color.FromArgb(255, 250, 250, 250));
 		return new SolidColorBrush(c);
@@ -2325,7 +2336,7 @@ public sealed class InstancesViewPage : Page
 	{
 		Color c = ThemeHelper.IsBlack
 			? Color.FromArgb(255, 26, 26, 26)
-			: (Application.Current.RequestedTheme == ApplicationTheme.Dark
+			: (ThemeHelper.IsDark
 				? Color.FromArgb(255, 46, 46, 46)
 				: Color.FromArgb(255, 240, 240, 240));
 		return new SolidColorBrush(c);
@@ -2338,7 +2349,7 @@ public sealed class InstancesViewPage : Page
 			StartPoint = new Point(0, 0),
 			EndPoint = new Point(1, 1)
 		};
-		bool dark = ThemeHelper.IsBlack || Application.Current.RequestedTheme == ApplicationTheme.Dark;
+		bool dark = ThemeHelper.IsBlack || ThemeHelper.IsDark;
 		brush.GradientStops.Add(new GradientStop
 		{
 			Color = dark ? Color.FromArgb(255, 16, 22, 28) : Color.FromArgb(255, 226, 233, 240),

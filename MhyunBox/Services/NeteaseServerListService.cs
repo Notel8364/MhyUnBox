@@ -148,6 +148,11 @@ public static class NeteaseServerListService
 				// 会话被顶（账号在别处登录）：直接抛出让页面层走自动重登，换 game_type 无意义
 				throw new NeteaseRoleService.NeteaseSessionKickedException(string.IsNullOrWhiteSpace(msg) ? "您的帐号在另一处登录" : msg);
 			}
+			if (code == 10)
+			{
+				// 本机 Token 已失效：换 master_type 也只会继续 code=10，直接交给页面层换新会话再重试。
+				throw new NeteaseRoleService.NeteaseSessionExpiredException(string.IsNullOrWhiteSpace(msg) ? "请先登录（本机保存的网易会话已失效）" : msg);
+			}
 			if (code != 0)
 			{
 				continue;
@@ -321,6 +326,11 @@ public static class NeteaseServerListService
 				// 只缓存非空结果；空结果（接口暂无图/网络抖动）下次卡片重建时重试
 				if (!string.IsNullOrWhiteSpace(url))
 				{
+					// 上限 64：翻页/搜索会碰到成百上千个服，无上限缓存会把 BitmapImage 常驻住。
+					if (CoverCache.Count >= 64 && !CoverCache.ContainsKey(gameId))
+					{
+						CoverCache.Clear();
+					}
 					CoverCache[gameId] = url;
 				}
 			}

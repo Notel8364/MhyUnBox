@@ -146,6 +146,98 @@ public static class AccountStore
 	// 未解锁门控已随本机锁移除（用户定版 2026-11-01）：账号数据始终可用
 	public static IReadOnlyList<LocalAccount> All => (_list ?? (_list = LoadList())).AsReadOnly();
 
+	/// <summary>
+	/// 账号稳定键 Channel|Account。
+	/// 账号列表的「下标」会随增删、合并（BindVerified 按 EntityId 归并）、旧数据迁移而漂移，
+	/// 凡是跨线程/跨启动保存的账号引用一律存这个键，不再存下标。
+	/// </summary>
+	public static string KeyOf(LocalAccount? account)
+	{
+		if (account == null)
+		{
+			return "";
+		}
+		return (account.Channel ?? "") + "|" + (account.Account ?? "");
+	}
+
+	/// <summary>按键精确回查账号：Channel 区分大小写（4399/163 常量），Account 忽略大小写。找不到返回 null。</summary>
+	public static LocalAccount? FindByKey(string? key)
+	{
+		if (string.IsNullOrWhiteSpace(key))
+		{
+			return null;
+		}
+		string[] parts = key.Split('|', 2);
+		if (parts.Length != 2 || parts[1].Length == 0)
+		{
+			return null;
+		}
+		foreach (LocalAccount account in All)
+		{
+			if (string.Equals(account.Channel ?? "", parts[0], StringComparison.Ordinal)
+				&& string.Equals(account.Account ?? "", parts[1], StringComparison.OrdinalIgnoreCase))
+			{
+				return account;
+			}
+		}
+		return null;
+	}
+
+	/// <summary>按键回查下标（找不到返回 -1）。仅用于必须传下标的旧接口。</summary>
+	public static int IndexOfKey(string? key)
+	{
+		IReadOnlyList<LocalAccount> all = All;
+		if (string.IsNullOrWhiteSpace(key))
+		{
+			return -1;
+		}
+		string[] parts = key.Split('|', 2);
+		if (parts.Length != 2 || parts[1].Length == 0)
+		{
+			return -1;
+		}
+		for (int i = 0; i < all.Count; i++)
+		{
+			if (string.Equals(all[i].Channel ?? "", parts[0], StringComparison.Ordinal)
+				&& string.Equals(all[i].Account ?? "", parts[1], StringComparison.OrdinalIgnoreCase))
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/// <summary>
+	/// 按「键优先、下标兜底」解析账号：
+	/// 键非空时以键为准，键查不到说明该账号已被删除 —— 返回 null，绝不退回旧下标
+	/// （退回下标就会拿别人的 EntityId/Token 去认证，表现为「串号 / 资源包接口 请先登录」）。
+	/// 键为空时（旧绑定记录）才使用下标。
+	/// </summary>
+	public static LocalAccount? ResolveByIndexOrKey(int index, string? key)
+	{
+		if (!string.IsNullOrWhiteSpace(key))
+		{
+			return FindByKey(key);
+		}
+		IReadOnlyList<LocalAccount> all = All;
+		if (index >= 0 && index < all.Count)
+		{
+			return all[index];
+		}
+		return null;
+	}
+
+	/// <summary>当前下标对应的账号是否就是键指向的那个账号（UI 上把「绑定」和「账号行」对齐时用）。</summary>
+	public static bool KeyMatchesAt(int index, string? key)
+	{
+		IReadOnlyList<LocalAccount> all = All;
+		if (index < 0 || index >= all.Count)
+		{
+			return false;
+		}
+		return string.Equals(KeyOf(all[index]), key ?? "", StringComparison.OrdinalIgnoreCase);
+	}
+
 	public static LocalAccount? Current
 	{
 		get

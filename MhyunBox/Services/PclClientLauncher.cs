@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MhyunBox.Services.BjdProxy;
 
 namespace MhyunBox.Services;
 
@@ -297,7 +298,7 @@ public static class PclClientLauncher
 	}
 
 	/// <summary>用 PCL 客户端启动并连服。</summary>
-	public static OfficialClientLaunchResult Launch(PclClientInfo info, string targetHost, int targetPort, string loginName, string uuid, long uid, string? javaHome = null, bool consoleJava = false, string? memoryArg = null, string? extraJvmArgs = null)
+	public static OfficialClientLaunchResult Launch(PclClientInfo info, string targetHost, int targetPort, string loginName, string uuid, long uid, string? javaHome = null, bool consoleJava = false, string? memoryArg = null, string? extraJvmArgs = null, int launcherPort = 0, int gameType = 1, string? authToken = null)
 	{
 		OfficialClientLaunchResult result = new OfficialClientLaunchResult { Root = info.McRoot };
 		try
@@ -389,6 +390,9 @@ public static class PclClientLauncher
 			}
 
 			// 2) libraries（windows 规则过滤）+ natives 解包
+			// 2026-12-07 NeoForge 21.x 修复：game 层库（minecraft-client-patched / neoforge-universal）
+			// 必须排除出 classpath——官方启动器的 classpath 不含它们，FML 生产模式经
+			// -DlibraryDirectory 自行定位；放 classpath 里 FML 反而报「minecraft is not installed」。
 			Directory.CreateDirectory(nativesDir);
 			List<string> classpath = new List<string> { clientJar };
 			foreach (JsonElement el in chain)
@@ -416,6 +420,11 @@ public static class PclClientLauncher
 						}
 						else if (!classpath.Contains(path, StringComparer.OrdinalIgnoreCase))
 						{
+							string libName = lib.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString() ?? "" : "";
+							if (IsNeoForgeGameLayerLib(libName))
+							{
+								continue;
+							}
 							classpath.Add(path);
 						}
 					}
@@ -452,31 +461,49 @@ public static class PclClientLauncher
 			// 路径里带空格（如「司马龙猫开的失落世界 - 挂号版」）时必须加引号：
 			// 游戏参数是按空格切分的，不引用会把 --gameDir 截断成普通版目录，
 			// 实际加载普通版的 mods（没有 MythosNexus），机器人就会「挂不进游戏」。
+			// 布吉岛脱盒模式（假启动器在旁，launcherPort>0）：对齐 OfficialClientLauncher 的官方脱盒口径。
+			// 判定需在 map 构造前完成：bjd 时 clientid/xuid/user_type 占位符填官方脱盒版的网易身份参数
+			//（与官方1.20.1-脱盒版 1.20.json 的 parameter_arguments 一致），而不是留空/legacy。
+			bool bjdMode = launcherPort > 0;
 			var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 			{
 				["auth_player_name"] = QuoteArg(loginName),
 				["auth_uuid"] = uuid,
 				["auth_access_token"] = "0",
 				["auth_session"] = "",
-				["auth_xuid"] = "",
-				["clientid"] = "",
-				["user_type"] = "legacy",
+				["auth_xuid"] = bjdMode ? "2535472070902804" : "",
+				["clientid"] = bjdMode ? "MjdhN2RkMDUtOGIzNy00MjFiLWE3OTQtNDllYzQ0MTY0ZWEz" : "",
+				["user_type"] = bjdMode ? "msa" : "legacy",
 				["user_properties"] = "{}",
 				["version_name"] = QuoteArg(info.VersionName),
-				["version_type"] = "MhyunBox",
+				["version_type"] = "release",
 				["assets_index_name"] = assetsIndex,
 				["assets_root"] = QuoteArg(assetsRoot),
 				["game_assets"] = QuoteArg(gameAssets),
 				["game_directory"] = QuoteArg(info.WorkingDir),
-				["launcher_name"] = "MhyunBox",
-				["launcher_version"] = AppVersion.Display.TrimStart('v'),
+				// 2026-12-07 封号暴露点修复：version_type/launcher_name 写 "MhyunBox" 属于启动器 brand
+				// 指纹，官方客户端是 minecraft-launcher/release，对齐消除差异。
+				["launcher_name"] = "minecraft-launcher",
+				["launcher_version"] = "2.25.4",
 				["native_directory"] = QuoteArg(nativesDir),
+				// NeoForge 1.21+ 官方 jvm 参数带 -DlibraryDirectory=${library_directory}（FML 用它找模块库）
+				["library_directory"] = QuoteArg(Path.Combine(info.McRoot, "libraries")),
 				["classpath"] = string.Join(";", classpath),
 				["classpath_separator"] = ";"
 			};
 			string game = Regex.Replace(gameArgs, @"\$\{([a-zA-Z0-9_]+)\}", (Match m) => map.TryGetValue(m.Groups[1].Value, out string? v) ? v : "");
 			bool hasTarget = targetPort > 0 && targetHost.Length > 0;
-			if (hasTarget)
+			if (bjdMode)
+			{
+				// 2026-12-11：与 OfficialClientLauncher 同步。白端新号抓包实证
+				//   gameid=[2,0] = 正常对局（0,0 会进黑屋）；
+				//   userPropertiesEx 是标准 JSON（键值带引号），不是裸文本。
+				string userPropsJson = "{\"uid\":[" + uid + ",0],\"gameid\":[" + OfficialClientLauncher.ResolvePlayGameId() + ",0],\"launcherport\":[" + launcherPort + ",0],\"filterkey\":[\"" + OfficialClientLauncher.BjdFilterKey + "\",\"0\"],\"filterpath\":[\"\",\"0\"],\"timedelta\":[-1,0],\"launchversion\":[\"" + OfficialClientLauncher.BjdLaunchVersion + "\",\"0\"]}";
+				game += " --userProperties \"" + userPropsJson.Replace("\"", "\\\"") + "\"";
+				game += " --userPropertiesEx {\"GameType\":" + gameType + ",\"isFilter\":true,\"channel\":\"a50_sdk_cn\",\"timedelta\":-1,\"launcherVersion\":\"" + OfficialClientLauncher.BjdLaunchVersion + "\"}";
+				// NetGame 模式下房间地址由假启动器下发，不走 --server/quickPlay 多人直连。
+			}
+			else if (hasTarget)
 			{
 				game += " --server " + targetHost + " --port " + targetPort;
 			}
@@ -498,10 +525,55 @@ public static class PclClientLauncher
 				"-Djava.library.path=\"" + nativesDir + "\"",
 				"-Dfml.ignoreInvalidMinecraftCertificates=true",
 				"-Dfml.ignorePatchDiscrepancies=true",
-				"-Dlog4j2.formatMsgNoLookups=true",
-				"-cp \"" + cp + "\"",
-				mainClass
+				"-Dlog4j2.formatMsgNoLookups=true"
 			};
+			// 2026-12-09 修复：NeoForge 21.x 生产启动硬性要求 -DlibraryDirectory 指向 libraries 目录。
+			// FML 经它定位 game 层（minecraft-client-patched / neoforge-universal），
+			// 缺失即报 "libraryDirectory must point to the libraries directory"
+			// → "Your NeoForge installation is corrupted" → 所有 mod 报 minecraft/neoforge not installed。
+			//
+			// ⚠ 它**不是**布吉岛专属参数，必须无条件传（此前被 bjdMode 门控，
+			//   导致「只拉起客户端停在主菜单」时 1.21.11-NeoForge 客户端必崩、模组全加载失败）。
+			if (javaMin >= 9)
+			{
+				jvmParts.Add("-DlibraryDirectory=\"" + Path.Combine(info.McRoot, "libraries") + "\"");
+			}
+			// 布吉岛脱盒模式：注入假启动器/网易身份 -D 参数（对齐 OfficialClientLauncher.cs:480-484），
+			// 让 PCL 启动的客户端也进入 NetGame 认证链路。必须插在 -cp/主类之前。
+			if (bjdMode)
+			{
+				jvmParts.AddRange(new[]
+				{
+					"-DlauncherControlPort=" + launcherPort,
+					"-DlauncherGameId=" + BjdGate.GameId,
+					"-DuserId=" + uid,
+					"-DToken=" + (string.IsNullOrWhiteSpace(authToken) ? new string('0', 64) : authToken),
+					"-DServer=RELEASE",
+					// 2026-12-07：网易 1.21.11 mod 的 NeteaseMixinPlugin 读 netease.gameType 决定 netgame mixin
+					//（官方启动器带此属性），PCL 直启缺它会导致 netease_official 初始化崩链。
+					"-Dnetease.gameType=" + gameType,
+					// 2026-12-08：网易认证 SDK（Library.reviewName 等 native 方法）由
+					// Library.LoadLibrary() 加载，读 runtime_path 指向 natives 下的 runtime/
+					// 目录（伪装成 CRT 名的 SDK DLL）。缺失 → 进服握手 reviewName
+					// UnsatisfiedLinkError → 断连。MhyCPTD 构造期主动调 LoadLibrary。
+					// SDK preInit 校验 MC 主 jar（官方启动器带 minecraft.client.jar），缺失即 C++ 异常崩溃。
+					"-Dminecraft.client.jar=\"" + clientJar + "\"",
+					"-Druntime_path=\"" + Path.Combine(nativesDir, "runtime") + "\""
+				});
+			}
+			jvmParts.Add("-cp \"" + cp + "\"");
+			// NeoForge 21.x（Java 9+）必须带模块开放参数：网易 1.21.11 mod 的静态初始化
+			// 反射访问 MethodHandles$Lookup.IMPL_LOOKUP，缺 --add-opens 即抛
+			// InaccessibleObjectException（Error 级，绕过 Exception catch 直接弹致命错误窗）。
+			// 官方 1.21.11.json jvm_arguments 实证：--add-opens java.base/java.lang.invoke +
+			// --add-exports jdk.naming.dns/com.sun.jndi.dns=java.naming。Java 8 不支持该语法，
+			// 仅在 javaMin>=9 时追加。
+			if (javaMin >= 9)
+			{
+				jvmParts.Add("--add-opens java.base/java.lang.invoke=ALL-UNNAMED");
+				jvmParts.Add("--add-exports jdk.naming.dns/com.sun.jndi.dns=java.naming");
+			}
+			jvmParts.Add(mainClass);
 			// 用户附加 Java 参数必须插在主类之前（放在 mainClass 之后会被当成游戏参数）。
 			if (!string.IsNullOrWhiteSpace(extraJvmArgs))
 			{
@@ -515,11 +587,56 @@ public static class PclClientLauncher
 			{
 				FileName = javaExe,
 				Arguments = fullArgs,
-				WorkingDirectory = info.WorkingDir,
+				// 2026-12-08：布吉岛时工作目录对齐官方客户端（.minecraft 根）——网易 SDK
+				// preInit 的 native 代码按 cwd 读资源，版本隔离的 cwd（版本目录）会触发
+				// KERNELBASE 崩溃；--gameDir/--assetsDir 已是绝对路径不受影响。
+				WorkingDirectory = bjdMode ? info.McRoot : info.WorkingDir,
 				UseShellExecute = false,
-				CreateNoWindow = false
+				CreateNoWindow = false,
+				// 2026-12-07：只重定向 stderr（FML 启动期异常栈在 stderr，不写 latest.log）。
+				// stdout 不能重定向——log4j 的 TerminalConsoleAppender 写 System.out，stdout 接成
+				// 管道而消费方逐行写文件较慢时管道缓冲会满，Mod List 大段打印直接把 mod 发现
+				// 阻塞死（jstack 实证：卡在 PrintStream.write ← TerminalConsoleAppender.print）。
+				// 不重定向时 javaw 的 stdout 走 null 设备，永不阻塞。
+				RedirectStandardError = true
 			};
 			Process p = new Process { StartInfo = psi, EnableRaisingEvents = true };
+			try
+			{
+				string errLog = Path.Combine(info.WorkingDir, "logs", "javaw-stderr.log");
+				Directory.CreateDirectory(Path.GetDirectoryName(errLog)!);
+				p.ErrorDataReceived += delegate(object? _, DataReceivedEventArgs e2)
+				{
+					if (!string.IsNullOrEmpty(e2.Data))
+					{
+						try
+						{
+							File.AppendAllText(errLog, e2.Data + Environment.NewLine);
+						}
+						catch
+						{
+						}
+					}
+				};
+				p.Exited += delegate
+				{
+					try
+					{
+						File.AppendAllText(errLog, "[exit " + DateTime.Now.ToString("HH:mm:ss") + "] code=" + p.ExitCode + Environment.NewLine);
+					}
+					catch
+					{
+					}
+				};
+				if (p.Start())
+				{
+					File.WriteAllText(errLog, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] pid=" + p.Id + " java=" + javaExe + Environment.NewLine);
+					p.BeginErrorReadLine();
+				}
+			}
+			catch
+			{
+			}
 			p.Exited += delegate
 			{
 				try
@@ -726,6 +843,21 @@ public static class PclClientLauncher
 	}
 
 	/// <summary>由游戏版本 JSON 继承链 / 版本名推导 Java 主版本需求区间（对齐 PCL GetJavaRequirement 的常用分支）。</summary>
+	/// <summary>
+	/// NeoForge 21.x game 层库（不得进 classpath，FML 生产模式经 -DlibraryDirectory 自行定位）。
+	/// 官方启动器 classpath（102 jar，网易 jvm_arguments 实证）不含 patched/universal。
+	/// </summary>
+	private static bool IsNeoForgeGameLayerLib(string mavenName)
+	{
+		if (string.IsNullOrEmpty(mavenName))
+		{
+			return false;
+		}
+		return mavenName.StartsWith("net.neoforged:minecraft-client-patched", StringComparison.Ordinal)
+			|| mavenName.StartsWith("net.neoforged:neoforge:", StringComparison.Ordinal)
+			|| mavenName.StartsWith("net.neoforged:neoforge-client", StringComparison.Ordinal);
+	}
+
 	private static (int Min, int Max) JavaRangeFor(List<JsonElement> chain, string versionName)
 	{
 		try

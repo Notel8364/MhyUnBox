@@ -238,8 +238,39 @@ public sealed partial class SettingsPage : Page
 			SyncSimpleModeCheckboxes();
 			OnLoaded();
 			RelayoutSettings(base.ActualWidth);
+			EnsureKeepAlivePanel();
 			EnsureVersionFooter();
 		};
+	}
+
+	/// <summary>
+	/// 账号登录环境卡片：紧跟主题/背景设置块（SettingsGrid）下方，只插一次。
+	/// 从账号绑定页迁来的兼容开关、代理模式、登录节点、保活与修复入口统一在这里。
+	/// </summary>
+	private void EnsureKeepAlivePanel()
+	{
+		try
+		{
+			if (_keepAlivePanel != null && SettingsRoot.Children.Contains(_keepAlivePanel))
+			{
+				LogHelper.Log("[设置页] 登录环境修复卡片已存在，跳过重复插入");
+				return;
+			}
+			if (_keepAlivePanel == null)
+			{
+				_keepAlivePanel = new KeepAlivePanel();
+			}
+			// 用户定版（2026-12-07）：卡片放到主题/背景设置块（SettingsGrid）上方。
+			int gridIndex = SettingsRoot.Children.IndexOf(SettingsGrid);
+			int insertAt = gridIndex >= 0 ? gridIndex : SettingsRoot.Children.Count;
+			SettingsRoot.Children.Insert(insertAt, _keepAlivePanel);
+			LogHelper.Force("[设置页] 登录环境修复卡片已插入 SettingsRoot（index=" + insertAt + "，SettingsGrid index=" + gridIndex + "）");
+		}
+		catch (Exception ex)
+		{
+			LogHelper.Force("[设置页] 插入登录环境修复卡片失败：" + ex.GetType().Name + " " + ex.Message);
+			LogHelper.DebugError(ex, "[设置页] 插入账号登录环境卡片失败");
+		}
 	}
 
 	private void EnsureVersionFooter()
@@ -359,9 +390,6 @@ public sealed partial class SettingsPage : Page
 				ToolTipService.SetToolTip(_exportLogButton, "把最近 3 天日志（含布吉岛代理 payload 日志）打包成 zip 保存到桌面，反馈问题时直接发送。需先开启调试模式。");
 			_exportLogButton.Click += ExportLog_Click;
 			SettingsRoot.Children.Add(_exportLogButton);
-			// 脱维护保活（第二种方式）：从账号绑定页迁来（2026-12-07），放在版本页脚之前。
-			_keepAlivePanel = new KeepAlivePanel();
-			SettingsRoot.Children.Add(_keepAlivePanel);
 			// 当前版本：最底部
 			_versionFooterText = new TextBlock
 				{

@@ -50,12 +50,7 @@ public static class AccountInvalidationDetector
 		{
 			return;
 		}
-		// 官方启动器运行时不安排任何兜底重登，避免把它的同账号会话顶掉。
-		if (GameProcessDetector.IsOfficialLauncherRunning())
-		{
-			LogHelper.Log("[账号检测] 检测到官方启动器正在运行，跳过自动兜底重登以避免顶号：" + nick + "/" + acc);
-			return;
-		}
+		// 2026-12-11 用户定版：登录/代理不加任何锁与限制——官方启动器在线不再跳过兜底重登。
 		// 风控文案本身不是会话失效，不应触发任何重登。
 		if (!string.IsNullOrWhiteSpace(reason) && NeteaseLogin.IsRiskControlText(reason))
 		{

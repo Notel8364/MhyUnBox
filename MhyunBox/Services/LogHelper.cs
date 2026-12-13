@@ -34,6 +34,12 @@ public static class LogHelper
 		}
 	}
 
+	/// <summary>
+	/// 轮转当天日志：保留最近 N 天的历史，只把**当前**日志改名归档，不删整个目录。
+	///
+	/// 2026-12-11 修复（缺陷 D2）：原实现 Directory.Delete(LogDir, recursive:true)
+	/// 会把跨进程/跨次排查需要的线索一并删掉（此前 12:47 的现场就是这样丢的）。
+	/// </summary>
 	public static void ClearLogs()
 	{
 		try
@@ -42,9 +48,39 @@ public static class LogHelper
 			{
 				_writer?.Dispose();
 				_writer = null;
-				if (Directory.Exists(LogDir))
+				if (!Directory.Exists(LogDir))
 				{
-					Directory.Delete(LogDir, recursive: true);
+					return;
+				}
+				// 1) 当前日志改名归档（带时间戳），不删除
+				string today = DateTime.Now.ToString("yyyyMMdd");
+				string cur = Path.Combine(LogDir, $"MhyUnBox-{today}.log");
+				if (File.Exists(cur))
+				{
+					try
+					{
+						string arch = Path.Combine(LogDir,
+							$"MhyUnBox-{today}.{DateTime.Now:HHmmss}.log");
+						File.Move(cur, arch, overwrite: true);
+					}
+					catch
+					{
+					}
+				}
+				// 2) 只清理 7 天前的归档，保留近期现场
+				DateTime cutoff = DateTime.Now.AddDays(-7);
+				foreach (string f in Directory.GetFiles(LogDir, "MhyUnBox-*.log"))
+				{
+					try
+					{
+						if (File.GetLastWriteTime(f) < cutoff)
+						{
+							File.Delete(f);
+						}
+					}
+					catch
+					{
+					}
 				}
 			}
 		}
@@ -149,14 +185,17 @@ public static class LogHelper
 		Write($"{message} | {ex}");
 	}
 
-	/// <summary>关键事件日志：同样受调试模式门控（所有日志统一接入调试模式，关调试时整个日志系统不产出任何文件）。</summary>
+	/// <summary>
+	/// 关键事件日志。2026-12-13 用户定版：全部日志（含关键/Force）统一由「调试模式」门控落盘，
+	/// 关闭调试时不产出任何文件；需要留现场时到设置里打开调试模式即可。
+	/// </summary>
 	public static void Force(string message)
 	{
 		if (!DebugEnabled)
 		{
 			return;
 		}
-		Write(message);
+		Write("[关键] " + message);
 	}
 
 	/// <summary>

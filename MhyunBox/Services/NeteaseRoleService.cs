@@ -337,6 +337,29 @@ public static class NeteaseRoleService
 		}
 	}
 
+	/// <summary>
+	/// code=10「请先登录」：本机保存的 EntityId/Token 本身已失效（会话过期/被游戏内新会话替换）。
+	/// 与 code=22（被别处顶掉）不同，但处理方式一致：换一张新会话后重试一次。
+	/// 旧版 7.5.0 在页面层直接 EnsureLoginFor 重登，所以用户看不到该错误；新版把自动链路改成「只检测不建会话」后才暴露。
+	/// </summary>
+	public sealed class NeteaseSessionExpiredException : Exception
+	{
+		public int Code { get; }
+
+		public NeteaseSessionExpiredException(string message, int code = 10) : base(message)
+		{
+			Code = code;
+		}
+	}
+
+	private static void ThrowIfSessionExpired(int code, string message)
+	{
+		if (code == 10)
+		{
+			throw new NeteaseSessionExpiredException(string.IsNullOrWhiteSpace(message) ? "请先登录（本机保存的网易会话已失效）" : message);
+		}
+	}
+
 	/// <summary>创建角色：POST /game-character（抓包逆向自官方启动器 1.15.34）</summary>
 	public static async Task<(bool Ok, string Message, string? EntityId)> CreateRoleAsync(string userId, string userToken, string gameId, string name, int gameType = 2, CancellationToken ct = default(CancellationToken))
 	{

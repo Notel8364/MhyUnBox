@@ -192,6 +192,52 @@ public class AppSettings
 	/// </summary>
 	public string LoginCoreNode { get; set; } = "";
 
+	/// <summary>
+	/// 布吉岛 join 指纹拟真（2026-12-07 内存抓包实证后新增）。开 = 布吉岛（GameId 4661334467366178884）
+	/// 的 join 报文改用官方 1.21.11 客户端真值：GameVersion="1.21.11"（客户端 extraInfo 双源实证）、
+	/// DatFileMd5=1.21.11.dat 的 MD5（AEEA6416…，语义由 1.12.2 值=1.12.2.dat 实证）、
+	/// BootstrapMd5=1.21.11.jar 的 MD5（1C752FEE…，launchwrapper 语义实证下的主 jar 候选）。
+	/// 关（默认）= 沿用 1.12.2 指纹（历史可用，未知服务端是否强校验时保守不动）。
+	/// </summary>
+	public bool BjdFingerprint1211 { get; set; }
+
+	// ===== 2026-12-11 白端指纹对齐（hosts + 单端口分发）的持久化配置 =====
+
+	/// <summary>
+	/// 是否启用白端指纹对齐：IPC 的 ReplyJoinGame 下发 host="pc.bjdmc.net" port=25565
+	/// （与官方启动器完全一致），并用 hosts 劫持把域名指到本机分发器。
+	/// 默认 true：这是「正常对局匹配」的必要条件，关掉会退回下发 127.0.0.1:&lt;角色端口&gt; 的旧行为。
+	/// </summary>
+	public bool BjdWhiteFingerprint { get; set; } = true;
+
+	/// <summary>
+	/// userProperties.gameid 的「正常对局」值。
+	/// 2026-12-11 白端新号抓包实证：2 = 正常对局（1799 回执 ret=0, gameid=2）；0 = 黑屋/挂号场景。
+	/// 持久化为可配置项，服务端调整时无需重新编译。
+	/// </summary>
+	public int BjdPlayGameId { get; set; } = 2;
+
+	/// <summary>
+	/// 启动客户端时是否自动写入 hosts 劫持。默认 true。
+	/// 关闭后仍会下发 pc.bjdmc.net:25565，但客户端会连到真实服务器（不走本地代理），
+	/// 角色改写能力会失效 —— 仅在排障时使用。
+	/// </summary>
+	public bool BjdAutoHostsRedirect { get; set; } = true;
+
+	/// <summary>
+	/// 程序退出时是否还原 hosts。默认 true：避免残留项影响其它程序。
+	/// 若为 false，hosts 中的 pc.bjdmc.net 会一直指向 127.0.0.1（下次启动若未开分发器会导致无法连服）。
+	/// </summary>
+	public bool BjdRestoreHostsOnExit { get; set; } = true;
+
+	/// <summary>
+	/// 上次成功分流到的角色名（诊断用，记录白端指纹对齐链路最近一次生效的角色）。
+	/// </summary>
+	public string BjdLastRoutedRole { get; set; } = "";
+
+	/// <summary>上次白端指纹对齐生效的时间戳（ISO8601，诊断用）。</summary>
+	public string BjdLastFingerprintAt { get; set; } = "";
+
 	/// <summary>脱盒启动使用的 JRE 目录（空=自动查找）。</summary>
 	public string OfficialClientJavaHome { get; set; } = "";
 
@@ -353,6 +399,9 @@ public class AppSettings
 
 	/// <summary>账密保活周期（分钟）。自动登录开启后每 6 小时用保存的账密重登一次。</summary>
 	public int CredentialRefreshMinutes { get; set; } = 360;
+
+	/// <summary>客户端更新安装完成后自动删除下载的资源包（默认不删，保留便于重装/复用）。</summary>
+	public bool AutoDeleteResPkgAfterInstall { get; set; }
 
 	/// <summary>旧版 Cookie 级保活间隔（分钟）；保活机制已改为账密重登，此字段不再读取。</summary>
 	public int CookieRefreshMinutes { get; set; } = 60;

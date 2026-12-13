@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using MhyunBox.Settings;
+using MhyunBox.Services.BjdProxy;
 
 namespace MhyunBox.Services;
 
@@ -35,11 +36,51 @@ public sealed class NeteaseAuthBridge
 
 	public long GameId { get; set; } = 4658261307332877912L;
 
+	/// <summary>
+	/// join 指纹集中构造（2026-12-07）：三处 join 原本各自硬编码 1.12.2 指纹。
+	///
+	/// 2026-12-12 修订：**布吉岛强制使用 1.21.11 官方真值**，不再看设置开关。
+	/// 原因（用户确认）：1.12.2 历史指纹对布吉岛 1.21.11 没有意义 —— 该服务器的 Native/join
+	/// 校验要求 GameVersion/DatFileMd5/BootstrapMd5 全部匹配 1.21.11 客户端真值，
+	/// 用 1.12.2 指纹必然产生「Auth fail」/「会话校验失败」。原开关只会被误关，故移除。
+	/// 其它服务器（1.12.2 时代的失落世界/元素之诗）维持 1.12.2 历史值不变。
+	/// </summary>
+	public static YggdrasilGameProfile BuildJoinProfile(long gameId, string entityId, string token, string modsJson)
+	{
+		bool use1211 = gameId == BjdGate.GameId;
+		if (use1211)
+		{
+			return new YggdrasilGameProfile
+			{
+				GameId = gameId.ToString(),
+				GameVersion = "1.21.11",
+				BootstrapMd5 = "1C752FEE9812E10096BCFEBD1DFE0A06",
+				DatFileMd5 = "AEEA6416F00E6ECDE4B21FAB15882043",
+				ModsJson = modsJson,
+				UserId = int.Parse(entityId),
+				UserToken = token
+			};
+		}
+		return new YggdrasilGameProfile
+		{
+			GameId = gameId.ToString(),
+			GameVersion = "1.12.2",
+			BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
+			DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
+			ModsJson = modsJson,
+			UserId = int.Parse(entityId),
+			UserToken = token
+		};
+	}
+
 	public string? ServerName { get; set; }
 
 	public byte[] OwnSecret => _ownSecret ?? Array.Empty<byte>();
 
 	public int AccountIndex { get; set; } = -1;
+
+	/// <summary>认证账号键 Channel|Account：账号列表增删会让下标漂移，按键定位才不会拿错登录态。</summary>
+	public string AccountKey { get; set; } = "";
 
 	public string LastFailReason { get; private set; } = "";
 
@@ -137,6 +178,21 @@ public sealed class NeteaseAuthBridge
 		return msg.Contains("code=10", StringComparison.Ordinal) || msg.Contains("请先登录", StringComparison.Ordinal);
 	}
 
+	/// <summary>login-start 返回 code=22「您的帐号在另一处登录」：
+	/// 脱盒侧不按双向互顶处理——只要本机还持有 Cookie，就用它强制换一张新会话继续进服；
+	/// 真正会互顶的只有「同账号 + 同角色 + 同服务器」。
+	/// </summary>
+	public static bool IsSessionKickedMessage(string msg)
+	{
+		if (string.IsNullOrWhiteSpace(msg))
+		{
+			return false;
+		}
+		return msg.Contains("code=22", StringComparison.Ordinal)
+			|| msg.Contains("另一处登录", StringComparison.Ordinal)
+			|| msg.Contains("在别处登录", StringComparison.Ordinal);
+	}
+
 	public static bool IsSessionInvalidMessage(string msg)
 	{
 		if (string.IsNullOrWhiteSpace(msg))
@@ -199,15 +255,26 @@ public sealed class NeteaseAuthBridge
 	/// （表现为「自动重登成功但重试 join 仍失败」）。这里优先按 渠道+账号名 精确回查，
 	/// 查不到再退回下标，最后退回最后一条最新写入的记录。
 	/// </summary>
-	private static AccountStore.LocalAccount? ResolveFreshAccount(string channel, string account, int accountIndex)
+	private AccountStore.LocalAccount? ResolveFreshAccount(string channel, string account, int accountIndex)
 	{
 		IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
+		// 1) 账号键：最稳的定位方式（账号名可能被改名/合并，键不会）。
+		if (!string.IsNullOrWhiteSpace(AccountKey))
+		{
+			AccountStore.LocalAccount? byKey = AccountStore.FindByKey(AccountKey);
+			if (byKey != null && !string.IsNullOrWhiteSpace(byKey.EntityId) && !string.IsNullOrWhiteSpace(byKey.Token))
+			{
+				return byKey;
+			}
+		}
+		// 2) 渠道 + 账号名。
 		AccountStore.LocalAccount? byName = all.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, channel, StringComparison.Ordinal) && string.Equals(a.Account, account, StringComparison.OrdinalIgnoreCase));
 		if (byName != null && !string.IsNullOrWhiteSpace(byName.EntityId) && !string.IsNullOrWhiteSpace(byName.Token))
 		{
 			return byName;
 		}
-		if (accountIndex >= 0 && accountIndex < all.Count)
+		// 3) 旧记录没有键时才退回下标。
+		if (string.IsNullOrWhiteSpace(AccountKey) && accountIndex >= 0 && accountIndex < all.Count)
 		{
 			AccountStore.LocalAccount localAccount = all[accountIndex];
 			if (localAccount != null && !string.IsNullOrWhiteSpace(localAccount.EntityId) && !string.IsNullOrWhiteSpace(localAccount.Token))
@@ -223,15 +290,23 @@ public sealed class NeteaseAuthBridge
 		try
 		{
 			int accountIndex = AccountIndex;
-			LogHelper.Log($"[认证] 网易云认证启动: 账号索引={accountIndex} GameId={GameId}");
-			IReadOnlyList<AccountStore.LocalAccount> list = AccountStore.All;
-			if (accountIndex < 0 || accountIndex >= list.Count)
+			LogHelper.Log($"[认证] 网易云认证启动: 账号索引={accountIndex} 账号键={(string.IsNullOrWhiteSpace(AccountKey) ? "(旧记录)" : AccountKey)} GameId={GameId}");
+			// 键优先：监听启动后账号列表可能增删，下标会漂移；键查不到说明账号已被删除，直接失败而不是拿别人的登录态。
+			AccountStore.LocalAccount? account = AccountStore.ResolveByIndexOrKey(accountIndex, AccountKey);
+			if (account == null)
 			{
-				LastFailReason = "本地账号记录缺失（索引越界），请到账号绑定页重新绑定账号";
-				LogHelper.Log($"[认证] 账号索引越界 {accountIndex}（可用 {list.Count} 个）");
+				if (!string.IsNullOrWhiteSpace(AccountKey))
+				{
+					LastFailReason = "绑定的本地账号记录已被删除（" + AccountKey + "），请到账号绑定页重新绑定账号";
+					LogHelper.Log("[认证] 账号键在账号列表中已不存在，本次认证按无账号处理: " + AccountKey);
+				}
+				else
+				{
+					LastFailReason = "本地账号记录缺失（索引越界），请到账号绑定页重新绑定账号";
+					LogHelper.Log($"[认证] 账号索引越界 {accountIndex}（可用 {AccountStore.All.Count} 个）");
+				}
 				return false;
 			}
-			AccountStore.LocalAccount account = list[accountIndex];
 			_failChannel = account.Channel;
 			_failAccount = account.Account;
 			_failNickname = account.Nickname;
@@ -242,13 +317,44 @@ public sealed class NeteaseAuthBridge
 				// 账号会话归每台电脑各自保存的 EntityId/Token 所有。
 				// 进服前只做 uni_sauth 检测，不再走 login-otp 建新会话；
 				// 否则另一台电脑同账号会被登录层顶掉，而不是网易服务端按同角色进服顶角色。
-				if (string.IsNullOrWhiteSpace(account.CookieJson)
-					|| string.IsNullOrWhiteSpace(account.EntityId)
-					|| string.IsNullOrWhiteSpace(account.Token))
+				if (string.IsNullOrWhiteSpace(account.CookieJson))
 				{
-					LastFailReason = "本机未保存完整会话，请到「账号绑定」页重新验证；为防顶号，进服前不会自动建立新会话";
-					LogHelper.Log("[认证] 本机会话字段不完整，跳过登录层建会话: " + account.Account);
+					LastFailReason = "本机未保存登录凭证，请到「账号绑定」页重新验证";
+					LogHelper.Log("[认证] 本机没有 Cookie，无法建立会话: " + account.Account);
 					return false;
+				}
+				if (string.IsNullOrWhiteSpace(account.EntityId) || string.IsNullOrWhiteSpace(account.Token))
+				{
+					// 2026-12-13 用户定版：只要本机还持有 Cookie，就允许在进服阶段直接建会话
+					//（旧版行为）。原来这里直接 return false，表现为客户端一直弹「无法连接至服务器」。
+					LogHelper.Force("[认证] 本机会话字段不完整（有 Cookie），进服阶段直接用 Cookie 建立会话: " + account.Account);
+					NeteaseLoginResult built = await login.LoginWithCookieAsync(account.CookieJson, account.Channel).ConfigureAwait(continueOnCapturedContext: false);
+					if (!built.Success || string.IsNullOrWhiteSpace(built.EntityId) || string.IsNullOrWhiteSpace(built.Token))
+					{
+						LastFailReason = "进服阶段建会话失败：" + (built.Message ?? "");
+						LogHelper.Log("[认证] 进服阶段建会话失败: " + (built.Message ?? ""));
+						return false;
+					}
+					built.CookieJson = account.CookieJson;
+					if (string.IsNullOrWhiteSpace(built.Nickname))
+					{
+						built.Nickname = account.Nickname;
+					}
+					AccountStore.BindVerified(account.Channel, account.Account, built);
+					AccountStore.LocalAccount? freshInit = ResolveFreshAccount(account.Channel, account.Account, accountIndex);
+					if (freshInit != null)
+					{
+						account = freshInit;
+					}
+					else
+					{
+						account.EntityId = built.EntityId;
+						account.Token = built.Token;
+					}
+					entityId = built.EntityId;
+					token = built.Token;
+					LogHelper.Log("[认证] 进服阶段已用 Cookie 建立新会话: entityId已获取(" + entityId.Length + "位) token已获取(" + token.Length + "位)");
+					goto GotSession;
 				}
 				NeteaseLoginResult probe = await login.LoginWithCookieAsync(account.CookieJson, account.Channel, createSession: false).ConfigureAwait(continueOnCapturedContext: false);
 				if (probe.Success)
@@ -356,16 +462,12 @@ public sealed class NeteaseAuthBridge
 				{
 					AccountInvalidationDetector.ReportInGameSessionFailure(_failChannel, _failAccount, _failNickname, gsMsg);
 				}
-				// 2026-11-20 兼容模式 code=10 兜底：开了「兼容网易发烧启动器」后自动链路已切断，
-				// 但官方启动器那侧持有的会话与脱盒保存的不是同一张时（uni_sauth 校验照样通过，
-				// 程序检测不到是否同源），login-start 会报「请先登录 (code=10)」。
-				// 此时自动明文重登一次换新会话并原地重试本次进服；进程级只触发一次
-				//（兼容开关重新开启时经 ResetCompatCode10Relog 重置），后续 code=10 不再自动重登。
-				if (SettingsManager.Instance.CompatNeteaseLauncher && IsCompatCode10Message(gsMsg) && !_compatCode10RelogDone)
+				// 2026-12-13：code=10（请先登录）与 code=22（另一处登录）都按同一策略处理——
+				// 直接拿本机 Cookie 强制重登换新会话并原地重试；只要还持有 Cookie 就允许继续进服。
+				if (IsCompatCode10Message(gsMsg) || IsSessionKickedMessage(gsMsg))
 				{
-					_compatCode10RelogDone = true;
-					LogHelper.Force($"[会话提醒] 账号「{account.Nickname}」兼容模式下 login-start 报 code=10（请先登录），自动重登一次换取新会话并重试…");
-					bool relogined3 = await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct).ConfigureAwait(continueOnCapturedContext: false);
+					LogHelper.Force($"[会话提醒] 账号「{account.Nickname}」login-start 报会话失效（{gsMsg}），用本机 Cookie 强制重登并重试…");
+					bool relogined3 = await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
 					if (relogined3)
 					{
 						AccountStore.LocalAccount? fresh3 = ResolveFreshAccount(_failChannel, _failAccount, accountIndex);
@@ -376,16 +478,7 @@ public sealed class NeteaseAuthBridge
 							{
 								LogHelper.Log("[认证] GameStart 成功(code=10重登重试): " + text7);
 								string modsJson3 = await GetModsJsonAsync(fresh3.EntityId, fresh3.Token, ct);
-								YggdrasilGameProfile profile3 = new YggdrasilGameProfile
-								{
-									GameId = GameId.ToString(),
-									GameVersion = "1.12.2",
-									BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
-									DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
-									ModsJson = modsJson3,
-									UserId = int.Parse(fresh3.EntityId),
-									UserToken = fresh3.Token
-								};
+								YggdrasilGameProfile profile3 = BuildJoinProfile(GameId, fresh3.EntityId, fresh3.Token, modsJson3);
 								YggdrasilResult retryResult3 = await NeteaseYggdrasil.JoinServerAsync(profile3, certification, null, null, ct);
 								if (retryResult3.Success)
 								{
@@ -417,16 +510,7 @@ public sealed class NeteaseAuthBridge
 			}
 			LogHelper.Log("[认证] GameStart 成功: " + tuple.Item2);
 			string modsJson = await GetModsJsonAsync(entityId, token, ct);
-			YggdrasilGameProfile profile = new YggdrasilGameProfile
-			{
-				GameId = GameId.ToString(),
-				GameVersion = "1.12.2",
-				BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
-				DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
-				ModsJson = modsJson,
-				UserId = int.Parse(entityId),
-				UserToken = token
-			};
+			YggdrasilGameProfile profile = BuildJoinProfile(GameId, entityId, token, modsJson);
 			YggdrasilResult yggdrasilResult = await NeteaseYggdrasil.JoinServerAsync(profile, certification, null, null, ct);
 			if (!yggdrasilResult.Success)
 			{
@@ -450,7 +534,7 @@ public sealed class NeteaseAuthBridge
 					// 与 token expired 同机制：原地等一次自动明文重登，成功后用新会话重试本次 join，
 					// 玩家无需重连；重登成功就不再报后台兜底，避免并发账密登录撞「您的帐号在另一处登录」。
 					LogHelper.Force($"[会话提醒] 账号「{account.Nickname}」进入游戏时网易云 join 被拒（{yggMsg}），正在自动重登换取新会话并重试…");
-					bool relogined2 = await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct).ConfigureAwait(continueOnCapturedContext: false);
+					bool relogined2 = await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
 					if (relogined2)
 					{
 						AccountStore.LocalAccount? fresh2 = ResolveFreshAccount(account.Channel, account.Account, accountIndex);
@@ -462,16 +546,7 @@ public sealed class NeteaseAuthBridge
 							{
 								LogHelper.Log("[认证] GameStart 成功(重试): " + text5);
 								string modsJson2 = await GetModsJsonAsync(fresh2.EntityId, fresh2.Token, ct);
-								YggdrasilGameProfile profile2 = new YggdrasilGameProfile
-								{
-									GameId = GameId.ToString(),
-									GameVersion = "1.12.2",
-									BootstrapMd5 = "A895FE657915D58F55919CEACD30209D",
-									DatFileMd5 = "51581ADD89B8AC5A0D8CCDD0E33EE1DE",
-									ModsJson = modsJson2,
-									UserId = int.Parse(fresh2.EntityId),
-									UserToken = fresh2.Token
-								};
+								YggdrasilGameProfile profile2 = BuildJoinProfile(GameId, fresh2.EntityId, fresh2.Token, modsJson2);
 								YggdrasilResult retryResult = await NeteaseYggdrasil.JoinServerAsync(profile2, certification, null, null, ct);
 								if (retryResult.Success)
 								{

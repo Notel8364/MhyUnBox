@@ -143,7 +143,10 @@ public static class AccountAutoLoginService
 			return;
 		}
 		_credentialStarted = true;
-		LogHelper.Log("[自动登录] 账密定时保活已启动：每 " + Math.Max(60, SettingsManager.Instance.CredentialRefreshMinutes) + " 分钟检查一次（仅对开启自动登录且保存了账密的账号重登）");
+		// 2026-12-13 用户定版：不再启动定时账密保活线程（后台 login-otp 会顶掉其它电脑上的同账号会话）。
+		// 需要新会话时由「进服」或「资源接口 code=10/22」按需触发。
+		LogHelper.Log("[自动登录] 定时账密保活已停用（不再后台建立新会话；进服/接口失效时按需刷新）");
+		return;
 		Task.Run(async () =>
 		{
 			while (true)
@@ -152,20 +155,12 @@ public static class AccountAutoLoginService
 				{
 				int credMinutes = Math.Max(60, SettingsManager.Instance.CredentialRefreshMinutes);
 				await Task.Delay(TimeSpan.FromMinutes(credMinutes)).ConfigureAwait(continueOnCapturedContext: false);
-				// 兼容模式（账号绑定页「兼容网易发烧启动器」）：切断会顶掉官方会话的自动重登，
-				// 不再依赖官方启动器进程检测（检测有盲区，启动器最小化/仅登录窗口时可能漏判）。
-				if (SettingsManager.Instance.CompatNeteaseLauncher)
-				{
-					LogHelper.Log("[自动登录] 兼容网易发烧启动器已开启，跳过本轮账密保活（不建立新会话）");
-					continue;
-				}
-				// 官方启动器运行时绝不发起账密重登：换全新 Cookie 会顶掉它正在用的同账号会话。
-				if (GameProcessDetector.IsOfficialLauncherRunning())
-				{
-					LogHelper.Log("[自动登录] 检测到官方启动器正在运行，跳过本轮账密保活（避免顶号）");
-					continue;
-				}
+				// 2026-12-13 用户定版：定时账密保活一律不发起 login-otp。
+				// login-otp 会签发新会话，把同一账号在其它电脑上的会话顶掉（谁有 Cookie 谁都能进，
+				// 只有同账号+同角色+同服务器才允许角色互顶）。真正需要新会话时由「进服/资源接口 code=10/22」按需触发。
 				List<AccountStore.LocalAccount> accounts = AccountStore.All.Where((AccountStore.LocalAccount a) => a.AutoLogin && a.HasCredentials).ToList();
+				LogHelper.Log("[自动登录] 定时账密保活已跳过本轮：不再后台建立新会话（候选账号 " + accounts.Count + " 个，避免顶掉其它电脑）");
+				continue;
 				LogHelper.Log("[自动登录] 账密保活检查（每 " + credMinutes + " 分钟）：有账密账号 " + accounts.Count + " 个");
 					if (accounts.Count > 0)
 					{
@@ -175,8 +170,7 @@ public static class AccountAutoLoginService
 							{
 								if (ProxyCaptureService.IsAccountInGame(acc.Channel, acc.Account))
 								{
-									LogHelper.Log("[自动登录] " + Mask(acc.Account) + " 正在游戏内，跳过账密保活");
-									continue;
+									LogHelper.Log("[自动登录] " + Mask(acc.Account) + " 正在游戏内，仍按用户定版执行账密保活（不加限制）");
 								}
 								bool flag = acc.Is4399
 									? await ReloginVia4399Async(acc, default(CancellationToken)).ConfigureAwait(continueOnCapturedContext: false)
@@ -575,7 +569,9 @@ public static class AccountAutoLoginService
 	/// 同一账号的自动重登做单飞合并：S003/S004 两路代理同时报会话失效时，
 	/// 只发一次账密登录，另一路直接复用结果，避免把账号级 2 次重试额度瞬间耗尽。
 	/// </summary>
-	public static Task<bool> EnsureLoginForAsync(string channel, string account, CancellationToken token = default(CancellationToken))
+	/// <param name="allowSessionCreation">false（默认）=只做只读校验/复用本地会话，绝不发 login-otp，避免顶掉其它电脑；
+	/// true=真正进服或资源接口明确 code=10/22 需要新会话时才允许建立。</param>
+	public static Task<bool> EnsureLoginForAsync(string channel, string account, CancellationToken token = default(CancellationToken), bool allowSessionCreation = false)
 	{
 		string key = (channel ?? "") + "|" + (account ?? "").Trim();
 		// 用户正在账号绑定页手动登录同一账号：自动链路必须让路，否则两条登录并发
@@ -586,17 +582,9 @@ public static class AccountAutoLoginService
 			return Task.FromResult(false);
 		}
 		// 兼容模式：切断一切自动重登（自动重登=建立新会话=顶掉官方启动器同账号会话）。
-		if (SettingsManager.Instance.CompatNeteaseLauncher)
-		{
-			LogHelper.Log("[自动登录] 兼容网易发烧启动器已开启，跳过自动重登：" + Mask(account));
-			return Task.FromResult(false);
-		}
+		// 2026-12-11 用户定版：登录/代理不加任何锁与限制，此处不再拦截，直接按需重登。
 		// 官方启动器运行时跳过自动重登：避免把同账号下官方启动器正在用的会话顶掉。
-		if (GameProcessDetector.IsOfficialLauncherRunning())
-		{
-			LogHelper.Log("[自动登录] 检测到官方启动器正在运行，跳过自动重登以避免顶号：" + Mask(account));
-			return Task.FromResult(false);
-		}
+		// 2026-12-11 用户定版：同样不再拦截。
 		// 风控冷静期已移除（2026-11-11）：自动重登不再受任何自设门槛限制。
 		lock (InFlightSync)
 		{
@@ -605,7 +593,7 @@ public static class AccountAutoLoginService
 				LogHelper.Log("[自动登录] " + Mask(account) + " 已有重登请求进行中，复用本次结果");
 				return running;
 			}
-			Task<bool> task = EnsureLoginForAsyncCore(channel, account, token);
+			Task<bool> task = EnsureLoginForAsyncCore(channel, account, token, allowSessionCreation);
 			InFlight[key] = task;
 			return AwaitAndClearAsync(key, task);
 		}
@@ -644,7 +632,7 @@ public static class AccountAutoLoginService
 		}
 	}
 
-	private static async Task<bool> EnsureLoginForAsyncCore(string channel, string account, CancellationToken token)
+	private static async Task<bool> EnsureLoginForAsyncCore(string channel, string account, CancellationToken token, bool allowSessionCreation)
 	{
 		AccountStore.LocalAccount acc = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, channel, StringComparison.Ordinal) && string.Equals(a.Account, account, StringComparison.OrdinalIgnoreCase));
 		if (acc == null)
@@ -656,26 +644,116 @@ public static class AccountAutoLoginService
 		RetryCounts.TryGetValue(key, out var value);
 		value++;
 		RetryCounts[key] = value;
-		SetStatus("会话检测中（不建会话，第 " + value + " 次）：" + Mask(acc.Account));
-		// 自动兜底只检测，不建会话：明文账密重登会向网易申请一张新的游戏会话，
-		// 直接顶掉另一台电脑上同一账号的会话。真正需要新会话时由用户在账号绑定页手动登录。
-		if (string.IsNullOrWhiteSpace(acc.CookieJson))
+		if (!allowSessionCreation)
 		{
-			LastReloginMessage = "无本地会话，无法只检测（请到账号绑定页重新验证绑定；为防顶号不会自动建会话）";
-			LogHelper.Log("[自动登录] " + Mask(acc.Account) + " 无本地会话，跳过自动建会话");
-			return false;
+			// 默认只读校验：绝不发 login-otp。脱盒场景下谁持有 Cookie 谁都能进，
+			// 后台/兜底链路签发新会话只会把同一账号在别的电脑上顶掉（用户定版 2026-12-13）。
+			SetStatus("会话只读校验（第 " + value + " 次）：" + Mask(acc.Account));
+			bool probeOk = string.IsNullOrWhiteSpace(acc.CookieJson)
+				? (!string.IsNullOrWhiteSpace(acc.EntityId) && !string.IsNullOrWhiteSpace(acc.Token))
+				: await ReloginViaCookieAsync(acc, token, allowSessionCreation: false).ConfigureAwait(continueOnCapturedContext: false);
+			if (probeOk)
+			{
+				ResetRetry(acc);
+			}
+			return probeOk;
 		}
-		bool ok = await ReloginViaCookieAsync(acc, token, allowSessionCreation: false).ConfigureAwait(continueOnCapturedContext: false);
+		SetStatus("会话重登中（第 " + value + " 次）：" + Mask(acc.Account));
+		LogHelper.Force("[自动登录] " + Mask(acc.Account) + " 需要新会话（进服/接口 code=10/22），按 Cookie/账密重登");
+		bool ok = await ReloginAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false);
 		if (ok)
 		{
 			ResetRetry(acc);
-			SetStatus("会话检测通过：" + Mask(acc.Account));
+			SetStatus("会话已换新：" + Mask(acc.Account));
 		}
 		return ok;
 	}
 
+	/// <summary>
+	/// 资源类接口（item 资源包 / 服务器列表 / 商店）专用：本机 Token 已失效（code=10/22）时按需换一张新会话。
+	/// 与 EnsureLoginForAsync（只检测、绝不建会话，防顶号）的区别：
+	///   - 该账号正在本程序代理里游戏内 → 仍然只检测，绝不建会话（建了会把自己踢下线）；
+	///   - 兼容网易发烧启动器 / 官方启动器在运行 → 仍然只检测，避免顶掉它的同账号会话；
+	///   - 其它情况（没人占着这张会话）→ 允许 Cookie/账密重登换新会话，等价于旧版 7.5.0 的资源侧重连行为。
+	/// 返回 true 表示账号记录里已有可用的 EntityId/Token，调用方按键重新取记录后重试一次接口。
+	/// </summary>
+	public static async Task<bool> EnsureSessionForResourceAsync(string channel, string account, CancellationToken token = default(CancellationToken))
+	{
+		AccountStore.LocalAccount? acc = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, channel, StringComparison.Ordinal) && string.Equals(a.Account, account, StringComparison.OrdinalIgnoreCase));
+		if (acc == null)
+		{
+			return false;
+		}
+		// 注意：这里不能因为「本地已有 EntityId/Token」就直接返回 true——
+		// 调用方正是在接口回了 code=10/22 之后才进来的，说明这张凭证已经失效，必须换新的。
+		// 2026-12-11 用户定版：资源接口命中会话失效就直接换新会话，不做「游戏内/兼容模式/官方启动器」拦截。
+		LogHelper.Force("[自动登录] " + Mask(acc.Account) + " 资源接口命中会话失效，按需重登换新会话");
+		bool ok = await ReloginAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false);
+		if (!ok)
+		{
+			return false;
+		}
+		AccountStore.LocalAccount? fresh = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, acc.Channel, StringComparison.Ordinal) && string.Equals(a.Account, acc.Account, StringComparison.OrdinalIgnoreCase));
+		return HasUsableSession(fresh);
+	}
+
+	private static bool HasUsableSession(AccountStore.LocalAccount? acc)
+	{
+		return acc != null && !string.IsNullOrWhiteSpace(acc.EntityId) && !string.IsNullOrWhiteSpace(acc.Token);
+	}
+
+	private static readonly HashSet<string> ProxyKeepAliveStarted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	/// <summary>
+	/// 代理启动后的账号保活（2026-12-13 用户要求）：每 30 分钟只读探测一次，
+	/// 失效才走 Cookie/账密换新会话；同一账号只挂一个循环，退出代理不影响循环（账号记录删掉会自动退出）。
+	/// </summary>
+	public static void StartProxyKeepAlive(string channel, string account)
+	{
+		string key = (channel ?? "") + "|" + (account ?? "").Trim();
+		lock (InFlightSync)
+		{
+			if (!ProxyKeepAliveStarted.Add(key))
+			{
+				return;
+			}
+		}
+		LogHelper.Log("[保活] 已为 " + Mask(account) + " 启动代理保活（30 分钟只读探测，失效自动换新会话）");
+		_ = Task.Run(async delegate
+		{
+			while (true)
+			{
+				try
+				{
+					await Task.Delay(TimeSpan.FromMinutes(30)).ConfigureAwait(continueOnCapturedContext: false);
+					AccountStore.LocalAccount? acc = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) =>
+						string.Equals(a.Channel, channel, StringComparison.Ordinal)
+						&& string.Equals(a.Account, account, StringComparison.OrdinalIgnoreCase));
+					if (acc == null)
+					{
+						lock (InFlightSync)
+						{
+							ProxyKeepAliveStarted.Remove(key);
+						}
+						return;
+					}
+					bool ok = await EnsureLoginForAsync(acc.Channel, acc.Account, default(CancellationToken), allowSessionCreation: false).ConfigureAwait(continueOnCapturedContext: false);
+					if (!ok)
+					{
+						LogHelper.Force("[保活] " + Mask(acc.Account) + " 只读探测失败，按 Cookie/账密换新会话");
+						await EnsureLoginForAsync(acc.Channel, acc.Account, default(CancellationToken), allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
+					}
+				}
+				catch (Exception ex)
+				{
+					LogHelper.LogError(ex, "[保活] 循环异常 " + Mask(account));
+				}
+			}
+		});
+	}
+
 	// 仅用本地 Cookie 拉取/检测一次会话（不做账密回退，账密路径由调用方决定）。
-	// allowSessionCreation=false 时只走 uni_sauth 检测，不写回会话字段，避免顶掉其它电脑。
+	// allowSessionCreation=false 时只走 uni_sauth 检测，不写回会话字段。
 	private static async Task<bool> ReloginViaCookieAsync(AccountStore.LocalAccount acc, CancellationToken token = default(CancellationToken), bool allowSessionCreation = true)
 	{
 		try

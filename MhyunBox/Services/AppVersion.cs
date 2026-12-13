@@ -8,7 +8,7 @@ namespace MhyunBox.Services;
 
 public static class AppVersion
 {
-	public const string Display = "v10.7.4";
+	public const string Display = "v11.0.5";
 
 	private static readonly Regex VersionPattern = new Regex("^[vV]?\\d+\\.\\d+(\\.\\d+)?(\\.\\d+)?$", RegexOptions.Compiled);
 

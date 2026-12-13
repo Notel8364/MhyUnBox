@@ -236,18 +236,7 @@ public sealed class ProxyStartDialog : ContentDialog
 		{
 			return;
 		}
-		// 兼容模式（兼容网易发烧启动器）：自动角色刷新会附带 login-otp 建新会话，一律跳过。
-		if (SettingsManager.Instance.CompatNeteaseLauncher)
-		{
-			LogHelper.Log("[代理角色刷新] 兼容网易发烧启动器已开启，跳过自动角色刷新（避免顶掉官方会话）");
-			return;
-		}
-		// 角色刷新现在只做 uni_sauth 检测，不建会话；官方启动器运行时仍跳过，减少无谓请求。
-		if (GameProcessDetector.IsOfficialLauncherRunning())
-		{
-			SetStatus("检测到官方启动器正在运行，已跳过自动角色刷新（避免顶号）", ok: false);
-			return;
-		}
+		// 2026-12-11 用户定版：登录/代理不加任何锁与限制——角色刷新不再因兼容模式/官方启动器在线而跳过。
 		_refreshingRoles = true;
 		try
 		{

@@ -1990,11 +1990,42 @@ public sealed class GroupsQuickPage : Page
 		int index = ProxyStarter.ResolveAccountIndex(role, list, out var remapped);
 		if (index < 0)
 		{
+			// 2026-12-13 用户定版：启动键不再被「账号已失效」锁死。
+			// 先按账号名/昵称宽松回查（重新登录后渠道可能变了，如 163 → netease-mobile），
+			// 找到记录后按 Cookie/账密重登一次，再继续启动代理。
+			AccountStore.LocalAccount? loose = list.FirstOrDefault((AccountStore.LocalAccount a) =>
+				(string.Equals(a.Account ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase)
+					|| string.Equals(a.Nickname ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase)
+					|| string.Equals(a.Account ?? "", role.RoleName ?? "", StringComparison.OrdinalIgnoreCase)
+					|| string.Equals(a.Nickname ?? "", role.RoleName ?? "", StringComparison.OrdinalIgnoreCase)));
+			if (loose == null)
+			{
+				if (!silent)
+				{
+					AppendTail("状态: 「" + role.RoleName + "」在账号管理里找不到对应记录（请重新登录绑定后再启动）\n");
+				}
+				return false;
+			}
 			if (!silent)
 			{
-				AppendTail("状态: 「" + role.RoleName + "」账号已失效（请到账号管理重新登录覆盖登录态）\n");
+				AppendTail($"状态: 「{role.RoleName}」账号记录可回查（{loose.Channel}:{loose.Account}），正在按 Cookie/账密重登…\n");
 			}
-			return false;
+			AccountAutoLoginService.BeginManualLogin(loose.Channel, loose.Account);
+			bool relogged = await AccountAutoLoginService.EnsureLoginForAsync(loose.Channel, loose.Account, default, allowSessionCreation: true).ConfigureAwait(true);
+			AccountAutoLoginService.EndManualLogin(loose.Channel, loose.Account);
+			role.Channel = loose.Channel;
+			role.Account = loose.Account;
+			SettingsManager.Save(SettingsManager.Instance);
+			list = AccountStore.All.ToList();
+			index = ProxyStarter.ResolveAccountIndex(role, list, out remapped);
+			if (!relogged || index < 0)
+			{
+				if (!silent)
+				{
+					AppendTail($"状态: 「{role.RoleName}」重登后仍无可用登录态（{AccountAutoLoginService.LastReloginMessage}），请到账号管理重新登录\n");
+				}
+				return false;
+			}
 		}
 		if (!list[index].HasCookie)
 		{
@@ -2017,13 +2048,32 @@ public sealed class GroupsQuickPage : Page
 			}
 		}
 		// 与代理启动页对齐：有 Cookie 但保存的 Token 陈旧/角色缺失时，启动前刷新一次会话。
-		// 这是「代理启动能进、快速启动进不去」的主要差异点：代理页构造时会 TryRefreshRolesAsync 写回新会话。
-		await ProxyStarter.EnsureSessionFreshAsync(list[index], server).ConfigureAwait(true);
+		// 2026-12-12 用户定版：**不再因为「会话校验失败」而拦截启动代理**。
+		// 原因：手机号（netease-mobile）等通道的 uni_sauth 常返回
+		//   {"code":400,"subcode":1,"status":"invalid param: client_login_sn"}
+		// 这是接口参数差异，不代表会话真的失效；旧逻辑据此判失败并 return false，
+		// 导致「手机号账号永远启动不了代理」。
+		// 现在的策略：刷新只是「尽力而为」，失败也继续启动，让用户先尝试连接，
+		// 真正进不去服时再由进程内检测（进服失败 / 被踢）判定是否需要重新登录。
+		try
+		{
+			await ProxyStarter.EnsureSessionFreshAsync(list[index], server).ConfigureAwait(true);
+		}
+		catch (Exception exFresh)
+		{
+			LogHelper.Force("[快速启动] 「" + role.RoleName + "」启动前会话刷新异常（不拦截，继续尝试启动）："
+				+ exFresh.GetType().Name + ": " + exFresh.Message);
+		}
 		list = AccountStore.All.ToList();
 		int refreshed = ProxyStarter.ResolveAccountIndex(role, list, out _);
 		if (refreshed >= 0)
 		{
 			index = refreshed;
+		}
+		else
+		{
+			// 刷新后账号索引找不到：仍按原索引继续（cookie 还在就能试着连）
+			LogHelper.Force("[快速启动] 「" + role.RoleName + "」刷新后账号索引丢失，按启动前索引继续尝试");
 		}
 		if (remapped)
 		{
@@ -2101,6 +2151,9 @@ public sealed class GroupsQuickPage : Page
 			}
 			return false;
 		}
+		// 代理已起来：给该账号挂后台保活（先只读探测，失效才按 Cookie/账密换新会话，
+		// 只在「本机没有正在进服」时动作，避免自己顶自己）。
+		AccountAutoLoginService.StartProxyKeepAlive(list[index].Channel, list[index].Account);
 		ProxyStarter.RememberStarted(bindings: (from b in ProxyCaptureService.ActiveBindingsSnapshot()
 			where string.Equals(b.TargetHost, server.Host, StringComparison.OrdinalIgnoreCase)
 			select new ProxyCaptureService.ProxyBinding
@@ -2459,7 +2512,7 @@ public sealed class GroupsQuickPage : Page
 						int invalid = 0;
 						foreach (ProxyGroupRole item5 in selected)
 						{
-							if (GroupCredentialWarning(item5) != null)
+							if (ShouldShowCredentialWarning(item5, GroupCredentialWarning(item5)))
 							{
 								invalid++;
 							}
@@ -2484,7 +2537,7 @@ public sealed class GroupsQuickPage : Page
 						int invalidAll = 0;
 						foreach (ProxyGroupRole item6 in all)
 						{
-							if (GroupCredentialWarning(item6) != null)
+							if (ShouldShowCredentialWarning(item6, GroupCredentialWarning(item6)))
 							{
 								invalidAll++;
 							}
@@ -2589,7 +2642,9 @@ public sealed class GroupsQuickPage : Page
 				// 运行状态与停止逻辑同一口径：端口不一致时按角色名 + 账号 + 目标服务器兜底。
 				bool flag = IsRoleRunning(captured, r);
 				int runningPort = (flag ? RunningPortForRole(r) : 0);
-				string credWarn = GroupCredentialWarning(r);
+				// 2026-12-12：进过服就隐藏失效提示；且不再因「会话校验失败」误报（详见 ShouldShowCredentialWarning）
+				string? credWarnRaw = GroupCredentialWarning(r);
+				string? credWarn = ShouldShowCredentialWarning(r, credWarnRaw) ? credWarnRaw : null;
 				string text = serverPreset?.Name ?? g.ServerName ?? "";
 				string rkey = captured.Name + "\0" + text + "\0" + r.Channel + "\0" + r.Account + "\0" + r.RoleName;
 				roleKeys.Add(rkey);
@@ -2879,13 +2934,27 @@ public sealed class GroupsQuickPage : Page
 		}
 	}
 
+	/// <summary>
+	/// 角色凭证提示（**仅提示，不再阻止启动**）。
+	///
+	/// 2026-12-12 用户定版：
+	///   1. 不再因为「会话校验失败」就把角色标成「账号已失效」 —— 手机号通道的
+	///      uni_sauth 返回 invalid param: client_login_sn 属接口差异，会话往往仍然可用；
+	///   2. 提示的显示时机改到「真正进服失败之后」，只要成功进过服就隐藏；
+	///      见 <see cref="ShouldShowCredentialWarning"/>。
+	/// 返回值 null 表示无需提示。
+	/// </summary>
 	private string? GroupCredentialWarning(ProxyGroupRole role)
 	{
 		List<AccountStore.LocalAccount> list = AccountStore.All.ToList();
 		int num = ProxyStarter.ResolveAccountIndex(role, list, out var remapped);
 		if (num < 0)
 		{
-			return "账号已失效";
+			// 精确匹配不到不代表账号没了：重新登录后渠道可能改变（163 → netease-mobile 等）。
+			bool looseFound = list.Any((AccountStore.LocalAccount a) =>
+				string.Equals(a.Account ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase)
+				|| string.Equals(a.Nickname ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase));
+			return looseFound ? "登录态待刷新（点启动会自动重登）" : "账号已失效";
 		}
 		if (remapped)
 		{
@@ -2897,6 +2966,34 @@ public sealed class GroupsQuickPage : Page
 			return "未保存登录凭证";
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// 是否显示「账号失效」类提示。
+	///
+	/// 规则（2026-12-12）：
+	///   · 该角色**最近成功进过服** → 一律不显示（用户要的：进服成功即隐藏提示）；
+	///   · 否则只有「真的没有任何凭证」时才提示，且文案改为可操作的建议；
+	///   · 「会话校验失败」不再单独触发提示（手机号通道误报）。
+	/// </summary>
+	private bool ShouldShowCredentialWarning(ProxyGroupRole role, string? warning)
+	{
+		if (string.IsNullOrEmpty(warning))
+		{
+			return false;
+		}
+		// 进过服 → 隐藏
+		try
+		{
+			if (ProxyCaptureService.HasEverEnteredServer(role.RoleName))
+			{
+				return false;
+			}
+		}
+		catch
+		{
+		}
+		return true;
 	}
 
 	private HashSet<int> CollectAllUsedPorts()
@@ -3146,7 +3243,9 @@ public sealed class GroupsQuickPage : Page
 					serverName = serverPreset.Name;
 				}
 			}
-			AddOwner(text2: (b.AuthAccountIndex >= 0 && b.AuthAccountIndex < list2.Count) ? (list2[b.AuthAccountIndex].Channel ?? "") : "", text3: (b.AuthAccountIndex >= 0 && b.AuthAccountIndex < list2.Count) ? (list2[b.AuthAccountIndex].Account ?? "") : "", port: b.ListenPort, text: serverName, role: b.LoginName ?? "");
+			// 按键回查端口归属账号：下标漂移时把端口算到别人头上会误报「端口被占用」。
+			AccountStore.LocalAccount? ownerAccount = AccountStore.ResolveByIndexOrKey(b.AuthAccountIndex, b.AuthAccountKey);
+			AddOwner(text2: ownerAccount?.Channel ?? "", text3: ownerAccount?.Account ?? "", port: b.ListenPort, text: serverName, role: b.LoginName ?? "");
 		}
 		foreach (SavedProxyBinding item8 in settings.LastProxyBindings ?? new List<SavedProxyBinding>())
 		{

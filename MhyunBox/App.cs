@@ -1,4 +1,4 @@
-﻿#define DEBUG
+#define DEBUG
 using System;
 using System.CodeDom.Compiler;
 using System.Collections.Generic;
@@ -152,6 +152,32 @@ public partial class App : Application
 			if (!AcquireSingleInstance())
 			{
 				return;
+			}
+			// 2026-12-12：程序启动时先清掉上一次遗留的僵死 1.21.11 客户端。
+			// 实测（12:13 之前）系统里能积累 6 个 0MB 的 javaw 残骸，
+			// 它们会占着 9876 / 旧的假启动器，导致后续每点一次启动都出现
+			// 「两个客户端，其中一个连接无效」。这里只清「内存极小 + 早于本进程」的，
+			// 不会误杀正在正常游戏的客户端。
+			try
+			{
+				var (killedOnBoot, bootMsg) = OfficialClientLauncher.KillStaleClientsBeforeLaunch(includeTracked: false);
+				if (killedOnBoot.Count > 0)
+				{
+					LogHelper.Force("[启动自愈] " + bootMsg);
+				}
+			}
+			catch (Exception exBoot)
+			{
+				LogHelper.Log("[启动自愈] 清理残留客户端失败：" + exBoot.Message);
+			}
+			// hosts 劫持项自愈：上次非正常退出可能残留 pc.bjdmc.net → 127.0.0.1
+			try
+			{
+				BjdHostsRedirect.SelfHealOnStartup();
+			}
+			catch (Exception exHosts)
+			{
+				LogHelper.Log("[启动自愈] hosts 检查失败：" + exHosts.Message);
 			}
 			MainWindow = new MainWindow();
 			MainWindow.Activate();
@@ -350,7 +376,8 @@ public partial class App : Application
 			{
 				ListenPort = proxyListenPort,
 				LoginName = CliArgs.LoginNameOverride,
-				AuthAccountIndex = CliArgs.AuthAccountIndex
+				AuthAccountIndex = CliArgs.AuthAccountIndex,
+				AuthAccountKey = ProxyStarter.AuthKeyAt(CliArgs.AuthAccountIndex)
 			}
 		}, serverPreset.Host, serverPreset.Port);
 		string value = ((CliArgs.AuthAccountIndex >= 0) ? $" (账号 {CliArgs.AuthAccountIndex} 认证@{CliArgs.LoginNameOverride ?? "不变名"})" : " (无认证)");
@@ -577,7 +604,9 @@ public partial class App : Application
 				int launcherPort = 0;
 				if (fakeProxyPort > 0)
 				{
-					fake = FakeLauncherService.Start(0, "127.0.0.1", fakeProxyPort, "MhyunBox");
+					// 布吉岛 1.21.11：客户端 NetworkSocket 固定连默认端口 9876（launcherport 无 Java 写入者），
+					// 假启动器监听 9876；占用时 FakeLauncherService.Bind 自动回退动态端口。
+					fake = FakeLauncherService.Start(9876, "127.0.0.1", fakeProxyPort, "MhyunBox");
 					gameType = 2;
 					launcherPort = fake.Port;
 					LogHelper.Log("[假启动器] 已启动，端口 " + fake.Port + "，房间指向 127.0.0.1:" + fakeProxyPort + "，GameType=2");

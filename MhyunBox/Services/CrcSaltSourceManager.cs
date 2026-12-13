@@ -357,7 +357,9 @@ public static class CrcSaltSourceManager
 			{
 				Timeout = TimeSpan.FromSeconds(8.0)
 			};
-			http.DefaultRequestHeaders.UserAgent.ParseAdd("MhyUnBox/7.7.0");
+			// 对齐官方发烧启动器 UA（2026-12-07）：写死 MhyUnBox/版本 会向盐源与中转侧自报脱盒身份，
+			// 属于封号暴露点之一；统一用与 NeteaseYggdrasil 相同的 WPFLauncher 口径。
+			http.DefaultRequestHeaders.UserAgent.ParseAdd("WPFLauncher/1.15.34.21425");
 			using HttpResponseMessage resp = await http.GetAsync(u, ct).ConfigureAwait(false);
 			string text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 			if (!resp.IsSuccessStatusCode)

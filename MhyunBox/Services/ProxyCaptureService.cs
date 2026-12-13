@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -61,6 +61,9 @@ public static class ProxyCaptureService
 
 		public int AuthAccountIndex = -1;
 
+		/// <summary>认证账号键 Channel|Account：按下标取账号会随列表增删漂移，UI 与后台报表统一按键对齐。</summary>
+		public string AuthAccountKey = "";
+
 		public string? TargetHost;
 
 		public int TargetPort;
@@ -96,6 +99,9 @@ public static class ProxyCaptureService
 
 		/// <summary>最近一条聊天栏内容的时刻（UTC）。卡片「已进服」只在 10 秒内有效。</summary>
 		public DateTime LastChatUtc;
+
+		/// <summary>当前活跃会话是否已收到 Join Game（收到即认为进了 NetGame，不依赖聊天）。</summary>
+		public bool SawJoinGame;
 
 		/// <summary>当前连接阶段：已连接 / 选择进服 / 进入服务器 / 进入子服 / 已进入游戏 / 已断开。</summary>
 		public string Status = "";
@@ -139,6 +145,9 @@ public static class ProxyCaptureService
 
 		/// <summary>最近一条聊天栏内容的时刻（UTC）。</summary>
 		public DateTime LastChatUtc;
+
+		/// <summary>当前活跃会话是否已收到 Join Game（1.12.2 / 1.20.1 均适用）。</summary>
+		public volatile bool SawJoinGame;
 	}
 
 	private static readonly ConcurrentDictionary<int, TrafficCounter> TrafficCounters = new ConcurrentDictionary<int, TrafficCounter>();
@@ -169,6 +178,16 @@ public static class ProxyCaptureService
 		public string SessionLabel = "";
 
 		public DateTime Started;
+
+		/// <summary>
+		/// 最近一次有字节收发的时刻（本地时间）。
+		/// 2026-12-11 新增：会话锁靠它区分「旧会话僵死」与「旧会话仍在正常游戏」，
+		/// 避免第二个客户端把正在匹配的客户端挤掉（表现为游戏闪退，退出码 -1）。
+		/// </summary>
+		public DateTime LastActivityUtc = DateTime.Now;
+
+		/// <summary>记一次活动（任何收包/发包都调用）。</summary>
+		public void Touch() => LastActivityUtc = DateTime.Now;
 
 		public long UpBytes;
 
@@ -211,6 +230,9 @@ public static class ProxyCaptureService
 		/// 1.95.232.232 后一直重连失败）。
 		/// </summary>
 		public bool SawDisconnectPacket;
+
+		/// <summary>1.20.1 会话已采样记录过的 clientbound 包 ID（抓包核对用，每会话最多 24 个）。</summary>
+		public HashSet<int>? Unknown1201Sampled;
 
 		public string? LoginRoleName;
 
@@ -339,6 +361,13 @@ public static class ProxyCaptureService
 	}
 
 	private static readonly object Sync = new object();
+
+	/// <summary>
+	/// 会话锁判定阈值（秒）：旧会话空闲超过该秒数视为「僵死」，可被新连接挤掉；
+	/// 未超过则视为「仍在正常游戏」，拒绝新连接以保护正在匹配/对局的客户端。
+	/// 2026-12-11 新增，配合 <see cref="ActiveSession.LastActivityUtc"/> 使用。
+	/// </summary>
+	private const int StaleIdleSeconds = 20;
 
 	private static readonly List<ListenerEntry> Listeners = new List<ListenerEntry>();
 
@@ -491,7 +520,9 @@ public static class ProxyCaptureService
 				return;
 			}
 		}
-		LogHelper.DebugEnabled = false;
+		// 2026-12-13 修复：关闭抓包日志时不能把全局调试日志一并静音。
+		// 原实现固定写 false，结果「设置里调试模式明明开着，MhyUnBox-*.log 却是 0 字节」，现场全丢。
+		LogHelper.DebugEnabled = SettingsManager.Instance.DebugMode;
 		lock (Sync)
 		{
 			foreach (KeyValuePair<long, ActiveSession> item in Active)
@@ -750,6 +781,7 @@ public static class ProxyCaptureService
 					ListenPort = e.Binding.ListenPort,
 					LoginName = e.Binding.LoginName,
 					AuthAccountIndex = e.Binding.AuthAccountIndex,
+					AuthAccountKey = e.Binding.AuthAccountKey ?? "",
 					TargetHost = e.Binding.TargetHost,
 					TargetPort = e.Binding.TargetPort,
 					Tag = e.Binding.Tag ?? ""
@@ -780,6 +812,7 @@ public static class ProxyCaptureService
 				LastError = c.LastError,
 				LastErrorUtc = c.LastErrorUtc,
 				LastChatUtc = c.LastChatUtc,
+				SawJoinGame = c.SawJoinGame,
 				ChatLines = SnapshotChatLines(c)
 			});
 		}
@@ -1152,13 +1185,15 @@ public static class ProxyCaptureService
 					byPort[entry.Binding.ListenPort] = entry.Binding;
 				}
 			}
+			string accountKey = (channel ?? "") + "|" + trimmed;
 			foreach (ActiveSession session in Active.Values)
 			{
 				if (session.Closed || !byPort.TryGetValue(session.ListenPort, out ProxyBinding? binding) || binding == null)
 				{
 					continue;
 				}
-				if ((binding.AuthAccountIndex >= 0 && indexes.Contains(binding.AuthAccountIndex))
+				if (string.Equals(binding.AuthAccountKey ?? "", accountKey, StringComparison.OrdinalIgnoreCase)
+					|| (binding.AuthAccountIndex >= 0 && indexes.Contains(binding.AuthAccountIndex))
 					|| (!string.IsNullOrWhiteSpace(binding.LoginName) && string.Equals(binding.LoginName.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)))
 				{
 					return true;
@@ -1537,7 +1572,6 @@ public static class ProxyCaptureService
 				targetHost = TargetHost ?? "";
 			}
 			string game = ServerPresets.All.FirstOrDefault((ServerPreset p) => string.Equals(p.Host, targetHost, StringComparison.OrdinalIgnoreCase))?.Name ?? targetHost;
-			List<AccountStore.LocalAccount> list2 = AccountStore.All.ToList();
 			List<object> list3 = new List<object>();
 			foreach (ListenerEntry item in list)
 			{
@@ -1546,11 +1580,8 @@ public static class ProxyCaptureService
 				{
 					string bindingHost = binding.TargetHost ?? targetHost;
 					string serverName = ServerPresets.All.FirstOrDefault((ServerPreset p) => string.Equals(p.Host, bindingHost, StringComparison.OrdinalIgnoreCase))?.Name ?? bindingHost;
-					string auth = "";
-					if (binding.AuthAccountIndex >= 0 && binding.AuthAccountIndex < list2.Count)
-					{
-						auth = (list2[binding.AuthAccountIndex].Channel ?? "").Trim();
-					}
+					// 按键回查：监听启动后账号列表可能被增删（下标漂移），不能再用启动时记下的下标直接取。
+					string auth = (AccountStore.ResolveByIndexOrKey(binding.AuthAccountIndex, binding.AuthAccountKey)?.Channel ?? "").Trim();
 					list3.Add(new
 					{
 						name = (binding.LoginName ?? ""),
@@ -1965,7 +1996,10 @@ public static class ProxyCaptureService
 				}
 				statusPing = handshakeNextState == 1;
 			}
-			if (!IsNormalMode && statusPing && IsProtectedTarget(targetHost, targetPort))
+			// 2026-12-08 反风控伪装：status ping 一律本地应答（不再转发官方服）。
+			// MhyCPTD 角色列表每 2 秒扫一遍端口，转发的 status ping 会在官方服侧形成
+			// 高频探测特征；受保护目标（布吉岛等预设）直接用本地缓存 MOTD 应答。
+			if (statusPing && IsProtectedTarget(targetHost, targetPort))
 			{
 				await AnswerStatusLocallyAsync(client, handshake, targetHost, targetPort, sessionLabel, acceptCt);
 				return;
@@ -2083,6 +2117,46 @@ public static class ProxyCaptureService
 			{
 				LogHelper.Log("[代理画面] " + sessionLabel + " 本地通道 127.0.0.1:" + session.ListenPort + " 已建立（协议=" + clientProtocol + "），开始监听游戏画面 / 聊天 / 玩家出入数据");
 			}
+			// 2026-12-08 机器人代理会话锁：同一监听端口同时只保留一个活跃会话。
+			// MythosNexus 掉线重连/换客户端实例时，旧会话若僵死（TCP 未断但已不工作）
+			// 会挡住新连接的 MITM 认证（官方服只认一条认证流）。新连接主动挤掉旧会话，
+			// 保证"游戏重连 → 代理重新认证 → 恢复进服"的自愈闭环总能走通。
+			//
+			// 2026-12-11 修复（缺陷 D3）：挤占要区分「旧会话是否还活着」。
+			// 实测事故：13:48:52 起了第二个客户端，会话锁把正在**正常匹配中**的旧会话直接 Close，
+			// 旧客户端的 IPC 连接一断 → NetworkSocket.onSocketClosedRemote()
+			// → closeMinecraft() → ReplyCloseMinecraft → Minecraft.close()，
+			// 表现为「游戏自己闪退」（退出码 -1）。
+			// 现在的策略：
+			//   · 旧会话**已僵死**（无流量超过 StaleIdleSeconds）→ 照旧挤掉，保住自愈；
+			//   · 旧会话**仍活跃**（近 StaleIdleSeconds 内有收发包）→ 不挤，新连接直接拒绝，
+			//     避免误杀正在正常游戏的客户端。日志明确写出判断依据，便于现场定位。
+			if (session.ListenPort > 0)
+			{
+				var stale = Active.Values
+					.Where(x => x.ListenPort == session.ListenPort && !ReferenceEquals(x, session))
+					.ToList();
+				foreach (ActiveSession old in stale)
+				{
+					double idleSec = (DateTime.Now - old.LastActivityUtc).TotalSeconds;
+					if (idleSec < StaleIdleSeconds)
+					{
+						// 旧会话仍活跃：不挤占，拒绝新连接，避免把正在游戏/匹配的客户端挤掉
+						LogHelper.Force("[代理抓取] 会话锁：端口 " + session.ListenPort
+							+ " 上已有活跃会话 " + old.SessionLabel
+							+ "（空闲 " + idleSec.ToString("F1") + "s < " + StaleIdleSeconds + "s），"
+							+ "拒绝新连接 " + sessionLabel + "（不挤掉正在游戏的客户端）");
+						try { session.Client?.Close(); } catch { }
+						try { session.Upstream?.Close(); } catch { }
+						return;
+					}
+					LogHelper.Force("[代理抓取] 会话锁：端口 " + session.ListenPort
+						+ " 上的旧会话 " + old.SessionLabel + " 已僵死（空闲 "
+						+ idleSec.ToString("F1") + "s），由新连接 " + sessionLabel + " 挤掉");
+					try { old.Client?.Close(); } catch { }
+					try { old.Upstream?.Close(); } catch { }
+				}
+			}
 			Active[id] = session;
 			if (handshake != null)
 			{
@@ -2149,10 +2223,12 @@ public static class ProxyCaptureService
 				try
 				{
 					int sessionAuthIndex = ResolveAuthIndexForSession(binding, sessionLabel);
-					LogHelper.Log($"[代理抓取] {sessionLabel} 进入网易云认证 MITM: 账号索引={sessionAuthIndex} GameId={binding.GameId} 登录名改写={(string.IsNullOrWhiteSpace(binding.LoginName) ? "(不改名)" : binding.LoginName)} 目标={binding.TargetHost ?? targetHost}:{targetPort}");
+					LogHelper.Log($"[代理抓取] {sessionLabel} 进入网易云认证 MITM: 账号索引={sessionAuthIndex} 账号键={(string.IsNullOrWhiteSpace(binding.AuthAccountKey) ? "(旧记录)" : binding.AuthAccountKey)} GameId={binding.GameId} 登录名改写={(string.IsNullOrWhiteSpace(binding.LoginName) ? "(不改名)" : binding.LoginName)} 目标={binding.TargetHost ?? targetHost}:{targetPort}");
 					NeteaseAuthBridge bridge = new NeteaseAuthBridge
 					{
 						AccountIndex = sessionAuthIndex,
+						// 键一起传下去：认证内部重登后要按键回查新会话，不能再吃下标漂移的亏。
+						AccountKey = binding.AuthAccountKey ?? "",
 						GameId = binding.GameId,
 						ServerName = ServerPresets.All.FirstOrDefault((ServerPreset p) => string.Equals(p.Host, binding.TargetHost ?? targetHost, StringComparison.OrdinalIgnoreCase))?.Name
 					};
@@ -2217,8 +2293,12 @@ public static class ProxyCaptureService
 		finally
 		{
 			if (session != null)
+			if (session != null)
 			{
 				Interlocked.Decrement(ref TrafficFor(session.ListenPort).Sessions);
+				// 会话结束即清「已见 Join Game」标记：重连认证间隙不得残留旧状态
+				// 导致卡片误显示已进服；重连成功后由新会话的 Join Game 重新置位。
+				TrafficFor(session.ListenPort).SawJoinGame = false;
 				if (Active.TryRemove(id, out value2))
 				{
 					SessionInfo sessionInfo4 = ToInfo(session, "已关闭");
@@ -2825,19 +2905,54 @@ public static class ProxyCaptureService
 	{
 		await session.UpstreamStream.WriteAsync(data, 0, data.Length);
 		Interlocked.Add(ref session.UpBytes, data.Length);
+		// 2026-12-11：任何上行都算一次活动，供会话锁判断「僵死 vs 仍在游戏」
+		session.Touch();
 		WriteChunk(session, data, data.Length, isUp: true);
+	}
+
+	/// <summary>
+	/// 本次进程内「已成功进过服」的角色名集合（不区分大小写）。
+	/// 2026-12-12 新增：快速启动页据此决定是否还显示「账号已失效」提示 ——
+	/// 只要该角色成功进过服，提示一律隐藏（用户要求）。
+	/// </summary>
+	private static readonly ConcurrentDictionary<string, byte> _enteredRoles =
+		new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+
+	/// <summary>该角色本次进程内是否成功进过服（进服成功提示隐藏的判据）。</summary>
+	public static bool HasEverEnteredServer(string? roleName)
+	{
+		if (string.IsNullOrWhiteSpace(roleName))
+		{
+			return false;
+		}
+		return _enteredRoles.ContainsKey(roleName.Trim());
+	}
+
+	/// <summary>清空进服标记（停止全部代理时调用，便于重新判定）。</summary>
+	public static void ClearEnteredRoles()
+	{
+		_enteredRoles.Clear();
 	}
 
 	private static void MarkEnterSuccess(ProxyBinding binding)
 	{
 		try
 		{
-			if (binding != null && binding.AuthAccountIndex >= 0)
+			// 记录角色名：即使账号键对不上，只要这个角色进服成功就记下来，
+			// 用于隐藏「账号已失效」提示。
+			if (binding != null && !string.IsNullOrWhiteSpace(binding.LoginName))
 			{
-				IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
-				if (binding.AuthAccountIndex < all.Count)
+				if (_enteredRoles.TryAdd(binding.LoginName.Trim(), 0))
 				{
-					AccountStore.LocalAccount localAccount = all[binding.AuthAccountIndex];
+					LogHelper.Force("[账号检测] 角色「" + binding.LoginName + "」已成功进服，后续隐藏失效提示");
+				}
+			}
+			if (binding != null && (binding.AuthAccountIndex >= 0 || !string.IsNullOrWhiteSpace(binding.AuthAccountKey)))
+			{
+				// 按键对准，避免账号列表变化后把「进服成功」记到别人头上（会误清别人的失效状态）。
+				AccountStore.LocalAccount? localAccount = AccountStore.ResolveByIndexOrKey(binding.AuthAccountIndex, binding.AuthAccountKey);
+				if (localAccount != null)
+				{
 					AccountAutoLoginService.MarkEnterSuccess(localAccount.Channel, localAccount.Account);
 				}
 			}
@@ -2850,12 +2965,21 @@ public static class ProxyCaptureService
 
 	private static byte[] BuildForwardHandshake(byte[] handshake, string targetHost, int targetPort, string label)
 	{
-		if (TryParseHandshake(handshake, out var host, out var port) && (port != targetPort || !string.Equals(host, targetHost, StringComparison.OrdinalIgnoreCase)))
+		// 2026-12-08 反风控伪装排查：此前"握手地址改写"日志全天 0 次，无法确认客户端
+		// 握手里的 server address 是否真的被改写成官方域名（暴露点：官方服可按
+		// hostname 白名单静默丢弃连接）。这里把解析结果打出来定位。
+		if (TryParseHandshake(handshake, out var host, out var port))
 		{
-			byte[] payload = RewriteHandshakeHost(handshake, targetHost, targetPort);
-			LogHelper.Log($"[代理抓取] {label} 握手地址改写 {host}:{port} -> {targetHost}:{targetPort}（保留 FML 标识）");
-			return BuildPacket(payload);
+			if (port != targetPort || !string.Equals(host, targetHost, StringComparison.OrdinalIgnoreCase))
+			{
+				byte[] payload = RewriteHandshakeHost(handshake, targetHost, targetPort);
+				LogHelper.Log($"[代理抓取] {label} 握手地址改写 {host}:{port} -> {targetHost}:{targetPort}（保留 FML 标识）");
+				return BuildPacket(payload);
+			}
+			LogHelper.Log($"[代理抓取] {label} 握手地址无需改写（host={host}:{port}）");
+			return BuildPacket(handshake);
 		}
+		LogHelper.Log($"[代理抓取] {label} 握手解析失败（{handshake?.Length ?? 0}B），原样转发");
 		return BuildPacket(handshake);
 	}
 
@@ -3096,7 +3220,6 @@ public static class ProxyCaptureService
 				return false;
 			}
 			protocolVersion = NetShared.ReadVarInt(packet, ref pos);
-			nextState = NetShared.ReadVarInt(packet, ref pos);
 			host = NetShared.ReadString(packet, ref pos);
 			int num = host.IndexOf('\0');
 			if (num >= 0)
@@ -3108,6 +3231,8 @@ public static class ProxyCaptureService
 				return false;
 			}
 			port = (packet[pos] << 8) | packet[pos + 1];
+			pos += 2;
+			nextState = NetShared.ReadVarInt(packet, ref pos);
 			return true;
 		}
 		catch
@@ -3156,7 +3281,7 @@ public static class ProxyCaptureService
 	{
 		try
 		{
-			if (binding == null || binding.AuthAccountIndex < 0 || string.IsNullOrWhiteSpace(kickText))
+			if (binding == null || (binding.AuthAccountIndex < 0 && string.IsNullOrWhiteSpace(binding.AuthAccountKey)) || string.IsNullOrWhiteSpace(kickText))
 			{
 				return;
 			}
@@ -3175,25 +3300,21 @@ public static class ProxyCaptureService
 			{
 				return;
 			}
+			// 按键回查：账号列表变化后旧下标可能指向别人，风控提示/失效上报必须落到真正在线的那个账号。
+			AccountStore.LocalAccount? kickAccount = AccountStore.ResolveByIndexOrKey(binding.AuthAccountIndex, binding.AuthAccountKey);
+			if (kickAccount == null)
+			{
+				return;
+			}
 			string[] array = RiskKickPhrases.Where((string p) => lowered.Contains(p)).ToArray();
 			if (array.Length != 0)
 			{
 				LogHelper.Log("[账号检测] 登录期被踢，原因含风控特征（疑似异地/IP 变动，仅提示不删账号）[" + string.Join("/", array) + "]: " + kickText);
-				IReadOnlyList<AccountStore.LocalAccount> all2 = AccountStore.All;
-				if (binding.AuthAccountIndex < all2.Count)
-				{
-					AccountStore.LocalAccount localAccount2 = all2[binding.AuthAccountIndex];
-					ElsewhereLoginNotice.Mark(localAccount2.Channel, localAccount2.Account, "游戏内被踢，原因含异地/风控特征：" + kickText);
-				}
+				ElsewhereLoginNotice.Mark(kickAccount.Channel, kickAccount.Account, "游戏内被踢，原因含异地/风控特征：" + kickText);
 				return;
 			}
-			IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
-			if (binding.AuthAccountIndex < all.Count)
-			{
-				AccountStore.LocalAccount localAccount = all[binding.AuthAccountIndex];
-				LogHelper.Log("[账号检测] 登录期被踢，原因含凭证失效特征（" + localAccount.Nickname + "）: " + kickText);
-				AccountInvalidationDetector.ReportInGameSessionFailure(localAccount.Channel, localAccount.Account, localAccount.Nickname, "游戏内登录被踢（凭证失效特征）");
-			}
+			LogHelper.Log("[账号检测] 登录期被踢，原因含凭证失效特征（" + kickAccount.Nickname + "）: " + kickText);
+			AccountInvalidationDetector.ReportInGameSessionFailure(kickAccount.Channel, kickAccount.Account, kickAccount.Nickname, "游戏内登录被踢（凭证失效特征）");
 		}
 		catch (Exception ex)
 		{
@@ -3381,6 +3502,8 @@ public static class ProxyCaptureService
 					{
 						Interlocked.Add(ref session.DownBytes, read);
 					}
+					// 2026-12-11：双向流量都刷新活动时间，供会话锁判断旧会话是否僵死
+					session.Touch();
 					// 纯转发模式拿不到包边界，这里按读取块粗略计包，B 值仍准确
 					AddTraffic(session, isUp, read, 1);
 					WriteChunk(session, buffer, read, isUp);
@@ -3420,11 +3543,18 @@ public static class ProxyCaptureService
 	// ===== 机器人代理：游戏内聊天 / 玩家出入 / 画面包嗅探（尽力而为，仅解析 1.12.2 协议） =====
 	private const int Protocol1122 = 340;
 
+	/// <summary>1.20.1（布吉岛 NeoForge 客户端实际协议号）。</summary>
+	private const int Protocol1201 = 763;
+
 	private static bool IsSniffableProtocol(ActiveSession session)
 	{
 		// 网易客户端的握手协议号解析出来是 0，但正文仍然是 1.12.2（340）协议，
 		// 不能因为协议号不是 340 就跳过聊天 / 画面嗅探。
-		return session.ProtocolVersion == Protocol1122 || session.ProtocolVersion == 0;
+		// 2026-12-07：布吉岛 1.20.1（763）正文走 1.20.1 包 ID（SniffClientbound 内按协议分支），
+		// 之前 763 被整体跳过导致 Join Game / 聊天都解析不到，机器人卡片永远不显示「已进服」。
+		return session.ProtocolVersion == Protocol1122
+			|| session.ProtocolVersion == Protocol1201
+			|| session.ProtocolVersion == 0;
 	}
 
 	private static void SniffClientbound(ActiveSession session, byte[] body)
@@ -3450,6 +3580,13 @@ public static class ProxyCaptureService
 		{
 			int pos = 0;
 			int pid = NetShared.ReadVarInt(packet, ref pos);
+			// 1.20.1（布吉岛）包 ID 与 1.12.2 完全不同，走独立分支；
+			// 之前 763 落到 1.12.2 的 switch 里全部 miss，卡片「已进服」永远不成立。
+			if (session.ProtocolVersion == Protocol1201)
+			{
+				HandleClientbound1201(session, pid, packet.Length);
+				return;
+			}
 			if (IsVisualPacket(pid))
 			{
 				AddScreenPackets(session, 1);
@@ -3500,6 +3637,9 @@ public static class ProxyCaptureService
 					LogHelper.Log("[代理画面] " + session.SessionLabel + " 端口 " + session.ListenPort + " 已收到 Join Game，服务器已下发进入游戏画面");
 					SetTrafficEvent(session, "已进入游戏画面");
 				}
+				// 2026-12-07「已进服」结构性修复：收到 Join Game 即记录，卡片判定不再依赖
+				// 最近 10 秒有聊天（安静服/挂机服之前会被误判回「监听中」）。
+				TrafficFor(session.ListenPort).SawJoinGame = true;
 				SetTrafficStatus(session, "进入服务器");
 				break;
 			case 26:
@@ -3520,8 +3660,71 @@ public static class ProxyCaptureService
 		}
 	}
 
-	private static void SniffServerbound(ActiveSession session, byte[] body)
+	/// <summary>
+	/// 1.20.1（协议 763）clientbound play 包处理。包 ID 与 1.12.2 完全不同：
+	/// Join Game=41(0x29)、System Chat=100(0x64)、Player Chat=111(0x6F)、Disconnect=74(0x4A)。
+	/// 未知包 ID 每会话采样 24 个写日志，供布吉岛抓包核对真实包 ID（不确定的 ID 以抓包为准）。
+	/// </summary>
+	private static void HandleClientbound1201(ActiveSession session, int pid, int len)
 	{
+		try
+		{
+			switch (pid)
+			{
+			case 41:
+				TrafficFor(session.ListenPort).SawJoinGame = true;
+				SetTrafficStatus(session, "进入服务器");
+				if (!session.JoinGameLogged)
+				{
+					session.JoinGameLogged = true;
+					LogHelper.Log("[代理画面] " + session.SessionLabel + " 端口 " + session.ListenPort + " 已收到 Join Game(1.20.1)，服务器已下发进入游戏画面");
+					SetTrafficEvent(session, "已进入游戏画面");
+				}
+				break;
+			case 100:
+			case 111:
+				// 有聊天包流动同样视为在 NetGame 内（不解 NBT 文本，仅用于状态）。
+				TrafficFor(session.ListenPort).SawJoinGame = true;
+				break;
+			case 74:
+				session.SawDisconnectPacket = true;
+				SetTrafficStatus(session, "已被服务器踢出");
+				LogHelper.Log("[代理抓取] " + session.SessionLabel + " 端口 " + session.ListenPort + " 收到游戏内断开包(1.20.1)");
+				break;
+			default:
+				SampleUnknown1201Packet(session, pid, len);
+				break;
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private static void SampleUnknown1201Packet(ActiveSession session, int pid, int len)
+	{
+		try
+		{
+			HashSet<int>? seen = session.Unknown1201Sampled;
+			if (seen == null)
+			{
+				seen = new HashSet<int>();
+				session.Unknown1201Sampled = seen;
+			}
+			lock (seen)
+			{
+				if (seen.Count < 24 && seen.Add(pid))
+				{
+					LogHelper.Log("[代理嗅探] 1.20.1 会话 端口 " + session.ListenPort + " clientbound pid=" + pid + " len=" + len + "（采样记录，抓包核对包 ID 用）");
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private static void SniffServerbound(ActiveSession session, byte[] body)	{
 		if (session == null || !IsSniffableProtocol(session) || body == null || body.Length < 3)
 		{
 			return;
@@ -4025,6 +4228,20 @@ public static class ProxyCaptureService
 				text += Environment.NewLine;
 				logStream.Write(Encoding.UTF8.GetBytes(text));
 				Interlocked.Add(ref session.BytesLogged, count);
+				// 单会话抓包日志上限 8MB：超过即停止继续落盘（历史上的残留文件曾到 45MB）。
+				if (Interlocked.Read(ref session.BytesLogged) > 8388608L)
+				{
+					try
+					{
+						logStream.Flush();
+						logStream.Dispose();
+					}
+					catch
+					{
+					}
+					session.LogStream = null;
+					LogHelper.Log("[代理抓取] 会话日志达到 8MB 上限，已停止继续落盘（会话累计 " + value2 + "B）");
+				}
 			}
 		}
 		catch

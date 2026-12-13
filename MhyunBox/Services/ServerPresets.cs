@@ -130,7 +130,17 @@ public static class ServerPresets
 
 	// ---------- 动态预设持久化 ----------
 
-	private static string DiscoveredPath => System.IO.Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Logs", "discovered_servers.json");
+	// 2026-12-07 修复：原先放在 MhyUnBox_Logs 里，LogCleanup 清日志时会连带删掉布吉岛预设
+	//（用户实测 A/B 会话共享失效即此原因）。改为 exe 同级 MhyUnBox_Data，日志清理不再触及。
+	private static string DiscoveredPath
+	{
+		get
+		{
+			string dir = System.IO.Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Data");
+			Directory.CreateDirectory(dir);
+			return System.IO.Path.Combine(dir, "discovered_servers.json");
+		}
+	}
 
 	private static void LoadDiscovered()
 	{

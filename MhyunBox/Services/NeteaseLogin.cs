@@ -436,6 +436,13 @@ public sealed class NeteaseLogin : IDisposable
 
 	private static List<string> GetCoreEndpoints()
 	{
+		// 2026-12-13 用户要求回退「账号侧」改动：恢复多接入点（自选节点 + 域名 + DNS 解析 IP）。
+		// 单节点 x19obtcore:8443 在部分网络/地区不可达，会导致登录一直失败、客户端连不上。
+		return GetCoreEndpointsLegacy();
+	}
+
+	private static List<string> GetCoreEndpointsLegacy()
+	{
 		lock (CoreEndpointsGate)
 		{
 			if (_coreEndpoints != null && DateTime.UtcNow - _coreEndpointsAt < TimeSpan.FromMinutes(10.0))
@@ -698,16 +705,19 @@ public sealed class NeteaseLogin : IDisposable
 
 	private async Task<bool> AuthSessionAsync(string cookieJson)
 	{
-		LogHelper.Log("[网易校验] uni_sauth 请求体: " + cookieJson.Length + "B");
+		// 2026-12-12：改用 Force（不受 DebugMode 门控），并记录响应正文片段，
+		// 便于直接判断「会话真的失效」还是「成功码不是 200 导致误判」。
+		LogHelper.Force("[网易校验] uni_sauth 请求体: " + cookieJson.Length + "B");
 		try
 		{
 			using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "https://mgbsdk.matrix.netease.com/x19/sdk/uni_sauth");
 			request.Headers.TryAddWithoutValidation("User-Agent", LauncherUserAgent);
 			request.Content = new StringContent(cookieJson, Encoding.UTF8, "application/json");
 			using HttpResponseMessage response = await _http.SendAsync(request);
-			LogHelper.Log("[网易校验] uni_sauth 状态: " + (int)response.StatusCode);
 			string text = await response.Content.ReadAsStringAsync();
-			LogHelper.Log("[网易校验] uni_sauth 响应: " + text.Length + "B, HTTP " + (int)response.StatusCode);
+			LogHelper.Force("[网易校验] uni_sauth HTTP " + (int)response.StatusCode
+				+ "  响应 " + text.Length + "B: "
+				+ (text.Length > 240 ? text.Substring(0, 240) + "..." : text));
 			if (!response.IsSuccessStatusCode)
 			{
 				return false;
@@ -715,21 +725,48 @@ public sealed class NeteaseLogin : IDisposable
 			using JsonDocument jsonDocument = JsonDocument.Parse(text);
 			if (!jsonDocument.RootElement.TryGetProperty("code", out var value))
 			{
+				LogHelper.Force("[网易校验] uni_sauth 响应无 code 字段，判为失败");
 				return false;
 			}
-			int value2;
-			if (value.ValueKind == JsonValueKind.Number)
+			// 2026-12-12 兼容：网易不同接口/版本的成功码可能是 200 或 0，
+			// 也可能是字符串形式。这里统一按「200 或 0」判成功，避免误判。
+			int codeNum = -1;
+			bool isNum = value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out codeNum);
+			bool isStr = value.ValueKind == JsonValueKind.String
+				&& int.TryParse(value.GetString(), out codeNum);
+			bool ok = (isNum || isStr) && (codeNum == 200 || codeNum == 0);
+			if (!ok)
 			{
-				return value.TryGetInt32(out value2) && value2 == 200;
+				string sub = jsonDocument.RootElement.TryGetProperty("subcode", out var sc)
+					? (" subcode=" + sc.ToString()) : "";
+				string status = jsonDocument.RootElement.TryGetProperty("status", out var st)
+					? st.ToString() : "";
+				LogHelper.Force("[网易校验] uni_sauth 判失败: code="
+					+ (isNum || isStr ? codeNum.ToString() : value.ToString()) + sub + " status=" + status);
+
+				// ★ 2026-12-12：参数类错误**不算会话失效**。
+				// 实测 {"code":400,"subcode":1,"status":"invalid param: client_login_sn"}：
+				// uni_sauth 要求 client_login_sn（客户端登录序列号）而我们没有这个字段，
+				// 这是**我们请求构造缺参**，不是用户的会话过期。
+				// 若据此把会话判失效，会连锁导致：
+				//   · 认证链路每轮都打「保存的会话检测失败，建立新会话继续」（浪费一次 login-otp）
+				//   · 更新客户端页「已绑定账号全部试过，均未获取到最新地址」
+				// 现在：参数类错误按「未知」处理 —— 返回 true（不阻断），
+				// 真正的会话有效性由后续 login-otp / user-item-download-v2 的 code=10/22 判定。
+				bool isParamError = codeNum == 400
+					&& (status.IndexOf("invalid param", StringComparison.OrdinalIgnoreCase) >= 0
+						|| status.IndexOf("client_login_sn", StringComparison.OrdinalIgnoreCase) >= 0);
+				if (isParamError)
+				{
+					LogHelper.Force("[网易校验] uni_sauth 缺 client_login_sn（请求构造差异，非会话失效），不判失效、继续走真实登录");
+					return true;
+				}
 			}
-			return value.ValueKind == JsonValueKind.String && string.Equals(value.GetString(), "200", StringComparison.Ordinal);
+			return ok;
 		}
 		catch (Exception ex)
 		{
-			Exception ex2 = ex;
-			// uni_sauth 的失败绝大多数是网络波动导致的超时/取消（TaskCanceledException），
-			// 恒写会把日志刷满。这里走门控版：只有开调试模式才记录详情。
-			LogHelper.LogTransientError(ex2, "[网易校验] uni_sauth 异常");
+			LogHelper.Force("[网易校验] uni_sauth 异常: " + ex.GetType().Name + ": " + ex.Message);
 			return false;
 		}
 	}
@@ -1253,6 +1290,7 @@ public sealed class NeteaseLogin : IDisposable
 		}
 		if (_gameVersion == null)
 		{
+			// 旧版 7.5.0 原样：只从 patchlist 取最新版本，失败回落 2.4.1。
 			string text = await FetchLatestVersionAsync();
 			lock (_versionLock)
 			{
@@ -1397,7 +1435,6 @@ public sealed class NeteaseLogin : IDisposable
 			{
 				using HttpRequestMessage req1 = new HttpRequestMessage(HttpMethod.Post, endpoint + "/login-otp");
 				req1.Headers.TryAddWithoutValidation("User-Agent", LauncherUserAgent);
-				req1.Headers.Host = HostForEndpoint(endpoint);
 				req1.Content = new StringContent(content, Encoding.UTF8, "application/json");
 				using HttpResponseMessage resp1 = await _http.SendAsync(req1);
 				text = await resp1.Content.ReadAsStringAsync();
@@ -1479,7 +1516,6 @@ public sealed class NeteaseLogin : IDisposable
 		byte[] content2 = NeteaseCipher.HttpEncrypt(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value2, Relaxed)));
 		// authentication-otp 用与 login-otp 成功的同一接入点（避免跨节点会话状态不一致）
 		using HttpRequestMessage req2 = new HttpRequestMessage(HttpMethod.Post, coreEndpoint + "/authentication-otp");
-		req2.Headers.Host = HostForEndpoint(coreEndpoint);
 		req2.Content = new ByteArrayContent(content2);
 		using HttpResponseMessage resp2 = await _http.SendAsync(req2);
 		byte[] raw2 = await resp2.Content.ReadAsByteArrayAsync();

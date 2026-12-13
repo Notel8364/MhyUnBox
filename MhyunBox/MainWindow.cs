@@ -620,11 +620,30 @@ public sealed partial class MainWindow : Window
 		LogHelper.Log("启动完成: AppDir=" + AppContext.BaseDirectory);
 		LogCleanup.RunScheduledCleanup();
 		InitializeMainNavigationIfNeeded();
+		// 诊断入口：--open-settings 直达设置页（验证卡片插入/排版用，正常启动无感知）。
+		try
+		{
+			if (Environment.GetCommandLineArgs().Any((string a) => string.Equals(a, "--open-settings", StringComparison.OrdinalIgnoreCase)))
+			{
+				base.DispatcherQueue.TryEnqueue(delegate
+				{
+					ShowPage(typeof(MhyunBox.Pages.SettingsPage));
+				});
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	private void RootGrid_Loaded(object sender, RoutedEventArgs e)
 	{
 		ApplySettings();
+		// 2026-12-07 卡片颜色修复：主页卡片在导航初始化时构造（早于 ApplySettings），
+		// 构造时取色冻结在系统主题上（程序浅色 + 系统深色 → 反馈与更新卡黑底灰字）。
+		// 这里按已应用主题重建一次当前页缓存，所有构造时取色的卡片重新解析。
+		RefreshPagesForTheme();
+		LogHelper.Force("[主题自检] 启动时已按设置主题重建当前页（ThemeMode=" + SettingsManager.Instance.ThemeMode + "，IsDark=" + ThemeHelper.IsDark + "）");
 		CenterNavMenuItems();
 		CompositionTarget.Rendering += OnFirstRender;
 		base.DispatcherQueue.TryEnqueue(delegate
@@ -2913,6 +2932,8 @@ public sealed partial class MainWindow : Window
 			_trayHidden = true;
 			_lastHideUtc = DateTime.UtcNow;
 			LogHelper.Log("已最小化到托盘");
+			// 托盘后修剪工作集（WinUI 原生占用是大头，空转到后台时把物理页交还系统）。
+			MemoryDiagnosticsService.TrimWorkingSet();
 		}
 	}
 

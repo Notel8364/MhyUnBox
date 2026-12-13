@@ -33,6 +33,17 @@ public static class NeteaseItemService
 	// UA 拟真官方启动器（真实启动器版本号），0.0.0.0 属非官方特征
 	private static string UserAgent => "WPFLauncher/" + (NeteaseYggdrasil.LauncherVersion ?? "0.0.0.0");
 
+	/// <summary>一次资源包地址查询的结果。AuthFailed=true 表示接口明确回了 code=10/22（本机 Token 失效/被顶），
+	/// 调用方应换一张新会话后重试（旧版 7.5.0 的页面层就是这么做的，新版改成只检测后才会直接失败）。</summary>
+	public sealed class ItemFetchResult
+	{
+		public string? Url;
+
+		public string? FailReason;
+
+		public bool AuthFailed;
+	}
+
 	/// <summary>
 	/// 获取指定服务器（gameId）当前最新的 item 资源包下载地址。
 	/// 成功返回完整 URL（形如 https://x19.gph.netease.com/item_&lt;gameid&gt;_&lt;m&gt;_v&lt;ver&gt;_&lt;hash&gt;.7z）；
@@ -40,15 +51,24 @@ public static class NeteaseItemService
 	/// </summary>
 	public static async Task<string?> FetchLatestItemUrlAsync(long gameId, string userId, string userToken, Action<string>? log, CancellationToken ct)
 	{
+		return (await FetchLatestItemUrlVerboseAsync(gameId, userId, userToken, log, ct).ConfigureAwait(false)).Url;
+	}
+
+	/// <summary>同 FetchLatestItemUrlAsync，但额外返回失败原因与「是否属于会话失效（code=10/22）」。</summary>
+	public static async Task<ItemFetchResult> FetchLatestItemUrlVerboseAsync(long gameId, string userId, string userToken, Action<string>? log, CancellationToken ct)
+	{
+		ItemFetchResult result = new ItemFetchResult();
 		if (gameId <= 0)
 		{
+			result.FailReason = "gameId 无效";
 			log?.Invoke("[item] gameId 无效");
-			return null;
+			return result;
 		}
 		if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(userToken))
 		{
+			result.FailReason = "缺少网易游戏会话（EntityId/Token）";
 			log?.Invoke("[item] 缺少网易游戏会话（EntityId/Token），请先到账号绑定页绑定并验证账号");
-			return null;
+			return result;
 		}
 		try
 		{
@@ -56,12 +76,15 @@ public static class NeteaseItemService
 			string body = "{\"offset\":0,\"length\":0,\"item_id\":\"" + gameId.ToString() + "\"}";
 			var (status, text) = await PostAsync(DownloadPath, body, userId, userToken, ct);
 			log?.Invoke($"[item] POST {DownloadPath} item_id={gameId} => HTTP {status} {Truncate(text)}");
+			result.AuthFailed |= IsAuthFailureCode(text);
 			string? url = ExtractItemUrl(text, out string? failReason);
 			if (url != null)
 			{
+				result.Url = url;
 				log?.Invoke("[item] 已获取下载地址: " + url);
-				return url;
+				return result;
 			}
+			result.FailReason = failReason;
 			log?.Invoke("[item] 直接按 gameId 获取失败：" + (failReason ?? "响应中未找到下载地址"));
 			// 回退：查可用 item 列表，按 entity_id 找该服实体，取其 iid 再试
 			string? iid = await QueryItemIdForGameAsync(gameId, userId, userToken, log, ct);
@@ -70,28 +93,51 @@ public static class NeteaseItemService
 				string body2 = "{\"offset\":0,\"length\":0,\"item_id\":\"" + iid + "\"}";
 				var (status2, text2) = await PostAsync(DownloadPath, body2, userId, userToken, ct);
 				log?.Invoke($"[item] POST {DownloadPath} item_id={iid} => HTTP {status2} {Truncate(text2)}");
+				result.AuthFailed |= IsAuthFailureCode(text2);
 				string? url2 = ExtractItemUrl(text2, out string? failReason2);
 				if (url2 != null)
 				{
+					result.Url = url2;
 					log?.Invoke("[item] 已获取下载地址(iid): " + url2);
-					return url2;
+					return result;
 				}
+				result.FailReason = failReason2;
 				log?.Invoke("[item] 按 iid 获取失败：" + (failReason2 ?? "响应中未找到下载地址"));
 			}
 			else
 			{
 				log?.Invoke("[item] 可用 item 列表中未找到该服务器的 iid（可能账号未包含该服或接口有变）");
 			}
-			if (!string.IsNullOrWhiteSpace(failReason))
+			if (!string.IsNullOrWhiteSpace(result.FailReason))
 			{
-				log?.Invoke("[item] 失败原因：" + failReason);
+				log?.Invoke("[item] 失败原因：" + result.FailReason);
 			}
-			return null;
+			return result;
 		}
 		catch (Exception ex)
 		{
+			result.FailReason = "异常: " + ex.Message;
 			log?.Invoke("[item] 异常: " + ex.Message);
-			return null;
+			return result;
+		}
+	}
+
+	/// <summary>响应 JSON 的 code 是否为 10（请先登录）/ 22（账号在别处登录）—— 都属于「本机 Token 已失效」。</summary>
+	private static bool IsAuthFailureCode(string json)
+	{
+		if (string.IsNullOrWhiteSpace(json))
+		{
+			return false;
+		}
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(json);
+			int code = TryGetInt(doc.RootElement, "code");
+			return code == 10 || code == 22;
+		}
+		catch
+		{
+			return false;
 		}
 	}
 

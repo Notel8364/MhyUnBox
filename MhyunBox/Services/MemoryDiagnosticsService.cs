@@ -20,6 +20,23 @@ public static class MemoryDiagnosticsService
 
 	private static Thread? _thread;
 
+	[System.Runtime.InteropServices.DllImport("psapi.dll")]
+	private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+	/// <summary>修剪进程工作集（最小化到托盘/长时间空闲时调用）：把已换出的物理页还给系统。</summary>
+	public static void TrimWorkingSet()
+	{
+		try
+		{
+			using Process process = Process.GetCurrentProcess();
+			EmptyWorkingSet(process.Handle);
+			LogHelper.Debug("[内存] 已修剪工作集，当前 ws=" + process.WorkingSet64 / 1048576 + "MB");
+		}
+		catch
+		{
+		}
+	}
+
 	public static void Start()
 	{
 		if (_thread != null)

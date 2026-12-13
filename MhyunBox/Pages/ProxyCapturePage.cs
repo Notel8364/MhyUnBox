@@ -1717,7 +1717,11 @@ public sealed partial class ProxyCapturePage : Page
 			}
 			foreach (ProxyCaptureService.ActiveBindingInfo item in ProxyCaptureService.ActiveBindingsSnapshot())
 			{
-				if (item.AuthAccountIndex >= 0 && item.AuthAccountIndex < AccountStore.All.Count && string.Equals(AccountStore.All[item.AuthAccountIndex].Account, localAccount.Account, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(item.LoginName) && !list.Contains(item.LoginName))
+				// 按键对齐（下标会漂移），否则会把别人的角色算进这个账号的分组候选。
+				string ownerKey = string.IsNullOrWhiteSpace(item.AuthAccountKey)
+					? (AccountStore.KeyMatchesAt(item.AuthAccountIndex, AccountStore.KeyOf(localAccount)) ? AccountStore.KeyOf(localAccount) : "")
+					: item.AuthAccountKey;
+				if (string.Equals(ownerKey, AccountStore.KeyOf(localAccount), StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(item.LoginName) && !list.Contains(item.LoginName))
 				{
 					list.Add(item.LoginName);
 				}

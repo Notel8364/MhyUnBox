@@ -41,6 +41,40 @@ public sealed class OfficialClientLaunchResult
 /// </summary>
 public static class OfficialClientLauncher
 {
+	/// <summary>
+	/// userProperties.filterkey 的白端真值（2026-12-08 官方启动器实机基线）。
+	/// 客户端用它从 filterpath 目录读词库；给错会导致审核链路异常 → 进服后被判客户端异常。
+	/// </summary>
+	internal const string BjdFilterKey = "lxwxfqdrhctdrzgyibyptckxobhhvqao";
+
+	/// <summary>userProperties.launchversion 的白端真值（2026-12-08 官方启动器实机基线）。</summary>
+	internal const string BjdLaunchVersion = "1.15.37.26894";
+
+	/// <summary>
+	/// userProperties.gameid 的「正常对局」默认值（设置里可覆盖，见 AppSettings.BjdPlayGameId）。
+	///
+	/// 2026-12-11 白端新号抓包（127.0.0.1:12529）实证：
+	///   正常对局时 gameid=[2,0]，客户端登录帧发 00 00 | 02 00，
+	///   261 的 param=2，1799 回执 07 07 | 00 | 02 00（ret=0, gameid=2）。
+	///   而 gameid=[0,0] 时回执 gameid=0，进的是黑屋/挂号场景。
+	/// 运行期优先读设置项，读不到才用这个默认值。
+	/// </summary>
+	internal const int BjdPlayGameIdDefault = 2;
+
+	/// <summary>取当前生效的「正常对局 gameid」（设置优先，缺省 2）。</summary>
+	internal static int ResolvePlayGameId()
+	{
+		try
+		{
+			int v = MhyunBox.Settings.SettingsManager.Instance.BjdPlayGameId;
+			return v > 0 ? v : BjdPlayGameIdDefault;
+		}
+		catch
+		{
+			return BjdPlayGameIdDefault;
+		}
+	}
+
 	private static readonly object Gate = new object();
 
 	// 允许同时多开多个官方客户端，每个进程都记在列表里。
@@ -296,7 +330,7 @@ public static class OfficialClientLauncher
 	/// <param name="clientRoot">官方客户端 .minecraft 根目录（留空自动查找）。</param>
 	/// <param name="consoleJava">true 用 java.exe（带控制台，便于排查），默认 javaw.exe。</param>
 	/// <param name="directAddress">非布吉岛预设的直连地址（host:port）；给出时优先于代理端口，留空且 proxyPort=0 时只拉起客户端停在主菜单。</param>
-	public static OfficialClientLaunchResult Launch(int proxyPort, string? loginName = null, int authAccountIndex = -1, string? clientRoot = null, bool consoleJava = false, Action<string>? log = null, int gameType = 1, int launcherPort = 0, long uid = 0, string? token = null, string? javaHome = null, string? directAddress = null, string? memoryArg = null, string? extraJvmArgs = null)
+	public static OfficialClientLaunchResult Launch(int proxyPort, string? loginName = null, int authAccountIndex = -1, string? clientRoot = null, bool consoleJava = false, Action<string>? log = null, int gameType = 1, int launcherPort = 0, long uid = 0, string? token = null, string? javaHome = null, string? directAddress = null, string? memoryArg = null, string? extraJvmArgs = null, string? authAccountKey = null)
 	{
 		OfficialClientLaunchResult result = new OfficialClientLaunchResult();
 		try
@@ -329,7 +363,7 @@ public static class OfficialClientLauncher
 			// 2026-11-20 修复「填了 PCL 1.12.2 客户端却仍启动官方 1.20.1」：
 			// 用户显式填写的客户端路径拥有最高优先级——它本身是官方 1.20 格式才走官方启动，
 			// 否则按 PCL / 标准客户端识别并用该路径启动；两者都不是就报错，绝不全局乱搜到别的客户端。
-			if (explicitRoot.Length > 0 && launcherPort <= 0)
+			if (explicitRoot.Length > 0)
 			{
 				bool explicitIsOfficial = File.Exists(Path.Combine(explicitRoot, "versions", "1.20", "1.20.json"))
 					|| File.Exists(Path.Combine(explicitRoot, "version", "1.20", "1.20.json"));
@@ -338,7 +372,9 @@ public static class OfficialClientLauncher
 					PclClientInfo? explicitPcl = PclClientLauncher.Detect(explicitRoot);
 					if (explicitPcl != null)
 					{
-						return LaunchViaPcl(explicitPcl, targetHost, targetPort, loginName, authAccountIndex, uid, javaHome, consoleJava, memoryArg, extraJvmArgs);
+						// 2026-12-07：布吉岛（launcherPort>0）也支持 PCL 版本目录——改造版「官方1.20.1-脱盒版-PCL」
+						// 是标准 PCL 格式但必须带假启动器/网易身份参数才能进服，参数经 LaunchViaPcl 透传。
+						return LaunchViaPcl(explicitPcl, targetHost, targetPort, loginName, authAccountIndex, uid, javaHome, consoleJava, memoryArg, extraJvmArgs, launcherPort, gameType, token, authAccountKey);
 					}
 					result.Message = "指定的客户端目录不是可启动的客户端（需要 versions\\<版本>\\<版本>.json 或 versions\\1.20\\1.20.json）：" + explicitRoot;
 					LogHelper.Log("[启动] " + result.Message);
@@ -353,7 +389,10 @@ public static class OfficialClientLauncher
 				PclClientInfo? pcl = PclClientLauncher.Detect(explicitRoot) ?? PclClientLauncher.Detect(SettingsManager.Instance.OfficialClientRoot ?? "");
 				if (pcl != null)
 				{
-					return LaunchViaPcl(pcl, targetHost, targetPort, loginName, authAccountIndex, uid, javaHome, consoleJava, memoryArg, extraJvmArgs);
+					// 2026-12-09 修复：这里原先把 launcherPort/gameType 丢了（只传到 extraJvmArgs 为止），
+					// 导致 PCL 形态的 1.21.11 客户端拿到 launcherControlPort=9 / netease.gameType=1，
+					// 假启动器根本连不上、netgame mixin 不加载 → 进服后被判客户端异常（黑屋隔离）。
+					return LaunchViaPcl(pcl, targetHost, targetPort, loginName, authAccountIndex, uid, javaHome, consoleJava, memoryArg, extraJvmArgs, launcherPort, gameType, token, authAccountKey);
 				}
 				result.Message = "未找到官方客户端（需要 versions\\1.20\\1.20.json）或 PCL 客户端（versions\\<版本>\\<版本>.json）。可在设置里指定 .minecraft 目录";
 				return result;
@@ -379,12 +418,8 @@ public static class OfficialClientLauncher
 			}
 
 			// 账号信息（只用于客户端本地显示 + userProperties，认证由代理完成）
-			AccountStore.LocalAccount? account = null;
-			IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
-			if (authAccountIndex >= 0 && authAccountIndex < all.Count)
-			{
-				account = all[authAccountIndex];
-			}
+			// 键优先：调用方传下来的下标可能已经漂移（账号列表增删），按键回查才是同一账号。
+			AccountStore.LocalAccount? account = AccountStore.ResolveByIndexOrKey(authAccountIndex, authAccountKey);
 			string name = (loginName ?? "").Trim();
 			if (name.Length == 0)
 			{
@@ -392,6 +427,7 @@ public static class OfficialClientLauncher
 			}
 			if (account == null)
 			{
+				IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
 				account = all.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Nickname, name, StringComparison.OrdinalIgnoreCase))
 					?? all.FirstOrDefault((AccountStore.LocalAccount a) => a.RoleNames != null && a.RoleNames.Contains(name))
 					?? all.FirstOrDefault();
@@ -471,7 +507,7 @@ public static class OfficialClientLauncher
 			int lastSpace = jvmArgs.LastIndexOf(' ');
 			string jvmPrefix = (lastSpace > 0) ? jvmArgs.Substring(0, lastSpace) : jvmArgs;
 			string mainClass = (lastSpace > 0) ? jvmArgs.Substring(lastSpace + 1) : "";
-			string ourJvm = string.Join(" ", new string[9]
+			string ourJvm = string.Join(" ", new string[10]
 			{
 				memoryArg ?? "-Xmx2000M",
 				"-Xmn128M",
@@ -481,7 +517,13 @@ public static class OfficialClientLauncher
 				"-DlauncherGameId=" + BjdGate.GameId,
 				"-DuserId=" + uid,
 				"-DToken=" + (string.IsNullOrWhiteSpace(token) ? new string('0', 64) : token),
-				"-DServer=RELEASE"
+				"-DServer=RELEASE",
+				// 2026-12-09：NeteaseMixinPlugin.getMixins() 读这个系统属性决定是否加载
+				//   netgame.MixinServerLoginPacketListenerImpl（网易认证委托）
+				//   netgame.MixinClientHandshakePacketListenerImpl（handleHello 日志）
+				// 不传则 gameType 默认 0，两个 mixin 整体不加载，官方认证路径断链。
+				// 与 --userPropertiesEx 的 GameType 是两套独立机制，必须同时给。
+				"-Dnetease.gameType=" + gameType
 			});
 			if (!string.IsNullOrWhiteSpace(extraJvmArgs))
 			{
@@ -516,8 +558,19 @@ public static class OfficialClientLauncher
 			game = game.Replace("${auth_access_token}", "0");
 			game = Regex.Replace(game, "--quickPlayPath\\s+\\S+", "--quickPlayPath " + quickPlayRel);
 
-			string userPropsJson = "{\"uid\":[" + uid + ",0],\"gameid\":[1,0],\"launcherport\":[" + ((launcherPort > 0) ? launcherPort : 9) + ",0],\"filterkey\":[\"nwxlygdrfanmnuwokuwuaynlwtpzfcrg\",\"0\"],\"filterpath\":[\"" + EscapeJson(filterPath) + "\",\"0\"],\"timedelta\":[0,0],\"launchversion\":[\"1.15.34.21425\",\"0\"]}";
-			string userPropsEx = "{GameType:" + gameType + ",isFilter:true,channel:a50_sdk_cn,timedelta:0,launcherVersion:1.15.34.21425}";
+			// 2026-12-11 白端「新号·正常对局」抓包（127.0.0.1:12529，257 包）实证：
+			//   --userProperties {"uid":[681742962,0],"gameid":[2,0],"launcherport":[12529,0],
+			//     "filterkey":["lxwxfqdrhctdrzgyibyptckxobhhvqao","0"],"filterpath":[...,"0"],
+			//     "timedelta":[-1,0],"launchversion":["1.15.37.26894","0"]}
+			//   --userPropertiesEx {"GameType":2,"isFilter":true,"channel":"a50_sdk_cn",
+			//     "timedelta":-1,"launcherVersion":"1.15.37.26894"}   ← **JSON 格式**（带引号）
+			//
+			// ★ gameid=2 是「正常对局」模式：白端登录帧发 00 00 | 02 00，
+			//   261 的 param=2，1799 回执 07 07 | 00 | 02 00（ret=0, gameid=2）。
+			//   之前用 gameid=0 时，回执恒为 ret=1 / gameid=0，服务端判「客户端异常」→ 黑屋。
+			string userPropsJson = "{\"uid\":[" + uid + ",0],\"gameid\":[" + ResolvePlayGameId() + ",0],\"launcherport\":[" + ((launcherPort > 0) ? launcherPort : 9) + ",0],\"filterkey\":[\"" + BjdFilterKey + "\",\"0\"],\"filterpath\":[\"" + EscapeJson(filterPath) + "\",\"0\"],\"timedelta\":[-1,0],\"launchversion\":[\"" + BjdLaunchVersion + "\",\"0\"]}";
+			// 白端 userPropertiesEx 是标准 JSON（键与值都带引号），旧实现是裸文本，格式不一致。
+			string userPropsEx = "{\"GameType\":" + gameType + ",\"isFilter\":true,\"channel\":\"a50_sdk_cn\",\"timedelta\":-1,\"launcherVersion\":\"" + BjdLaunchVersion + "\"}";
 			game += " --userProperties \"" + userPropsJson.Replace("\"", "\\\"") + "\"";
 			game += " --userPropertiesEx " + userPropsEx;
 			if (hasTarget)
@@ -599,16 +652,12 @@ public static class OfficialClientLauncher
 
 	/// <summary>经 PCL / 通用客户端启动：解析账号（登录名 / uuid / uid）后调 PclClientLauncher.Launch。
 	/// 对齐 PCL 启动原理：由启动方拼好完整 java 命令行（classpath/natives/游戏参数）后直接拉起 java。</summary>
-	private static OfficialClientLaunchResult LaunchViaPcl(PclClientInfo pcl, string targetHost, int targetPort, string? loginName, int authAccountIndex, long uid, string? javaHome, bool consoleJava, string? memoryArg = null, string? extraJvmArgs = null)
+	private static OfficialClientLaunchResult LaunchViaPcl(PclClientInfo pcl, string targetHost, int targetPort, string? loginName, int authAccountIndex, long uid, string? javaHome, bool consoleJava, string? memoryArg = null, string? extraJvmArgs = null, int launcherPort = 0, int gameType = 1, string? token = null, string? authAccountKey = null)
 	{
 		OfficialClientLaunchResult result = new OfficialClientLaunchResult();
-		AccountStore.LocalAccount? pclAcc = null;
+		AccountStore.LocalAccount? pclAcc = AccountStore.ResolveByIndexOrKey(authAccountIndex, authAccountKey);
 		IReadOnlyList<AccountStore.LocalAccount> pclAll = AccountStore.All;
 		string pclName = (loginName ?? "").Trim();
-		if (authAccountIndex >= 0 && authAccountIndex < pclAll.Count)
-		{
-			pclAcc = pclAll[authAccountIndex];
-		}
 		if (pclName.Length == 0)
 		{
 			pclName = !string.IsNullOrWhiteSpace(pclAcc?.Nickname) ? pclAcc!.Nickname : "Player";
@@ -625,7 +674,7 @@ public static class OfficialClientLauncher
 			pclUid = pclParsed;
 		}
 		string pclUuid = (pclAcc != null && LooksLikeUuid32(pclAcc.EntityId)) ? pclAcc.EntityId.Trim().ToUpperInvariant() : Uuid32(pclName).ToUpperInvariant();
-		OfficialClientLaunchResult pr = PclClientLauncher.Launch(pcl, targetHost, targetPort, pclName, pclUuid, pclUid, javaHome, consoleJava, memoryArg, extraJvmArgs);
+		OfficialClientLaunchResult pr = PclClientLauncher.Launch(pcl, targetHost, targetPort, pclName, pclUuid, pclUid, javaHome, consoleJava, memoryArg, extraJvmArgs, launcherPort, gameType, token);
 		result.Ok = pr.Ok;
 		result.Message = pr.Message;
 		result.Pid = pr.Pid;
@@ -694,6 +743,174 @@ public static class OfficialClientLauncher
 			{
 				LogHelper.LogError(ex, "[官方客户端] 关闭失败");
 			}
+		}
+	}
+
+	/// <summary>
+	/// 启动前清理：结束本程序记录的全部客户端 + 系统里**僵死**的 1.21.11 客户端进程。
+	///
+	/// 2026-12-12 新增（双客户端根因之二）：实测反复出现「点一次启动，出现两个客户端，
+	/// 其中一个连接无效」，其中无效的那个是上一次遗留的 java 进程（内存 0~几 MB、
+	/// 父进程已退出、不再处理 IPC）。用户要求：启动时自动杀掉无效客户端。
+	///
+	/// 判定「僵死」的标准（保守，避免误杀正在正常游戏的客户端）：
+	///   · 进程名 java/javaw 且命令行含 1.21.11 / neoforge / netease_minecraft；
+	///   · **不**属于本程序 _processes 记录（那是活跃的，由 Stop 处理）；
+	///   · 工作集 &lt; <paramref name="staleWorkingSetMb"/> MB（真客户端至少几百 MB）。
+	///
+	/// <paramref name="includeTracked"/> = true 时连本程序记录的活跃客户端一起杀（强制重启用）。
+	/// 返回 (被杀的 pid 列表, 说明)。
+	/// </summary>
+	public static (List<int> Killed, string Message) KillStaleClientsBeforeLaunch(
+		bool includeTracked = false, int staleWorkingSetMb = 64)
+	{
+		List<int> killed = new List<int>();
+		List<string> notes = new List<string>();
+
+		// 1) 本程序记录的活跃客户端
+		if (includeTracked)
+		{
+			List<Process> tracked;
+			lock (Gate)
+			{
+				tracked = _processes.ToList();
+				_processes.Clear();
+			}
+			foreach (Process p in tracked)
+			{
+				try
+				{
+					if (!p.HasExited)
+					{
+						p.Kill(entireProcessTree: true);
+						p.WaitForExit(6000);
+						killed.Add(p.Id);
+						notes.Add("活跃客户端 pid " + p.Id);
+					}
+				}
+				catch (Exception ex)
+				{
+					notes.Add("活跃客户端 pid " + SafePid(p) + " 结束失败：" + ex.Message);
+				}
+			}
+		}
+
+		// 2) 系统里的僵死 1.21.11 客户端
+		try
+		{
+			List<int> trackedIds = new List<int>();
+			lock (Gate)
+			{
+				foreach (Process p in _processes)
+				{
+					try { trackedIds.Add(p.Id); } catch { }
+				}
+			}
+			DateTime selfStart = Process.GetCurrentProcess().StartTime;
+			foreach (Process p in Process.GetProcesses())
+			{
+				try
+				{
+					string name = p.ProcessName;
+					if (!name.Equals("java", StringComparison.OrdinalIgnoreCase)
+						&& !name.Equals("javaw", StringComparison.OrdinalIgnoreCase))
+					{
+						continue;
+					}
+					if (trackedIds.Contains(p.Id))
+					{
+						continue;
+					}
+					double wsMb = p.WorkingSet64 / 1048576.0;
+					if (wsMb >= staleWorkingSetMb)
+					{
+						continue;
+					}
+					// 只处理 1.21.11 相关：命令行经 PowerShell CIM 读取（本工程未引用 System.Management），
+					// 拿不到命令行时退回「极小内存 + 早于本进程创建」的保守判定。
+					string cmd = GetProcessCommandLine(p.Id);
+					bool isTarget;
+					if (cmd.Length > 0)
+					{
+						isTarget = cmd.IndexOf("1.21.11", StringComparison.OrdinalIgnoreCase) >= 0
+							|| cmd.IndexOf("neoforge", StringComparison.OrdinalIgnoreCase) >= 0
+							|| cmd.IndexOf("netease_minecraft", StringComparison.OrdinalIgnoreCase) >= 0;
+					}
+					else
+					{
+						try
+						{
+							isTarget = p.StartTime < selfStart && wsMb < 8;
+						}
+						catch
+						{
+							isTarget = false;
+						}
+					}
+					if (!isTarget)
+					{
+						continue;
+					}
+					p.Kill(entireProcessTree: true);
+					killed.Add(p.Id);
+					notes.Add("僵死客户端 pid " + p.Id + "（" + wsMb.ToString("F0") + "MB）");
+				}
+				catch
+				{
+				}
+				finally
+				{
+					try { p.Dispose(); } catch { }
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			notes.Add("扫描残留客户端失败：" + ex.Message);
+		}
+
+		string message = killed.Count == 0
+			? "启动前清理：没有需要结束的残留客户端"
+			: "启动前已结束 " + killed.Count + " 个旧客户端：" + string.Join("；", notes);
+		LogHelper.Force("[官方客户端] " + message);
+		return (killed, message);
+	}
+
+	private static string SafePid(Process p)
+	{
+		try { return p.Id.ToString(); } catch { return "?"; }
+	}
+
+	/// <summary>
+	/// 读取指定 pid 的命令行。本工程未引用 System.Management，改用 PowerShell CIM 查询。
+	/// 失败返回空串（调用方按保守规则兜底）。结果做短缓存以免同一轮反复调用。
+	/// </summary>
+	private static string GetProcessCommandLine(int pid)
+	{
+		try
+		{
+			System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(
+				"powershell",
+				"-NoProfile -ExecutionPolicy Bypass -Command \"(Get-CimInstance Win32_Process -Filter 'ProcessId=" + pid
+				+ "').CommandLine\"")
+			{
+				CreateNoWindow = true,
+				UseShellExecute = false,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true
+			};
+			using System.Diagnostics.Process ps = System.Diagnostics.Process.Start(psi);
+			if (ps == null)
+			{
+				return "";
+			}
+			string output = ps.StandardOutput.ReadToEnd();
+			ps.WaitForExit(3000);
+			return (output ?? "").Trim();
+		}
+		catch
+		{
+			return "";
 		}
 	}
 }
