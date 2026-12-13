@@ -1144,13 +1144,10 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 
 	private async void StartButton_Click(object sender, RoutedEventArgs e)
 	{
-		// 2026-12-13：卡顿定位计时
-		System.Diagnostics.Stopwatch swAll = System.Diagnostics.Stopwatch.StartNew();
 		bool flag = ShouldAllowStartAnother();
 		if (!ProxyCaptureService.IsRunning | flag)
 		{
 			await OpenProxyStartAsync();
-			LogHelper.Log("[卡顿定位] 点启动代理→弹窗流程总耗时 " + swAll.ElapsedMilliseconds + "ms");
 		}
 		else
 		{
@@ -1213,12 +1210,10 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 			SettingsManager.Save(SettingsManager.Instance);
 		}
 		ApplySelectedPreset();
-		System.Diagnostics.Stopwatch swDlg = System.Diagnostics.Stopwatch.StartNew();
 		ProxyStartDialog dialog = new ProxyStartDialog(presetName: SelectedPreset()?.Name, basePort: result, targetHost: _fallbackHost, targetPort: _fallbackPort, stopOnStart: stopOnStart)
 		{
 			XamlRoot = XamlRoot
 		};
-		LogHelper.Log("[卡顿定位] ProxyStartDialog 构造耗时 " + swDlg.ElapsedMilliseconds + "ms");
 		bool started = false;
 		dialog.ProxyStarted += () =>
 		{
