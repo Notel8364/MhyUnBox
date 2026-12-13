@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -90,6 +90,28 @@ public sealed class FakeLauncherService
 
 	public static FakeLauncherService Start(int port, string roomHost, int roomPort, string roomName)
 	{
+		// 2026-12-13：端口被上一次启动残留的假启动器占用（SocketException 10048）时，
+		// 先停掉旧实例再重试——用户"启动一次后第二次启动不了"就是这个原因。
+		if (port > 0)
+		{
+			try
+			{
+				List<FakeLauncherService> stale;
+				lock (Gate)
+				{
+					stale = _instances.Where(x => x.Port == port).ToList();
+				}
+				foreach (FakeLauncherService old in stale)
+				{
+					LogHelper.Log("[假启动器] 端口 " + port + " 被旧实例占用，先停止旧实例");
+					old.Stop();
+				}
+			}
+			catch (Exception ex)
+			{
+				LogHelper.Log("[假启动器] 清理旧实例失败：" + ex.Message);
+			}
+		}
 		FakeLauncherService svc = new FakeLauncherService
 		{
 			RoomHost = (string.IsNullOrWhiteSpace(roomHost) ? "127.0.0.1" : roomHost),
@@ -133,6 +155,8 @@ public sealed class FakeLauncherService
 	private void Bind(int port)
 	{
 		TcpListener listener = new TcpListener(IPAddress.Loopback, port);
+		listener.Server.SetSocketOption(System.Net.Sockets.SocketOptionLevel.Socket,
+			System.Net.Sockets.SocketOptionName.ReuseAddress, true);
 		listener.Start();
 		Port = ((IPEndPoint)listener.LocalEndpoint).Port;
 		_listener = listener;

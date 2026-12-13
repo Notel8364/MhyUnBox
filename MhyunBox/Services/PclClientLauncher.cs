@@ -448,9 +448,12 @@ public static class PclClientLauncher
 						+ " -DToken=\"" + (string.IsNullOrWhiteSpace(token) ? new string('0', 64) : token) + "\""
 						+ " -DServer=RELEASE"
 						+ " -Druntime_path=\"" + Path.Combine(nativesDir, "runtime") + "\""
-						+ " -Dminecraft.client.jar=\"" + clientJar + "\""
-						+ " -DlibraryDirectory=\"" + Path.Combine(info.McRoot, "libraries") + "\""
 					: ""),
+				// 2026-12-13：NeoForge 生产模式必需属性，所有 PCL 启动都注入（不只 bjdMode）。
+				// 日志实证：缺失时 GameLocator 报 "libraryDirectory must point to the libraries
+				// directory"，全部 mod 被判 "minecraft/neoforge not installed"、安装损坏退出码 1。
+				"-Dminecraft.client.jar=\"" + clientJar + "\"",
+				"-DlibraryDirectory=\"" + Path.Combine(info.McRoot, "libraries") + "\"",
 				"-Dfml.ignoreInvalidMinecraftCertificates=true",
 				"-Dfml.ignorePatchDiscrepancies=true",
 				"-Dlog4j2.formatMsgNoLookups=true",
