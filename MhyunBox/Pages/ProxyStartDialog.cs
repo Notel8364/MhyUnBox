@@ -116,10 +116,15 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		_enableAutoPcl = enableAutoPcl;
 		_preselectAccount = preselectAccount;
 		_preselectRole = preselectRole;
+		System.Diagnostics.Stopwatch swCtor = System.Diagnostics.Stopwatch.StartNew();
 		ServerPreset serverPreset = ServerPresets.Find("元素之诗");
 		_defaultTargetHost = ((!string.IsNullOrWhiteSpace(_targetHost)) ? _targetHost : (serverPreset?.Host ?? "netease1.yszscraft.cn"));
 		_defaultTargetPort = ((_targetPort > 0) ? _targetPort : (serverPreset?.Port ?? 25019));
+		LogHelper.Log("[卡顿定位] ctor-前置耗时 " + swCtor.ElapsedMilliseconds + "ms");
+		swCtor.Restart();
 		_accounts = AccountStore.All.ToList();
+		LogHelper.Log("[卡顿定位] ctor-AccountStore.All耗时 " + swCtor.ElapsedMilliseconds + "ms");
+		swCtor.Restart();
 		Closed += delegate
 		{
 			if (_enableAutoPcl)
@@ -135,7 +140,10 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		DefaultButton = ContentDialogButton.Primary;
 		PrimaryButtonClick += OnPrimaryClick;
 		_configRoot = BuildConfigPanel();
+		LogHelper.Log("[卡顿定位] ctor-BuildConfigPanel耗时 " + swCtor.ElapsedMilliseconds + "ms");
+		swCtor.Restart();
 		_runRoot = BuildRunPanel();
+		LogHelper.Log("[卡顿定位] ctor-BuildRunPanel耗时 " + swCtor.ElapsedMilliseconds + "ms");
 		_runRoot.Visibility = Visibility.Collapsed;
 		_statusText.Opacity = 0.9;
 		_statusText.TextWrapping = TextWrapping.Wrap;
@@ -208,7 +216,14 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			{
 			}
 		};
-		TryRefreshRolesAsync();
+		// 2026-12-13：构造函数里 fire-and-forget 角色刷新会在弹窗打开瞬间同步执行
+		// IsOfficialLauncherRunning（进程枚举）+ 后台跑一堆账号 LoginWithCookieAsync（uni_sauth
+		// 网络请求），抢 UI/网络导致"点启动代理卡 5~29 秒"。改为 Loaded 后延迟 300ms 再异步刷新。
+		Loaded += async (_, _) =>
+		{
+			await Task.Delay(300);
+			try { await TryRefreshRolesAsync(); } catch { }
+		};
 	}
 
 	private void OnAccountsChanged()
@@ -415,12 +430,16 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			SettingsManager.Instance.ProxyTargetOverride = text;
 			SettingsManager.Save(SettingsManager.Instance);
 		}
+		System.Diagnostics.Stopwatch swRun = System.Diagnostics.Stopwatch.StartNew();
 		if (_stopOnStart && !string.IsNullOrWhiteSpace(host))
 		{
 			ProxyCaptureService.StopTarget(host);
+			LogHelper.Log("[卡顿定位] StopTarget 耗时 " + swRun.ElapsedMilliseconds + "ms");
 		}
 		ProxyCaptureService.TargetFromHandshake = true;
+		swRun.Restart();
 		ProxyCaptureService.StartBatch(list, host, port);
+		LogHelper.Log("[卡顿定位] StartBatch 耗时 " + swRun.ElapsedMilliseconds + "ms");
 		if (!ProxyCaptureService.IsRunning)
 		{
 			SetStatus("代理启动失败：没有可用的监听绑定（端口可能被占用）", ok: false);
