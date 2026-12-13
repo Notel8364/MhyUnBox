@@ -426,6 +426,32 @@ public static class PclClientLauncher
 				game = game + " --server " + targetHost + " --port " + targetPort;
 			}
 			string cp = string.Join(";", classpath);
+			// 2026-12-13：从版本 JSON 链提取 --add-opens / --add-exports（NeoForge 1.21.11 +
+			// JDK22 必需，如 --add-opens java.base/java.lang.invoke=ALL-UNNAMED）。
+			// 之前自己拼 JVM 参数时漏掉这些，导致 mod 加载期 InaccessibleObjectException:
+			// module java.base does not "opens java.lang.invoke" to unnamed module。
+			string jsonJvmFlags = "";
+			foreach (JsonElement je in chain)
+			{
+				if (je.TryGetProperty("jvm_arguments", out var jvmEl))
+				{
+					string ja = jvmEl.GetString() ?? "";
+					string[] toks = ja.Split(new char[1] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+					for (int t = 0; t < toks.Length; t++)
+					{
+						if (toks[t].StartsWith("--add-opens", StringComparison.Ordinal)
+							|| toks[t].StartsWith("--add-exports", StringComparison.Ordinal))
+						{
+							// 成对提取：标志本身 + 紧跟的 module/package=target 参数
+							jsonJvmFlags += " " + toks[t];
+							if (t + 1 < toks.Length)
+							{
+								jsonJvmFlags += " " + toks[++t];
+							}
+						}
+					}
+				}
+			}
 			List<string> jvmParts = new List<string>
 			{
 				memoryArg ?? "-Xmx2000M",
@@ -463,6 +489,11 @@ public static class PclClientLauncher
 			if (!string.IsNullOrWhiteSpace(extraJvmArgs))
 			{
 				jvmParts.Insert(jvmParts.Count - 1, extraJvmArgs.Trim());
+			}
+			if (!string.IsNullOrWhiteSpace(jsonJvmFlags))
+			{
+				jvmParts.Insert(jvmParts.Count - 1, jsonJvmFlags.Trim());
+				LogHelper.Log("[PCL客户端] 已从版本 JSON 继承 JVM 开放参数：" + jsonJvmFlags.Trim());
 			}
 			string jvm = string.Join(" ", jvmParts);
 			string fullArgs = (result.CommandLine = jvm + " " + game);
