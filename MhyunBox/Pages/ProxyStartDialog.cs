@@ -332,11 +332,22 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		}
 	}
 
-	private void OnPrimaryClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+	private async void OnPrimaryClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
 	{
 		if (!_started)
 		{
-			if (!TryStartProxy())
+			// 2026-12-13：启动代理的 StopTarget + StartBatch 在 UI 线程同步执行会卡顿，
+			// 移到线程池执行，UI 保持响应。
+			bool ok = false;
+			try
+			{
+				ok = await Task.Run(() => TryStartProxy());
+			}
+			catch (Exception ex)
+			{
+				SetStatus("启动代理异常：" + ex.Message, ok: false);
+			}
+			if (!ok)
 			{
 				args.Cancel = true;
 				return;
