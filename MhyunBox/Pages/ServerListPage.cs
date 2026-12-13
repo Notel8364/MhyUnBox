@@ -877,7 +877,7 @@ public sealed partial class ServerListPage : Page
 		bool agreed = await DialogGate.ShowAsync(dialog) == ContentDialogResult.Primary;
 		if (agreed)
 		{
-			LogHelper.Log("[责任协议书] " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | v10.7.4 | 用户已同意布吉岛责任协议书（确认文本校验通过）");
+			LogHelper.Log("[责任协议书] " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | v11.0.7 | 用户已同意布吉岛责任协议书（确认文本校验通过）");
 		}
 		return agreed;
 		void RefreshAgreementSubtitle()

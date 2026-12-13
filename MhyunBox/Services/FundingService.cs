@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
@@ -32,7 +32,7 @@ public static class FundingService
 			{
 				Timeout = TimeSpan.FromSeconds(8.0)
 			};
-			http.DefaultRequestHeaders.UserAgent.ParseAdd("MhyunBox/v10.7.4");
+			http.DefaultRequestHeaders.UserAgent.ParseAdd("MhyunBox/v11.0.7");
 			names = Parse(await http.GetStringAsync("https://raw.githubusercontent.com/Notel8364/MhyUnBox/funding/funding.txt").ConfigureAwait(continueOnCapturedContext: false));
 		}
 		catch (Exception ex)

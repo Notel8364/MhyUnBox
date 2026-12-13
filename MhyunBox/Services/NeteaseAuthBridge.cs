@@ -113,7 +113,8 @@ public sealed class NeteaseAuthBridge
 	/// </summary>
 	public static YggdrasilGameProfile BuildJoinProfile(long gameId, string entityId, string token, string modsJson)
 	{
-		bool use1211 = gameId == BjdGate.GameId && SettingsManager.Instance.BjdFingerprint1211;
+		// 2026-12-13：布吉岛 join 默认恒用 1.21.11 官方指纹（开关已按用户要求移除）。
+		bool use1211 = gameId == BjdGate.GameId;
 		if (use1211)
 		{
 			return new YggdrasilGameProfile

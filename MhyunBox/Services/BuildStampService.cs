@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -47,7 +47,7 @@ public static class BuildStampService
 		};
 		try
 		{
-			client.DefaultRequestHeaders.UserAgent.ParseAdd("MhyUnBox/" + "v10.7.4".TrimStart('v', 'V'));
+			client.DefaultRequestHeaders.UserAgent.ParseAdd("MhyUnBox/" + "v11.0.7".TrimStart('v', 'V'));
 		}
 		catch
 		{
@@ -102,23 +102,23 @@ public static class BuildStampService
 		}
 		else
 		{
-			Version localVersion = ParseVersion("v10.7.4");
+			Version localVersion = ParseVersion("v11.0.7");
 			Version remoteVersion = ParseVersion(remote.Version);
 			int versionCompare = ((localVersion != null && remoteVersion != null) ? localVersion.CompareTo(remoteVersion) : 0);
 			if (localVersion != null && remoteVersion != null && versionCompare > 0)
 			{
 				status = BuildStampStatus.Ahead;
-				text = "本地 DLL 版本 v10.7.4 高于仓库清单 v" + remote.Version + "（仓库清单尚未更新），无需更换 DLL";
+				text = "本地 DLL 版本 v11.0.7 高于仓库清单 v" + remote.Version + "（仓库清单尚未更新），无需更换 DLL";
 			}
 			else if (localVersion != null && remoteVersion != null && versionCompare < 0)
 			{
 				status = BuildStampStatus.Behind;
-				text = "仓库 DLL 版本 v" + remote.Version + " 高于本地 v10.7.4，建议更新 DLL";
+				text = "仓库 DLL 版本 v" + remote.Version + " 高于本地 v11.0.7，建议更新 DLL";
 			}
 			else if (localVersion != null && remoteVersion != null)
 			{
 				status = BuildStampStatus.Current;
-				text = "版本一致（v10.7.4）；本地构建与仓库发布包的 SHA 可能不同，无需更换";
+				text = "版本一致（v11.0.7）；本地构建与仓库发布包的 SHA 可能不同，无需更换";
 			}
 			else if (local.LocalSize != remote.Size)
 			{

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -311,6 +311,8 @@ public static class OfficialClientLauncher
 			}
 			bool hasTarget = targetPort > 0 && targetHost.Length > 0;
 			string explicitRoot = (clientRoot ?? "").Trim().TrimEnd('\\');
+			// 2026-12-13：launcherPort>0（布吉岛 1.21.11）时不做 1.20.1 客户端目录限制，
+			// 允许自由选择任意 versions 目录启动（PCL 链会按版本 JSON 正常拼命令行）。
 			if (explicitRoot.Length > 0 && launcherPort <= 0 && !File.Exists(Path.Combine(explicitRoot, "versions", "1.20", "1.20.json")) && !File.Exists(Path.Combine(explicitRoot, "version", "1.20", "1.20.json")))
 			{
 				PclClientInfo explicitPcl = PclClientLauncher.Detect(explicitRoot);

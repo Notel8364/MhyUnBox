@@ -430,7 +430,7 @@ public sealed partial class HomePage : Page, IComponentConnector
 		};
 		card.Children.Add(new TextBlock
 		{
-			Text = "开源仓库：" + GitHubService.RepoUrl + "\u3000当前版本 v10.7.4" + (GitHubService.HasToken ? "\u3000（已配置 Token，合并请求可在程序内直接提交）" : "\u3000（未配置 Token，合并请求将打开网页预填页）"),
+			Text = "开源仓库：" + GitHubService.RepoUrl + "\u3000当前版本 v11.0.7" + (GitHubService.HasToken ? "\u3000（已配置 Token，合并请求可在程序内直接提交）" : "\u3000（未配置 Token，合并请求将打开网页预填页）"),
 			FontSize = 12.0,
 			Opacity = 0.7,
 			TextWrapping = TextWrapping.Wrap,

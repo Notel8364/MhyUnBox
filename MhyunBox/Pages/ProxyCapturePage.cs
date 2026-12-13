@@ -282,6 +282,7 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 		PclPathBox.TextChanged += PclPath_TextChanged;
 		Unloaded += OnUnloaded;
 		Loaded += OnLoaded;
+		Loaded += (_, _) => RearrangeProxyButtons();
 		BuildTargetAddressBox();
 		BuildClientLauncherSection();
 	}
@@ -1211,7 +1212,7 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 		}
 	}
 
-	private void StopButton_Click(object sender, RoutedEventArgs e)
+	private async void StopButton_Click(object sender, RoutedEventArgs e)
 	{
 		ServerPreset preset = SelectedPreset();
 		if (preset == null || string.IsNullOrWhiteSpace(preset.Host))
@@ -1222,7 +1223,7 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 		List<int> targetPorts = (from b in ProxyCaptureService.ActiveBindingsSnapshot()
 			where string.Equals(b.TargetHost, preset.Host, StringComparison.OrdinalIgnoreCase)
 			select b.ListenPort).ToList();
-		int stopped = ProxyCaptureService.StopTargetProxies(preset.Host);
+		int stopped = await Task.Run(() => ProxyCaptureService.StopTargetProxies(preset.Host));
 		int cards = NexusEndpointService.DisableBotCardsForPorts(targetPorts);
 		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] 已停止「{preset.Name}」全部代理（{stopped} 个监听" + ((cards > 0) ? $"，含 {cards} 个机器人代理（其卡片已停用，重新启动请到会话多开页）" : "") + "）\n");
 		SyncUiState();
@@ -1486,7 +1487,7 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 		StatusEmptyHint.Visibility = ((list.Count > 0) ? Visibility.Collapsed : Visibility.Visible);
 	}
 
-	private void StartRoleProxy_Click(object sender, RoutedEventArgs e)
+	private async void StartRoleProxy_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
@@ -1535,7 +1536,8 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 				}
 			};
 			ProxyCaptureService.TargetFromHandshake = true;
-			ProxyCaptureService.StartBatch(list, targetHost, targetPort);
+			// 2026-12-13：绑定/监听创建移到线程池，避免 UI 线程同步阻塞造成“未响应”卡顿。
+			await Task.Run(() => ProxyCaptureService.StartBatch(list, targetHost, targetPort));
 			if (!ProxyCaptureService.IsRunning)
 			{
 				MainWindow.Instance?.ShowToast("代理启动失败（端口可能被占用）", false);
