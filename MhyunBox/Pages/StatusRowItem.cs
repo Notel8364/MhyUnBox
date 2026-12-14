@@ -1,6 +1,6 @@
-namespace MhyunBox.Pages;
+﻿namespace MhyunBox.Pages;
 
-public sealed class StatusRowItem
+public sealed partial class StatusRowItem
 {
 	public bool IsHeader { get; set; }
 

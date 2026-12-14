@@ -330,9 +330,9 @@ public static class NbtIo
 			break;
 		case 7:
 		{
-			byte[] array4 = (value.Value as byte[]) ?? Array.Empty<byte>();
-			WriteInt32(stream, array4.Length);
-			stream.Write(array4, 0, array4.Length);
+			byte[] array5 = (value.Value as byte[]) ?? Array.Empty<byte>();
+			WriteInt32(stream, array5.Length);
+			stream.Write(array5, 0, array5.Length);
 			break;
 		}
 		case 8:
@@ -349,9 +349,9 @@ public static class NbtIo
 			stream.WriteByte(value4);
 			WriteInt32(stream, list.Count);
 			{
-				foreach (NbtValue item in list)
+				foreach (NbtValue item3 in list)
 				{
-					WritePayload(stream, item, depth + 1);
+					WritePayload(stream, item3, depth + 1);
 				}
 				break;
 			}
@@ -367,11 +367,12 @@ public static class NbtIo
 			break;
 		case 11:
 		{
-			int[] array5 = (value.Value as int[]) ?? Array.Empty<int>();
-			WriteInt32(stream, array5.Length);
-			int[] array6 = array5;
+			int[] array6 = (value.Value as int[]) ?? Array.Empty<int>();
+			WriteInt32(stream, array6.Length);
 			int[] array7 = array6;
-			foreach (int value3 in array7)
+			int[] array8 = array7;
+			int[] array9 = array8;
+			foreach (int value3 in array9)
 			{
 				WriteInt32(stream, value3);
 			}
@@ -383,7 +384,8 @@ public static class NbtIo
 			WriteInt32(stream, array.Length);
 			long[] array2 = array;
 			long[] array3 = array2;
-			foreach (long value2 in array3)
+			long[] array4 = array3;
+			foreach (long value2 in array4)
 			{
 				WriteInt64(stream, value2);
 			}

@@ -12,86 +12,9 @@ using System.Threading.Tasks;
 
 namespace MhyunBox.Services;
 
-public sealed class ShopCategory
-{
-	public string Id { get; set; } = "";
-
-	public string Name { get; set; } = "";
-
-	public int ItemCount { get; set; }
-}
-
-public sealed class ShopItem
-{
-	public string Id { get; set; } = "";
-
-	public string Name { get; set; } = "";
-
-	public string Summary { get; set; } = "";
-
-	public string Description { get; set; } = "";
-
-	public string ImageUrl { get; set; } = "";
-
-	public int OriginalDiamonds { get; set; }
-
-	public int FinalDiamonds { get; set; }
-
-	public int OriginalPoints { get; set; }
-
-	public int FinalPoints { get; set; }
-}
-
-public sealed class ShopQuote
-{
-	public string ItemId { get; set; } = "";
-
-	public string Name { get; set; } = "";
-
-	public string Summary { get; set; } = "";
-
-	public string ImageUrl { get; set; } = "";
-
-	public int OriginalDiamonds { get; set; }
-
-	public int FinalDiamonds { get; set; }
-
-	public int OriginalPoints { get; set; }
-
-	public int FinalPoints { get; set; }
-}
-
-public sealed class ShopCurrency
-{
-	public int PaidDiamonds { get; set; }
-
-	public int FreeDiamonds { get; set; }
-
-	public int TotalDiamonds { get; set; }
-}
-
-public sealed class ShopPageResult
-{
-	public ShopItem[] Items { get; set; } = Array.Empty<ShopItem>();
-
-	public int Total { get; set; }
-}
-
-public sealed class ShopPurchaseResult
-{
-	public bool Success { get; set; }
-
-	public string OrderId { get; set; } = "";
-
-	public string Message { get; set; } = "";
-}
-
 public static class NeteaseShopService
 {
 	private const string ApiBase = "https://x19apigatewayobt.nie.netease.com";
-
-	// UA 拟真官方启动器（真实启动器版本号），0.0.0.0 属非官方特征
-	private static string UserAgent => "WPFLauncher/" + (NeteaseYggdrasil.LauncherVersion ?? "0.0.0.0");
 
 	private const string CategoryPath = "/shop-item-type/query/search-by-gc-item";
 
@@ -111,9 +34,11 @@ public static class NeteaseShopService
 		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
 	};
 
+	private static string UserAgent => "WPFLauncher/" + (NeteaseYggdrasil.LauncherVersion ?? "0.0.0.0");
+
 	public static async Task<ShopCategory[]> GetCategoriesAsync(string entityId, string accessToken, string serverId, CancellationToken ct = default(CancellationToken))
 	{
-		JsonElement root = await PostAsync(CategoryPath, new
+		JsonElement root = await PostAsync("/shop-item-type/query/search-by-gc-item", new
 		{
 			gc_item_id = serverId,
 			offset = 0,
@@ -133,13 +58,13 @@ public static class NeteaseShopService
 				});
 			}
 		}
-		LogRawResult($"分类 server={serverId}", root, list.Count);
+		LogRawResult("分类 server=" + serverId, root, list.Count);
 		return list.ToArray();
 	}
 
 	public static async Task<ShopPageResult> GetItemsAsync(string entityId, string accessToken, string serverId, string categoryId, int offset, int length, CancellationToken ct = default(CancellationToken))
 	{
-		JsonElement root = await PostAsync(ItemPath, new
+		JsonElement root = await PostAsync("/shop-item/query/search-by-gc-item-type", new
 		{
 			gc_item_id = serverId,
 			shop_item_type_id = categoryId,
@@ -150,24 +75,23 @@ public static class NeteaseShopService
 		foreach (JsonElement item in EnumerateArray(root, "entities"))
 		{
 			string id = GetString(item, "entity_id");
-			if (string.IsNullOrWhiteSpace(id))
+			if (!string.IsNullOrWhiteSpace(id))
 			{
-				continue;
+				list.Add(new ShopItem
+				{
+					Id = id,
+					Name = GetString(item, "name"),
+					Summary = GetString(item, "brief_summary"),
+					Description = GetString(item, "info"),
+					ImageUrl = GetString(item, "image_url"),
+					OriginalDiamonds = GetInt(item, "original_diamonds"),
+					FinalDiamonds = GetInt(item, "final_diamonds"),
+					OriginalPoints = GetInt(item, "original_points"),
+					FinalPoints = GetInt(item, "final_points")
+				});
 			}
-			list.Add(new ShopItem
-			{
-				Id = id,
-				Name = GetString(item, "name"),
-				Summary = GetString(item, "brief_summary"),
-				Description = GetString(item, "info"),
-				ImageUrl = GetString(item, "image_url"),
-				OriginalDiamonds = GetInt(item, "original_diamonds"),
-				FinalDiamonds = GetInt(item, "final_diamonds"),
-				OriginalPoints = GetInt(item, "original_points"),
-				FinalPoints = GetInt(item, "final_points")
-			});
 		}
-		LogRawResult($"商品 server={serverId} cat={categoryId}", root, list.Count);
+		LogRawResult("商品 server=" + serverId + " cat=" + categoryId, root, list.Count);
 		return new ShopPageResult
 		{
 			Items = list.ToArray(),
@@ -193,8 +117,7 @@ public static class NeteaseShopService
 
 	public static async Task<ShopCurrency> GetCurrencyAsync(string entityId, string accessToken, CancellationToken ct = default(CancellationToken))
 	{
-		JsonElement root = await PostAsync(CurrencyPath, null, entityId, accessToken, ct);
-		JsonElement entity = GetObject(root, "entity");
+		JsonElement entity = GetObject(await PostAsync("/user-currency/query", null, entityId, accessToken, ct), "entity");
 		int paid = GetInt(entity, "pay_diamond");
 		int free = GetInt(entity, "free_diamond");
 		return new ShopCurrency
@@ -207,11 +130,10 @@ public static class NeteaseShopService
 
 	public static async Task<ShopQuote> GetQuoteAsync(string entityId, string accessToken, string itemId, CancellationToken ct = default(CancellationToken))
 	{
-		JsonElement root = await PostAsync(PricePath, new
+		JsonElement entity = GetObject(await PostAsync("/mc-item-details/get-info", new
 		{
 			item_id = itemId
-		}, entityId, accessToken, ct);
-		JsonElement entity = GetObject(root, "entity");
+		}, entityId, accessToken, ct), "entity");
 		return new ShopQuote
 		{
 			ItemId = itemId,
@@ -232,15 +154,14 @@ public static class NeteaseShopService
 		{
 			throw new InvalidOperationException("商品价格已发生变化，请重新确认后购买。");
 		}
-		JsonElement root = await PostAsync(BuyPath, new
+		JsonElement entity = GetObject(await PostAsync("/mc-item-buy", new
 		{
 			entity_id = 0,
 			item_id = itemId,
 			item_num = 1,
 			shop_type = 1,
 			receiver_id = string.Empty
-		}, entityId, accessToken, ct);
-		JsonElement entity = GetObject(root, "entity");
+		}, entityId, accessToken, ct), "entity");
 		string orderId = GetString(entity, "entity_id");
 		int buyType = GetInt(entity, "buy_type");
 		if (string.IsNullOrWhiteSpace(orderId))
@@ -251,9 +172,9 @@ public static class NeteaseShopService
 		{
 			if (attempt > 0)
 			{
-				await Task.Delay(TimeSpan.FromSeconds(2L), ct);
+				await Task.Delay(TimeSpan.FromSeconds(2.0), ct);
 			}
-			JsonElement result = await PostRawAsync(BuyResultPath, new
+			JsonElement result = await PostRawAsync("/buy-item-result", new
 			{
 				orderid = orderId,
 				buy_type = buyType
@@ -283,7 +204,7 @@ public static class NeteaseShopService
 		if (code != 0)
 		{
 			string message = GetString(root, "message");
-			string full = string.IsNullOrWhiteSpace(message) ? $"接口错误码 {code}" : $"{message} ({code})";
+			string full = (string.IsNullOrWhiteSpace(message) ? $"接口错误码 {code}" : $"{message} ({code})");
 			if (ElsewhereLoginNotice.IsElsewhereMessage(message))
 			{
 				AccountStore.LocalAccount localAccount = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.EntityId, entityId, StringComparison.OrdinalIgnoreCase));
@@ -305,7 +226,7 @@ public static class NeteaseShopService
 		}
 		string body = ((payload == null) ? string.Empty : JsonSerializer.Serialize(payload, payload.GetType(), Relaxed));
 		using HttpClient http = new HttpClient();
-		using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, ApiBase + path);
+		using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "https://x19apigatewayobt.nie.netease.com" + path);
 		request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
 		request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 		foreach (KeyValuePair<string, string> header in NeteaseCipher.ComputeHttpRequestToken(path, body, entityId, accessToken))
@@ -323,31 +244,32 @@ public static class NeteaseShopService
 			using JsonDocument document = JsonDocument.Parse(text);
 			return document.RootElement.Clone();
 		}
-		catch (JsonException inner)
+		catch (JsonException ex)
 		{
-			LogHelper.LogError(inner, "[商城] 网易接口返回无法解析的数据");
-			throw new InvalidOperationException("网易接口返回了无法解析的数据。", inner);
+			LogHelper.LogError(ex, "[商城] 网易接口返回无法解析的数据");
+			throw new InvalidOperationException("网易接口返回了无法解析的数据。", ex);
 		}
 	}
 
 	private static IEnumerable<JsonElement> EnumerateArray(JsonElement element, string name)
 	{
-		if (TryGetProperty(element, name, out JsonElement value) && value.ValueKind == JsonValueKind.Array)
+		if (!TryGetProperty(element, name, out var value) || value.ValueKind != JsonValueKind.Array)
 		{
-			foreach (JsonElement item in value.EnumerateArray())
-			{
-				yield return item;
-			}
+			yield break;
+		}
+		foreach (JsonElement item in value.EnumerateArray())
+		{
+			yield return item;
 		}
 	}
 
 	private static JsonElement GetObject(JsonElement element, string name)
 	{
-		if (TryGetProperty(element, name, out JsonElement value) && value.ValueKind == JsonValueKind.Object)
+		if (TryGetProperty(element, name, out var value) && value.ValueKind == JsonValueKind.Object)
 		{
 			return value;
 		}
-		throw new InvalidOperationException($"网易接口返回缺少字段：{name}");
+		throw new InvalidOperationException("网易接口返回缺少字段：" + name);
 	}
 
 	private static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
@@ -363,31 +285,39 @@ public static class NeteaseShopService
 				}
 			}
 		}
-		value = default(JsonElement);
+		value = default;
 		return false;
 	}
 
 	private static string GetString(JsonElement element, string name, string fallback = "")
 	{
-		if (!TryGetProperty(element, name, out JsonElement value))
+		if (!TryGetProperty(element, name, out var value))
 		{
 			return fallback;
 		}
-		return value.ValueKind switch
+		JsonValueKind valueKind = value.ValueKind;
+		if (1 == 0)
 		{
-			JsonValueKind.String => value.GetString() ?? fallback,
-			JsonValueKind.Number => value.GetRawText(),
-			_ => fallback
+		}
+		string result = valueKind switch
+		{
+			JsonValueKind.String => value.GetString() ?? fallback, 
+			JsonValueKind.Number => value.GetRawText(), 
+			_ => fallback, 
 		};
+		if (1 == 0)
+		{
+		}
+		return result;
 	}
 
 	private static int GetInt(JsonElement element, string name, int fallback = 0)
 	{
-		if (!TryGetProperty(element, name, out JsonElement value))
+		if (!TryGetProperty(element, name, out var value))
 		{
 			return fallback;
 		}
-		if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number))
+		if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
 		{
 			return number;
 		}

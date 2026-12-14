@@ -84,7 +84,6 @@ public static class SilverFoxTool
 		return await TailLogFileAsync(text, onLine, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
-	// 威胁清理专用的系统状态还原：脚本自己读取 %LOCALAPPDATA%\MhyunBox\MalwareBackup\latest.json
 	public static async Task<bool> RunThreatRestoreAsync(Action<string> onLine, CancellationToken cancellationToken = default(CancellationToken))
 	{
 		if (!File.Exists(ScriptPath))
@@ -152,7 +151,8 @@ public static class SilverFoxTool
 		catch (Exception ex2)
 		{
 			Exception ex3 = ex2;
-			onLine("【错误】提权启动失败: " + ex3.Message);
+			Exception ex4 = ex3;
+			onLine("【错误】提权启动失败: " + ex4.Message);
 			return;
 		}
 		await TailLogFileAsync(text, onLine, cancellationToken, "== 挖矿断网防护完成 ==").ConfigureAwait(continueOnCapturedContext: false);
@@ -252,7 +252,6 @@ public static class SilverFoxTool
 		};
 	}
 
-	// 下一代威胁扫描（LOLBins/进程伪装/WMI 订阅/BYOVD 驱动，仅检测不清理；默认静默：隐藏窗口、只回传关键行）
 	public static async Task<bool> RunEvoScanAsync(Action<string> onLine, CancellationToken cancellationToken = default(CancellationToken))
 	{
 		if (!File.Exists(EvoScanScriptPath))
@@ -286,25 +285,31 @@ public static class SilverFoxTool
 			onLine("【错误】提权启动失败: " + ex2.Message);
 			return false;
 		}
-		return await TailLogFileAsync(text, onLine, cancellationToken, "== 下一代威胁扫描完成 ==", altMarker: "== 下一代威胁扫描失败 ==", TimeSpan.FromMinutes(15.0)).ConfigureAwait(continueOnCapturedContext: false);
+		return await TailLogFileAsync(text, onLine, cancellationToken, "== 下一代威胁扫描完成 ==", "== 下一代威胁扫描失败 ==", TimeSpan.FromMinutes(15.0)).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
-	// 应急响应（病毒泛滥/被入侵时一键止血）：stop=断网+强杀+冻结自启动 standard=加全项扫描 deep=加深度与取证 restore=恢复
 	public static async Task RunEmergencyAsync(string mode, Action<string> onLine, CancellationToken cancellationToken = default(CancellationToken))
 	{
 		if (!File.Exists(EmergencyScriptPath))
 		{
 			throw new FileNotFoundException("未找到应急响应脚本: " + EmergencyScriptPath);
 		}
-		string tag = mode switch
+		if (1 == 0)
 		{
-			"stop" => "应急止血",
-			"standard" => "应急响应-标准",
-			"deep" => "应急响应-深度",
-			"restore" => "应急恢复",
-			_ => "应急响应"
+		}
+		string text = mode switch
+		{
+			"stop" => "应急止血", 
+			"standard" => "应急响应-标准", 
+			"deep" => "应急响应-深度", 
+			"restore" => "应急恢复", 
+			_ => "应急响应", 
 		};
-		string text = Path.Combine(Path.GetTempPath(), "MhyunBox_" + tag + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
+		if (1 == 0)
+		{
+		}
+		string tag = text;
+		string text2 = Path.Combine(Path.GetTempPath(), "MhyunBox_" + tag + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
 		if (IsAdministrator())
 		{
 			await RunDirectAsync(BuildEmergencyPowerShell(mode, null), onLine, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
@@ -315,7 +320,7 @@ public static class SilverFoxTool
 			UseShellExecute = true,
 			Verb = "runas",
 			WindowStyle = ProcessWindowStyle.Hidden,
-			Arguments = BuildEmergencyArguments(mode, text)
+			Arguments = BuildEmergencyArguments(mode, text2)
 		};
 		try
 		{
@@ -328,13 +333,13 @@ public static class SilverFoxTool
 		}
 		catch (Exception ex2)
 		{
-			onLine("【错误】提权启动失败: " + ex2.Message);
+			Exception ex3 = ex2;
+			onLine("【错误】提权启动失败: " + ex3.Message);
 			return;
 		}
-		await TailLogFileAsync(text, onLine, cancellationToken, "== 应急响应结束", altMarker: "== 应急响应失败", TimeSpan.FromMinutes(20.0)).ConfigureAwait(continueOnCapturedContext: false);
+		await TailLogFileAsync(text2, onLine, cancellationToken, "== 应急响应结束", "== 应急响应失败", TimeSpan.FromMinutes(20.0)).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
-	// 异常命令监控（命令守卫）：安装/卸载计划任务，或查看状态
 	public static async Task RunCommandGuardAsync(string mode, Action<string> onLine, CancellationToken cancellationToken = default(CancellationToken))
 	{
 		if (!File.Exists(CommandGuardScriptPath))
@@ -365,10 +370,11 @@ public static class SilverFoxTool
 		}
 		catch (Exception ex2)
 		{
-			onLine("【错误】提权启动失败: " + ex2.Message);
+			Exception ex3 = ex2;
+			onLine("【错误】提权启动失败: " + ex3.Message);
 			return;
 		}
-		await TailLogFileAsync(text, onLine, cancellationToken, "== 命令守卫操作完成 ==", altMarker: "== 命令守卫操作失败 ==", TimeSpan.FromMinutes(3.0)).ConfigureAwait(continueOnCapturedContext: false);
+		await TailLogFileAsync(text, onLine, cancellationToken, "== 命令守卫操作完成 ==", "== 命令守卫操作失败 ==", TimeSpan.FromMinutes(3.0)).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
 	private static ProcessStartInfo BuildModePowerShell(string scriptPath, string? mode, bool silent = false)
@@ -432,7 +438,6 @@ public static class SilverFoxTool
 		stringBuilder.Append(EmergencyScriptPath);
 		stringBuilder.Append("\" -Mode ");
 		stringBuilder.Append(mode);
-		// 应急响应默认静默+跳过二次确认（程序内已确认过），全程隐藏窗口
 		stringBuilder.Append(" -Silent -Force");
 		if (!string.IsNullOrEmpty(logFile))
 		{
@@ -512,14 +517,14 @@ public static class SilverFoxTool
 			StartInfo = psi,
 			EnableRaisingEvents = true
 		};
-		proc.OutputDataReceived += delegate(object _, DataReceivedEventArgs e)
+		proc.OutputDataReceived += (object _, DataReceivedEventArgs e) =>
 		{
 			if (e.Data != null)
 			{
 				onLine(e.Data);
 			}
 		};
-		proc.ErrorDataReceived += delegate(object _, DataReceivedEventArgs e)
+		proc.ErrorDataReceived += (object _, DataReceivedEventArgs e) =>
 		{
 			if (!string.IsNullOrWhiteSpace(e.Data))
 			{
@@ -580,21 +585,15 @@ public static class SilverFoxTool
 						{
 							break;
 						}
-						goto IL_0220;
 					}
-					goto IL_0220;
 				}
 				catch (IOException)
 				{
-					goto IL_0220;
 				}
 				catch (UnauthorizedAccessException)
 				{
-					goto IL_0220;
 				}
 			}
-			goto IL_0220;
-			IL_0220:
 			if (!File.Exists(logPath) && DateTime.Now - startTime > TimeSpan.FromSeconds(15.0))
 			{
 				onLine("【异常】清理进程未能产生日志，可能未获得管理员权限或脚本被拦截。");

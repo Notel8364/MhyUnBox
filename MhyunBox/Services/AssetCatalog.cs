@@ -1,10 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
-using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace MhyunBox.Services;
 
@@ -14,15 +10,10 @@ public static class AssetCatalog
 
 	private static string? FindNeteaseGameDir()
 	{
-		// 网易客户端 game 目录：常见 MCLDownload 安装位置逐盘探测
-		string[] candidates = new string[3]
-		{
-			"E:\\MCLDownload\\cache\\game",
-			"C:\\MCLDownload\\cache\\game",
-			"D:\\MCLDownload\\cache\\game"
-		};
+		string[] candidates = new string[3] { "E:\\MCLDownload\\cache\\game", "C:\\MCLDownload\\cache\\game", "D:\\MCLDownload\\cache\\game" };
 		string[] array = candidates;
-		foreach (string text3 in array)
+		string[] array2 = array;
+		foreach (string text3 in array2)
 		{
 			if (Directory.Exists(text3))
 			{
@@ -42,7 +33,8 @@ public static class AssetCatalog
 		{
 			string[] fileSystemEntries = Directory.GetFileSystemEntries(root);
 			string[] array = fileSystemEntries;
-			foreach (string text in array)
+			string[] array2 = array;
+			foreach (string text in array2)
 			{
 				string fileName = Path.GetFileName(text);
 				if (string.IsNullOrWhiteSpace(fileName) || fileName == "__MACOSX" || map.ContainsKey(fileName))

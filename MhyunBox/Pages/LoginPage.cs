@@ -14,19 +14,21 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using WinRT;
+using WinRT.MhyunBoxVtableClasses;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI;
 
 namespace MhyunBox.Pages;
 
+[WinRTRuntimeClassName("Microsoft.UI.Xaml.IUIElementOverrides")]
 public sealed partial class LoginPage : Page
 {
 	private static readonly Regex PhoneRegex = new Regex("^1[3-9]\\d{9}$", RegexOptions.Compiled);
 
 	private readonly Microsoft.UI.Dispatching.DispatcherQueue _queue;
 
-	/// <summary>「验证并绑定」按钮右侧的就地状态文字（黑底主题下 Toast 会被页面埋掉）。</summary>
 	private const string VerifyHintDefault = "Enter 可下一行与确认";
 
 	private TextBlock? _verifyStatusText;
@@ -81,19 +83,9 @@ public sealed partial class LoginPage : Page
 
 	private Button VerifyButton;
 
-	/// <summary>「修复登录环境」按钮与就地状态（重置设备指纹、清理旧会话，对应 code=32 环境异常）。</summary>
 	private Button LoginEnvRepairButton;
 
 	private TextBlock? _envRepairStatusText;
-
-	/// <summary>第二种脱维护保活：登录节点自选 + 两个保活按钮（对齐沙盒的节点隔离/设备隔离）。</summary>
-	private ComboBox LoginCoreNodeCombo;
-
-	private Button SwitchNodeKeepAliveButton;
-
-	private Button ResetFingerprintKeepAliveButton;
-
-	private TextBlock? _keepAliveStatusText;
 
 	private ProgressRing BusyRing;
 
@@ -111,12 +103,12 @@ public sealed partial class LoginPage : Page
 
 	public LoginPage()
 	{
-		_queue = base.DispatcherQueue;
-		base.Content = BuildUi();
-		base.SizeChanged += Page_SizeChanged;
+		_queue = DispatcherQueue;
+		Content = BuildUi();
+		SizeChanged += Page_SizeChanged;
 		ChannelSelect.SelectedIndex = 0;
-		base.Unloaded += OnUnloaded;
-		base.Loaded += OnLoaded;
+		Unloaded += OnUnloaded;
+		Loaded += OnLoaded;
 	}
 
 	private void OnLoaded(object sender, RoutedEventArgs e)
@@ -124,11 +116,10 @@ public sealed partial class LoginPage : Page
 		AccountStore.Changed += OnStoreChanged;
 		ElsewhereLoginNotice.Changed += OnElsewhereChanged;
 		ActivationService.StateChanged += OnActivationChanged;
-		base.KeyDown += OnPageKeyDown;
+		KeyDown += OnPageKeyDown;
 		RefreshAccountList();
 		UpdateActivationGate();
-		LoadSelectedCoreNode();
-		RelayoutLogin(base.ActualWidth);
+		RelayoutLogin(ActualWidth);
 	}
 
 	private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -136,12 +127,12 @@ public sealed partial class LoginPage : Page
 		AccountStore.Changed -= OnStoreChanged;
 		ElsewhereLoginNotice.Changed -= OnElsewhereChanged;
 		ActivationService.StateChanged -= OnActivationChanged;
-		base.KeyDown -= OnPageKeyDown;
+		KeyDown -= OnPageKeyDown;
 	}
 
 	private void OnElsewhereChanged()
 	{
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			RefreshAccountList();
 			ShowInfo("检测到账号疑似在别处登录，已在账号列表中标记提醒（仅提醒，不影响使用；重新登录成功后自动清除）。", ok: false, "别处登录提醒");
@@ -155,26 +146,20 @@ public sealed partial class LoginPage : Page
 
 	private void RelayoutLogin(double width)
 	{
-		if (width <= 0.0)
+		if (!(width <= 0.0))
 		{
-			return;
+			bool flag = width >= 1200.0;
+			LoginRoot.HorizontalAlignment = (flag ? HorizontalAlignment.Center : HorizontalAlignment.Left);
+			LoginRoot.MaxWidth = (flag ? 1000.0 : 680.0);
+			LoginRoot.Width = Math.Max(320.0, Math.Min(width, LoginRoot.MaxWidth));
 		}
-		bool flag = width >= 1200.0;
-		LoginRoot.HorizontalAlignment = (flag ? HorizontalAlignment.Center : HorizontalAlignment.Left);
-		LoginRoot.MaxWidth = (flag ? 1000.0 : 680.0);
-		// 关键修复：ScrollViewer 会按「无限宽度」测量内容，超长一行文本（原自动登录说明）
-		// 会把整张卡片撑出视口右侧（HorizontalScrollBarVisibility=Disabled 只禁滚动，不约束宽度）。
-		// 这里把内容宽度显式钉在视口宽度内，任何长文本都会按 TextWrapping 正常换行，不再拉宽布局。
-		LoginRoot.Width = Math.Max(320.0, Math.Min(width, LoginRoot.MaxWidth));
 	}
 
 	private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)
 	{
-		object focusedElement = FocusManager.GetFocusedElement(base.XamlRoot);
-		// 用 ReferenceEquals 明确表达「判断焦点是不是在这两个控件上」，
-		// 直接 == 会被编译器当成可疑的引用比较（CS0252）
-		bool flag = ReferenceEquals(focusedElement, AccountBox);
-		bool flag2 = ReferenceEquals(focusedElement, PasswordBox);
+		object focusedElement = FocusManager.GetFocusedElement(XamlRoot);
+		bool flag = focusedElement == AccountBox;
+		bool flag2 = focusedElement == PasswordBox;
 		if (e.Key == VirtualKey.Enter && VerifyButton.IsEnabled && (flag | flag2) && !AccountBox.AcceptsReturn)
 		{
 			e.Handled = true;
@@ -209,38 +194,35 @@ public sealed partial class LoginPage : Page
 
 	private void ShowInfo(string message, bool ok, string? title = null)
 	{
-		_ = title;
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
-			// 黑底主题的 ContentCard 是不透明纯黑，顶层 Toast 仍会被页面内容埋掉。
-			// 状态直接写在「验证并绑定」按钮右侧，任何主题下都看得见。
 			if (_verifyStatusText == null)
 			{
 				MainWindow.Instance?.ShowToast(message, ok);
-				return;
 			}
-			_verifyStatusText.Text = message;
-			_verifyStatusText.Opacity = 1.0;
-			_verifyStatusText.Foreground = new SolidColorBrush(ok
-				? Windows.UI.Color.FromArgb(255, 60, 179, 113)
-				: Windows.UI.Color.FromArgb(255, 255, 99, 71));
-			if ((object)_verifyStatusTimer == null)
+			else
 			{
-				_verifyStatusTimer = _queue.CreateTimer();
-				_verifyStatusTimer.Interval = TimeSpan.FromSeconds(6.0);
-				_verifyStatusTimer.Tick += delegate
+				_verifyStatusText.Text = message;
+				_verifyStatusText.Opacity = 1.0;
+				_verifyStatusText.Foreground = new SolidColorBrush(ok ? Color.FromArgb(byte.MaxValue, 60, 179, 113) : Color.FromArgb(byte.MaxValue, byte.MaxValue, 99, 71));
+				if ((object)_verifyStatusTimer == null)
 				{
-					_verifyStatusTimer?.Stop();
-					if (_verifyStatusText != null)
+					_verifyStatusTimer = _queue.CreateTimer();
+					_verifyStatusTimer.Interval = TimeSpan.FromSeconds(6.0);
+					_verifyStatusTimer.Tick += delegate
 					{
-						_verifyStatusText.Text = VerifyHintDefault;
-						_verifyStatusText.ClearValue(TextBlock.ForegroundProperty);
-						_verifyStatusText.Opacity = 0.7;
-					}
-				};
+						_verifyStatusTimer?.Stop();
+						if (_verifyStatusText != null)
+						{
+							_verifyStatusText.Text = "Enter 可下一行与确认";
+							_verifyStatusText.ClearValue(TextBlock.ForegroundProperty);
+							_verifyStatusText.Opacity = 0.7;
+						}
+					};
+				}
+				_verifyStatusTimer.Stop();
+				_verifyStatusTimer.Start();
 			}
-			_verifyStatusTimer.Stop();
-			_verifyStatusTimer.Start();
 		});
 	}
 
@@ -252,8 +234,6 @@ public sealed partial class LoginPage : Page
 		BusyRing.Visibility = ((!busy) ? Visibility.Collapsed : Visibility.Visible);
 	}
 
-	// 主题笔刷统一走 ThemeHelper：App.xaml 未定义 ThemeDictionaries，
-	// 代码查找只能拿到应用级（启动时）主题的浅色画笔，深色主题下必须按当前主题解析
 	private static Brush? ThemeBrush(string key)
 	{
 		return ThemeHelper.Resolve(key);
@@ -537,7 +517,7 @@ public sealed partial class LoginPage : Page
 		stackPanel5.Children.Add(BusyRing);
 		_verifyStatusText = new TextBlock
 		{
-			Text = VerifyHintDefault,
+			Text = "Enter 可下一行与确认",
 			VerticalAlignment = VerticalAlignment.Center,
 			FontSize = 12.0,
 			Opacity = 0.7,
@@ -546,9 +526,6 @@ public sealed partial class LoginPage : Page
 		};
 		stackPanel5.Children.Add(_verifyStatusText);
 		stackPanel.Children.Add(stackPanel5);
-		// 修复登录环境（2026-11-24）：机理参考 404Launcher 逆向报告——网易按设备指纹/网络出口判定
-		// 「登录环境异常 code=32」。此处备份并重置本机设备指纹、清理绑定旧指纹的会话材料，
-		// 等价于 404 删除 .nel_state\device.json 后重启重新注册；账密与角色保留，只需重新登录。
 		LoginEnvRepairButton = new Button
 		{
 			Content = "修复登录环境",
@@ -572,117 +549,8 @@ public sealed partial class LoginPage : Page
 		repairRow.Children.Add(LoginEnvRepairButton);
 		repairRow.Children.Add(_envRepairStatusText);
 		stackPanel.Children.Add(repairRow);
-		stackPanel.Children.Add(BuildKeepAliveCard());
 		border.Child = stackPanel;
 		return border;
-	}
-
-	/// <summary>
-	/// 第二种脱维护保活（2026-12-07）：调研证实沙盒能进服的净效果是「设备身份 + 会话缓存
-	/// 被隔离重置」而非换出口 IP。这里给两条独立路径：换登录节点保活 / 重置设备指纹保活，
-	/// 并支持在下拉里自选各网易登录网关节点，绕开按环境拒绝的接入点（code=32 假维护）。
-	/// </summary>
-	private Border BuildKeepAliveCard()
-	{
-		Border border = Card(12.0, 16.0, 12.0);
-		StackPanel root = new StackPanel { Spacing = 10.0 };
-		root.Children.Add(new TextBlock
-		{
-			Text = "脱维护保活（第二种方式）",
-			FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-		});
-		root.Children.Add(new TextBlock
-		{
-			Text = "登录报「地区维护 / code=32」且换网络无效时，说明是当前登录节点或设备指纹被按环境拒绝。"
-				+ "沙盒包住官方启动器能进服，本质是重建了设备身份与会话缓存、并换了接入节点。下面两条路径可分别尝试。",
-			FontSize = 12.0,
-			Opacity = 0.7,
-			TextWrapping = TextWrapping.Wrap,
-			MaxWidth = 460.0
-		});
-
-		// 节点自选下拉
-		LoginCoreNodeCombo = new ComboBox
-		{
-			Header = "登录节点（切节点保活前先选这里）",
-			MinWidth = 300.0
-		};
-		ThemeHelper.SolidComboPopup(LoginCoreNodeCombo);
-		foreach (KeyValuePair<string, string> choice in NeteaseLogin.CoreNodeChoices)
-		{
-			LoginCoreNodeCombo.Items.Add(ChannelItem(choice.Key, choice.Value));
-		}
-		LoginCoreNodeCombo.SelectionChanged += LoginCoreNodeCombo_SelectionChanged;
-		root.Children.Add(LoginCoreNodeCombo);
-
-		// 两个保活按钮
-		SwitchNodeKeepAliveButton = new Button
-		{
-			Content = "① 换节点保活",
-			MinWidth = 132.0,
-			Margin = new Thickness(0.0, 2.0, 0.0, 2.0)
-		};
-		SwitchNodeKeepAliveButton.Click += SwitchNodeKeepAlive_Click;
-		ResetFingerprintKeepAliveButton = new Button
-		{
-			Content = "② 重置指纹保活",
-			MinWidth = 132.0,
-			Margin = new Thickness(0.0, 2.0, 0.0, 2.0)
-		};
-		ResetFingerprintKeepAliveButton.Click += ResetFingerprintKeepAlive_Click;
-		_keepAliveStatusText = new TextBlock
-		{
-			Text = "①保留设备指纹、只换节点并清会话；②重置设备指纹、保留当前节点。均需重新登录一次。",
-			VerticalAlignment = VerticalAlignment.Center,
-			FontSize = 12.0,
-			Opacity = 0.7,
-			TextWrapping = TextWrapping.Wrap,
-			MaxWidth = 460.0
-		};
-		StackPanel buttons = new StackPanel
-		{
-			Orientation = Orientation.Horizontal,
-			Spacing = 10.0
-		};
-		buttons.Children.Add(SwitchNodeKeepAliveButton);
-		buttons.Children.Add(ResetFingerprintKeepAliveButton);
-		buttons.Children.Add(_keepAliveStatusText);
-		root.Children.Add(buttons);
-		border.Child = root;
-		return border;
-	}
-
-	private void LoginCoreNodeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-	{
-		if (_loadingNodes)
-		{
-			return;
-		}
-		string node = (LoginCoreNodeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-		AppSettings settings = SettingsManager.Instance;
-		settings.LoginCoreNode = node ?? "";
-		SettingsManager.Save(settings);
-		// 立即清缓存，让下次登录用新节点；无需重启程序。
-		NeteaseLogin.ResetCoreEndpoints();
-		LogHelper.Log("[保活] 登录节点已切换为：" + (string.IsNullOrWhiteSpace(node) ? "自动" : node));
-	}
-
-	private bool _loadingNodes;
-
-	private void LoadSelectedCoreNode()
-	{
-		_loadingNodes = true;
-		try
-		{
-			string node = SettingsManager.Instance.LoginCoreNode ?? "";
-			ComboBoxItem? match = LoginCoreNodeCombo.Items.OfType<ComboBoxItem>()
-				.FirstOrDefault((ComboBoxItem it) => string.Equals(it.Tag as string, node, StringComparison.OrdinalIgnoreCase));
-			LoginCoreNodeCombo.SelectedItem = match ?? LoginCoreNodeCombo.Items[0];
-		}
-		finally
-		{
-			_loadingNodes = false;
-		}
 	}
 
 	private Border BuildSessionCard()
@@ -762,10 +630,6 @@ public sealed partial class LoginPage : Page
 		Grid.SetColumnSpan(AutoLoginHint, 2);
 		grid.Children.Add(AutoLoginHint);
 		stackPanel.Children.Add(grid);
-		// 兼容网易发烧启动器（2026-11-20 新增，仅此页显示）：
-		// 开 = MhyunBox 让出会话优先级，切断所有自动建立新会话的链路（账密保活/自动重登/code=22 自动恢复/
-		// 自动角色刷新/认证启动重建会话），只复用已保存会话（uni_sauth 校验），不顶掉官方启动器的同账号会话；
-		// 关（默认）= 脱盒自主模式：自动链路全开，被顶立即自动重登抢回（优先级高于网易我的世界启动器）。
 		ToggleSwitch compatSwitch = new ToggleSwitch
 		{
 			OnContent = "兼容网易",
@@ -773,10 +637,7 @@ public sealed partial class LoginPage : Page
 			IsOn = SettingsManager.Instance.CompatNeteaseLauncher,
 			Margin = new Thickness(0.0, 2.0, 0.0, 0.0)
 		};
-		ToolTipService.SetToolTip(compatSwitch,
-			"开启后 MhyunBox 不再自动重登/保活/重建会话（这些操作会顶掉官方启动器的同账号会话），"
-			+ "只复用已保存的会话；需要换会话时请手动重新登录。"
-			+ "关闭则回到脱盒自主模式：会话被顶时自动重登抢回，优先级高于官方启动器。");
+		ToolTipService.SetToolTip(compatSwitch, "开启后 MhyunBox 不再自动重登/保活/重建会话（这些操作会顶掉官方启动器的同账号会话），只复用已保存的会话；需要换会话时请手动重新登录。关闭则回到脱盒自主模式：会话被顶时自动重登抢回，优先级高于官方启动器。");
 		compatSwitch.Toggled += delegate
 		{
 			try
@@ -784,22 +645,18 @@ public sealed partial class LoginPage : Page
 				AppSettings instance = SettingsManager.Instance;
 				instance.CompatNeteaseLauncher = compatSwitch.IsOn;
 				SettingsManager.Save(instance);
-				// 重新开启兼容模式时重置 code=10 一次性自动重登标记，给新一轮会话一次兜底机会
 				if (compatSwitch.IsOn)
 				{
 					NeteaseAuthBridge.ResetCompatCode10Relog();
 				}
 				LogHelper.Log("[账号绑定] 兼容网易发烧启动器 => " + (compatSwitch.IsOn ? "开（让出会话优先级，不自动重建会话）" : "关（脱盒自主模式，被顶自动抢回）"));
-				MainWindow.Instance?.ShowToast(compatSwitch.IsOn
-					? "已开启兼容模式：MhyunBox 不再自动重建会话，官方启动器不会被顶"
-					: "已关闭兼容模式：脱盒自主模式，会话被顶时自动重登抢回", ok: true);
+				MainWindow.Instance?.ShowToast(compatSwitch.IsOn ? "已开启兼容模式：MhyunBox 不再自动重建会话，官方启动器不会被顶" : "已关闭兼容模式：脱盒自主模式，会话被顶时自动重登抢回", true);
 			}
-			catch (Exception exCompat)
+			catch (Exception ex2)
 			{
-				LogHelper.LogError(exCompat, "[账号绑定] 切换兼容模式失败");
+				LogHelper.LogError(ex2, "[账号绑定] 切换兼容模式失败");
 			}
 		};
-		// 两个开关打横放（2026-11-20）：左 = 兼容网易开关，右 = 代理流模式开关，同一行并排。
 		StackPanel switchRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -807,19 +664,15 @@ public sealed partial class LoginPage : Page
 			Margin = new Thickness(0.0, 2.0, 0.0, 0.0)
 		};
 		switchRow.Children.Add(compatSwitch);
-		// 代理流模式开关（2026-11-20 从「客户端配置与启动」卡移回账号绑定页，与兼容开关同款右侧状态提示，不带标题）：
-		// 关 = 正常代理登录（单目标直连），开 = 防DDOS模式；与设置页 / 首页 / 快速启动共用同一份设置。
 		try
 		{
 			switchRow.Children.Add(SettingsPage.CreateProxyModeSelector(withHeader: false));
 		}
-		catch (Exception exMode)
+		catch (Exception ex)
 		{
-			LogHelper.DebugError(exMode, "[账号绑定] 代理流模式开关构建失败");
+			LogHelper.DebugError(ex, "[账号绑定] 代理流模式开关构建失败");
 		}
 		stackPanel.Children.Add(switchRow);
-		// 自动登录的保活机制已内置（账密每 6 小时重登一次），不再提供单独开关与长说明文案。
-		// 风控提醒横幅与冷静期已移除（2026-11-11）：登录环境异常问题不复存在，程序不设自设门槛。
 		SessionListPanel = new StackPanel
 		{
 			Spacing = 8.0
@@ -893,7 +746,6 @@ public sealed partial class LoginPage : Page
 		bool flag = selectedChannel == "4399";
 		if (IsPhone(AccountBox.Text))
 		{
-			// 用户定版（2026-11-01）：手机号只走短信验证码登录（密码登录仅用于邮箱/用户名）
 			AccountLabel.Text = (flag ? "4399 手机号" : "网易手机号");
 			AccountBox.PlaceholderText = "11 位手机号";
 			SendCodeButton.Visibility = Visibility.Visible;
@@ -972,30 +824,37 @@ public sealed partial class LoginPage : Page
 		SendCodeButton.IsEnabled = false;
 		StatusBar.IsOpen = false;
 		string channel = SelectedChannel;
-		string? verifyUrl = null;
-		NeteaseLogin.SmsUpVerifyInfo? smsUp = null;
-		string? directTicket = null;
+		string verifyUrl = null;
+		NeteaseLogin.SmsUpVerifyInfo smsUp = null;
+		string directTicket = null;
 		try
 		{
-			string message;
 			bool flag;
+			string message;
 			if (channel == "4399")
 			{
-				var (ok4, msg4) = await Task.Run(async delegate
+				(bool Ok, string Message) tuple = await Task.Run(async () =>
 				{
 					using Login4399Service svc = new Login4399Service();
-					return await svc.SendSmsCodeAsync(phone);
+					return ((bool Ok, string Message))(await svc.SendSmsCodeAsync(phone));
 				});
+				bool ok4 = tuple.Ok;
+				string msg4 = tuple.Message;
 				flag = ok4;
 				message = msg4;
 			}
 			else
 			{
-				var (okN, msgN, urlN, smsUpN, ticketN) = await Task.Run(async delegate
+				(bool Ok, string Message, string VerifyUrl, NeteaseLogin.SmsUpVerifyInfo SmsUp, string DirectTicket) tuple2 = await Task.Run(async () =>
 				{
 					using NeteaseLogin login = new NeteaseLogin();
-					return await login.SendSmsCodeAsync(phone);
+					return ((bool Ok, string Message, string VerifyUrl, NeteaseLogin.SmsUpVerifyInfo SmsUp, string DirectTicket))(await login.SendSmsCodeAsync(phone));
 				});
+				bool okN = tuple2.Ok;
+				string msgN = tuple2.Message;
+				string urlN = tuple2.VerifyUrl;
+				NeteaseLogin.SmsUpVerifyInfo smsUpN = tuple2.SmsUp;
+				string ticketN = tuple2.DirectTicket;
 				flag = okN;
 				message = msgN;
 				verifyUrl = urlN;
@@ -1007,19 +866,16 @@ public sealed partial class LoginPage : Page
 				_smsCodeSent = true;
 			}
 			ShowInfo(message, flag, flag ? "验证码已发送" : null);
-			// 上行验证通过：get_sms 直接返回 ticket → 自动完成登录绑定（免验证码）
 			if (flag && !string.IsNullOrWhiteSpace(directTicket))
 			{
-				_ = CompleteMobileTicketLoginAsync(phone, directTicket);
+				CompleteMobileTicketLoginAsync(phone, directTicket);
 				UpdateChannelMarkers();
 				return;
 			}
-			// 短信上行验证（code=1373）：展示指引（向指定号码发送内容）+ 完成后自动重试
 			if (!flag && smsUp != null)
 			{
 				ShowSmsUpDialog(phone, channel, smsUp);
 			}
-			// 验证码发送达到上限 / 触发风控：引导完成网易安全验证（页面可能要求向指定手机号发送短信），完成后自动重试
 			else if (!flag && !string.IsNullOrEmpty(message) && (message.Contains("上限") || message.Contains("频繁") || message.Contains("稍后再试") || message.Contains("too many") || message.Contains("Too Many") || message.Contains("frequency") || verifyUrl != null))
 			{
 				ShowRiskVerifyDialog(phone, channel, verifyUrl);
@@ -1080,9 +936,10 @@ public sealed partial class LoginPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
+			Exception ex3 = ex2;
 			CookieConvertHint.Text = "";
-			LogHelper.LogError(ex2, "账密转 Cookie 异常");
-			ShowInfo("转换异常：" + ex2.Message, ok: false, "转换失败");
+			LogHelper.LogError(ex3, "账密转 Cookie 异常");
+			ShowInfo("转换异常：" + ex3.Message, ok: false, "转换失败");
 		}
 		finally
 		{
@@ -1110,7 +967,6 @@ public sealed partial class LoginPage : Page
 		string account = AccountBox.Text.Trim();
 		string password = PasswordBox.Password;
 		bool flag = selectedChannel == "cookie";
-		// 用户定版（2026-11-01）：手机号只走短信验证码登录——未发送验证码时不接受密码提交
 		if (!flag && IsPhone(account) && !_smsCodeSent)
 		{
 			ShowInfo("手机号登录请点「发送验证码」后输入短信验证码；密码登录请使用邮箱账号" + ((selectedChannel == "4399") ? "或 4399 用户名" : ""), ok: false);
@@ -1133,8 +989,6 @@ public sealed partial class LoginPage : Page
 			return;
 		}
 		SetBusy(busy: true);
-		// 手动登录优先：挂起该账号的自动重登（否则旧 Cookie 的自动链路会与新账密登录并发，
-		// 网易侧表现为「登录环境异常 code=32」，用户看到的就是新账密也登不上）。
 		AccountAutoLoginService.BeginManualLogin(selectedChannel, account);
 		StatusBar.IsOpen = false;
 		try
@@ -1163,7 +1017,6 @@ public sealed partial class LoginPage : Page
 				}
 				else
 				{
-					// 网易密码登录只可能是邮箱（手机号已在入口处拦截，只走验证码）
 					string merged = MergeEmailDomain(account);
 					NeteaseLogin login = new NeteaseLogin();
 					try
@@ -1203,23 +1056,24 @@ public sealed partial class LoginPage : Page
 			else
 			{
 				storeChannel = (smsLogin ? "4399-mobile" : "4399");
-				neteaseLoginResult = await Task.Run(async delegate
+				neteaseLoginResult = await Task.Run(async () =>
 				{
 					string cookie;
 					using (Login4399Service svc = new Login4399Service())
 					{
-						Login4399Result login4399Result = (smsLogin ? (await svc.LoginWithSmsCodeAsync(account, password)) : (await svc.LoginAsync(account, password)));
+						Login4399Result login4399Result = ((!smsLogin) ? (await svc.LoginAsync(account, password)) : (await svc.LoginWithSmsCodeAsync(account, password)));
 						Login4399Result login4399Result2 = login4399Result;
 						Login4399Result login4399Result3 = login4399Result2;
-						if (!login4399Result3.Success)
+						Login4399Result login4399Result4 = login4399Result3;
+						if (!login4399Result4.Success)
 						{
 							return new NeteaseLoginResult
 							{
 								Success = false,
-								Message = login4399Result3.Message
+								Message = login4399Result4.Message
 							};
 						}
-						cookie = login4399Result3.CookieJson;
+						cookie = login4399Result4.CookieJson;
 					}
 					using NeteaseLogin netease = new NeteaseLogin();
 					NeteaseLoginResult neteaseLoginResult2 = await netease.LoginWithCookieAsync(cookie, "4399pc");
@@ -1237,13 +1091,10 @@ public sealed partial class LoginPage : Page
 					neteaseLoginResult.CookieJson = Current?.CookieJson ?? "";
 				}
 				string item = AccountStore.BindVerified(storeChannel, account, neteaseLoginResult).Message;
-				// 手动登录成功：解除该账号的自动登录暂停（手动不受限，成功即说明会话已恢复）
 				AccountAutoLoginService.ClearAutoLoginSuspension(storeChannel, account);
-				// 账密登录（4399 账密 / 网易账密直登，均非短信验证码）：明文保存账密，供自动重登持续换新会话（每 30 分钟账密重拉 + 失效兜底）
 				if ((storeChannel == "4399" || storeChannel == "netease") && !smsLogin && !string.IsNullOrWhiteSpace(password))
 				{
-					// 网易账密登录实际用的是补全域名后的账号，保存完整登录账号以便自动重登时直接使用
-					string credUser = (storeChannel != "netease" || IsPhone(account)) ? account : MergeEmailDomain(account);
+					string credUser = ((storeChannel != "netease" || IsPhone(account)) ? account : MergeEmailDomain(account));
 					AccountStore.LocalAccount saved = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, storeChannel, StringComparison.Ordinal) && string.Equals(a.Account, account, StringComparison.OrdinalIgnoreCase));
 					if (saved != null && (saved.LoginUserPlain != credUser || saved.LoginPassPlain != password))
 					{
@@ -1257,14 +1108,13 @@ public sealed partial class LoginPage : Page
 				PasswordBox.Password = "";
 				AccountBox.Text = "";
 				ElsewhereLoginNotice.Clear(storeChannel, account);
-				_ = ProbeElsewhereLoginAsync(storeChannel, account, neteaseLoginResult.EntityId, neteaseLoginResult.Token);
+				ProbeElsewhereLoginAsync(storeChannel, account, neteaseLoginResult.EntityId, neteaseLoginResult.Token);
 				await CaptureRolesAsync(account, neteaseLoginResult, storeChannel);
 				AccountBox.Focus(FocusState.Programmatic);
 			}
 			else
 			{
 				string failMessage = neteaseLoginResult.Message;
-				// 命中 code=32 / login abnormally：给出去向明确的本地侧修复入口，避免用户反复试账密
 				if (AccountAutoLoginService.IsLoginEnvironmentBlockText(failMessage))
 				{
 					failMessage += "\n\n可点下方「修复登录环境」：备份并重置本机设备指纹、清理旧会话后重新登录。若修复后仍报该错误，属于网络出口风控，请关闭加速器/VPN 或更换网络再试。";
@@ -1272,7 +1122,6 @@ public sealed partial class LoginPage : Page
 				ShowInfo(failMessage, ok: false);
 				if (!string.IsNullOrWhiteSpace(neteaseLoginResult.VerifyUrl))
 				{
-					// 网易要求安全验证（code=1351）：自动打开验证页，并给出「完成验证后一键自动重登」入口
 					OpenVerifyUrl(neteaseLoginResult.VerifyUrl);
 					ShowRiskVerifyDialog(account, selectedChannel, neteaseLoginResult.VerifyUrl);
 				}
@@ -1317,7 +1166,8 @@ public sealed partial class LoginPage : Page
 	{
 		if (!string.IsNullOrWhiteSpace(result.EntityId) && !string.IsNullOrWhiteSpace(result.Token))
 		{
-			var (flag, dictionary, text) = await NeteaseRoleService.CaptureRolesAsync(serverNames: ServerPresets.All.Select((ServerPreset p) => p.Name).ToList(), userId: result.EntityId, userToken: result.Token);
+			IEnumerable<string> serverNames = ServerPresets.All.Select((ServerPreset p) => p.Name).ToList();
+			var (flag, dictionary, text) = await NeteaseRoleService.CaptureRolesAsync(result.EntityId, result.Token, serverNames);
 			if (flag)
 			{
 				AccountStore.UpdateRoles(channel, account, dictionary);
@@ -1327,16 +1177,14 @@ public sealed partial class LoginPage : Page
 		}
 	}
 
-	/// <summary>登录后顺手探测一次商城接口：若提示疑似别处登录则标记提醒（仅提醒，不影响使用）。</summary>
 	private static async Task ProbeElsewhereLoginAsync(string channel, string account, string entityId, string token)
 	{
 		try
 		{
-			if (string.IsNullOrWhiteSpace(entityId) || string.IsNullOrWhiteSpace(token))
+			if (!string.IsNullOrWhiteSpace(entityId) && !string.IsNullOrWhiteSpace(token))
 			{
-				return;
+				await NeteaseShopService.GetCurrencyAsync(entityId, token);
 			}
-			await NeteaseShopService.GetCurrencyAsync(entityId, token);
 		}
 		catch (Exception ex) when (ElsewhereLoginNotice.IsElsewhereMessage(ex.Message))
 		{
@@ -1350,7 +1198,15 @@ public sealed partial class LoginPage : Page
 	private void Register_Click(object sender, RoutedEventArgs e)
 	{
 		string selectedChannel = SelectedChannel;
-		string text = ((!(selectedChannel == "netease")) ? ((!(selectedChannel == "4399")) ? "" : "https://pt.4399.com/reg/") : "https://zc.reg.163.com/regInitialized?onlyNetease=1&fromH5=1&tp=4#/");
+		string text;
+		if (selectedChannel == "netease")
+		{
+			text = "https://zc.reg.163.com/regInitialized?onlyNetease=1&fromH5=1&tp=4#/";
+		}
+		else
+		{
+			text = ((!(selectedChannel == "4399")) ? "" : "https://pt.4399.com/reg/");
+		}
 		string text2 = text;
 		if (string.IsNullOrEmpty(text2))
 		{
@@ -1393,6 +1249,7 @@ public sealed partial class LoginPage : Page
 	private static string AccountUidLabel(AccountStore.LocalAccount acc)
 	{
 		string channel = acc.Channel;
+		bool flag = false;
 		if (1 == 0)
 		{
 		}
@@ -1407,16 +1264,18 @@ public sealed partial class LoginPage : Page
 		if (1 == 0)
 		{
 		}
-		string text2 = text + (acc.Account ?? "(空账号)");
+		string text2 = text;
+		bool flag2 = false;
+		string text3 = text2 + (acc.Account ?? "(空账号)");
 		if (!string.IsNullOrWhiteSpace(acc.Nickname) && !string.Equals(acc.Nickname, acc.Account, StringComparison.Ordinal))
 		{
-			text2 = text2 + "（" + acc.Nickname + "）";
+			text3 = text3 + "（" + acc.Nickname + "）";
 		}
 		if (!string.IsNullOrWhiteSpace(acc.EntityId))
 		{
-			text2 = text2 + "  uid:" + acc.EntityId;
+			text3 = text3 + "  uid:" + acc.EntityId;
 		}
-		return text2;
+		return text3;
 	}
 
 	private void RefreshAccountList()
@@ -1442,39 +1301,24 @@ public sealed partial class LoginPage : Page
 		bool flag = list.Any((AccountStore.LocalAccount a) => a.AutoLogin);
 		AutoLoginAllButton.Visibility = Visibility.Visible;
 		AutoLoginAllButton.Content = (flag ? "关闭自动登录" : "自动登录");
-		// 用户定版：账号会话区不再显示保活说明长文案（自动登录状态由按钮本身表达）。
 		AutoLoginHint.Text = "";
-		// 平铺展示全部账号（用户定版：不再按渠道插分组头，账号列表直接排列）
 		foreach (AccountStore.LocalAccount item in list)
 		{
 			SessionListPanel.Children.Add(BuildAccountRow(item));
 		}
 	}
 
-	/// <summary>
-	/// 验证码达上限 / 网易风控时的安全验证引导（逆向参考 404Launcher 的 verify_url 模式）：
-	/// 1. 打开网易安全验证页面（响应里的 verify_url 优先；页面可能要求向指定手机号发送短信验证，用手机发一条即可）；
-	/// 2. 用户完成验证后点「我已完成验证」：
-	///    - 邮箱/用户名 + 密码账号：自动重新执行登录，直接拿正常有效 token 完成绑定；
-	///    - 手机号账号：自动重新发送验证码（完成验证后上限/风控通常已解除）。
-	/// </summary>
 	private async void ShowRiskVerifyDialog(string account, string channel, string? verifyUrl)
 	{
 		try
 		{
-			bool hasPassword = !IsPhone(account) && !string.IsNullOrEmpty(PasswordBox.Password);
-			string finishText = hasPassword ? "我已完成验证，立即重新登录" : "我已完成验证，重新发送验证码";
+			string finishText = ((!IsPhone(account) && !string.IsNullOrEmpty(PasswordBox.Password)) ? "我已完成验证，立即重新登录" : "我已完成验证，重新发送验证码");
 			ContentDialog contentDialog = new ContentDialog
 			{
 				Title = "需要完成网易安全验证",
 				Content = new TextBlock
 				{
-					Text = (IsPhone(account)
-						? "该手机号今日免费验证码发送数量已达上限（或触发了风控），需要先完成一次网易安全验证：\n\n"
-						: "网易检测到本次登录存在风险，需要先完成一次账号安全验证：\n\n")
-						+ "1. 点「打开网易安全验证页面」，在页面完成验证（可能要求向指定手机号发送验证短信，请按页面提示用手机发送）\n"
-						+ "2. 完成后回到这里点「" + finishText + "」，程序会自动继续登录\n\n"
-						+ "完成验证后本机网络环境的风险等级会降低，登录/验证码通常即可恢复正常。",
+					Text = (IsPhone(account) ? "该手机号今日免费验证码发送数量已达上限（或触发了风控），需要先完成一次网易安全验证：\n\n" : "网易检测到本次登录存在风险，需要先完成一次账号安全验证：\n\n") + "1. 点「打开网易安全验证页面」，在页面完成验证（可能要求向指定手机号发送验证短信，请按页面提示用手机发送）\n2. 完成后回到这里点「" + finishText + "」，程序会自动继续登录\n\n完成验证后本机网络环境的风险等级会降低，登录/验证码通常即可恢复正常。",
 					TextWrapping = TextWrapping.Wrap
 				},
 				PrimaryButtonText = "打开网易安全验证页面",
@@ -1483,8 +1327,9 @@ public sealed partial class LoginPage : Page
 				DefaultButton = ContentDialogButton.Primary,
 				XamlRoot = XamlRoot
 			};
-			ContentDialogResult result = await DialogGate.ShowAsync(contentDialog);
-			if (result == ContentDialogResult.Primary)
+			switch (await DialogGate.ShowAsync(contentDialog))
+			{
+			case ContentDialogResult.Primary:
 			{
 				string url = (string.IsNullOrWhiteSpace(verifyUrl) ? "https://pay.163.com/" : verifyUrl);
 				Process.Start(new ProcessStartInfo(url)
@@ -1492,12 +1337,12 @@ public sealed partial class LoginPage : Page
 					UseShellExecute = true
 				});
 				ShowInfo("已打开网易安全验证页面，完成验证后回来点「" + finishText + "」继续", ok: true, "安全验证");
-				// 弹窗已被 Primary 消费关闭：再弹一次只留「我已完成」入口，方便用户验证完直接继续
 				await ShowRiskVerifyFinishDialog(account, channel, verifyUrl);
+				break;
 			}
-			else if (result == ContentDialogResult.Secondary)
-			{
+			case ContentDialogResult.Secondary:
 				await FinishRiskVerifyAsync(account, channel);
+				break;
 			}
 		}
 		catch
@@ -1505,11 +1350,6 @@ public sealed partial class LoginPage : Page
 		}
 	}
 
-	/// <summary>
-	/// 短信上行验证弹窗（mkey code=1373）：网易要求用本机号向指定号码发送特定内容的短信完成验证。
-	/// 用户定版（2026-11-03）：点「我已发送」弹窗不关闭，就地轮询 10 秒；
-	/// 轮询成功自动登录并关闭弹窗，10 秒未成功则恢复原界面，可再次点击。
-	/// </summary>
 	private async void ShowSmsUpDialog(string phone, string channel, NeteaseLogin.SmsUpVerifyInfo smsUp)
 	{
 		try
@@ -1528,76 +1368,70 @@ public sealed partial class LoginPage : Page
 			{
 				Title = "需要短信上行验证",
 				Content = tblock,
-				PrimaryButtonText = ((string.IsNullOrWhiteSpace(url)) ? tryButtonText : "打开网易验证页面"),
-				SecondaryButtonText = ((string.IsNullOrWhiteSpace(url)) ? "" : tryButtonText),
+				PrimaryButtonText = (string.IsNullOrWhiteSpace(url) ? tryButtonText : "打开网易验证页面"),
+				SecondaryButtonText = (string.IsNullOrWhiteSpace(url) ? "" : tryButtonText),
 				CloseButtonText = "取消",
 				DefaultButton = ContentDialogButton.Primary,
 				XamlRoot = XamlRoot
 			};
 			bool busy = false;
-			async void OnClick(ContentDialogButtonClickEventArgs args, bool isTryLogin)
-			{
-				args.Cancel = true; // 弹窗保持打开，轮询结束后再决定关闭或恢复
-				if (busy)
-				{
-					return;
-				}
-				if (!isTryLogin)
-				{
-					try
-					{
-						Process.Start(new ProcessStartInfo(url)
-						{
-							UseShellExecute = true
-						});
-					}
-					catch
-					{
-					}
-					return;
-				}
-				busy = true;
-				dialog.IsPrimaryButtonEnabled = false;
-				dialog.IsSecondaryButtonEnabled = false;
-				tblock.Text = "正在等待上行短信验证生效…（10 秒内自动确认，成功后自动登录）";
-				Progress<string> progress = new Progress<string>(delegate (string t)
-				{
-					tblock.Text = t;
-				});
-				bool done = await TrySmsUpCheckOnceAsync(phone, channel, smsUp, progress);
-				if (done)
-				{
-					LogHelper.Log("[smsup] 上行验证完成，关闭指引弹窗");
-					dialog.Hide();
-					return;
-				}
-				// 未通过：恢复原界面，可再次点击
-				tblock.Text = guideText + "\n\n刚刚 10 秒内未确认到上行短信，发送后稍等片刻可再点一次。";
-				dialog.IsPrimaryButtonEnabled = true;
-				dialog.IsSecondaryButtonEnabled = true;
-				busy = false;
-			}
-			dialog.PrimaryButtonClick += delegate (ContentDialog s, ContentDialogButtonClickEventArgs args)
+			dialog.PrimaryButtonClick += (ContentDialog s, ContentDialogButtonClickEventArgs args) =>
 			{
 				OnClick(args, string.IsNullOrWhiteSpace(url));
 			};
-			dialog.SecondaryButtonClick += delegate (ContentDialog s, ContentDialogButtonClickEventArgs args)
+			dialog.SecondaryButtonClick += (ContentDialog s, ContentDialogButtonClickEventArgs args) =>
 			{
-				OnClick(args, true);
+				OnClick(args, isTryLogin: true);
 			};
 			await DialogGate.ShowAsync(dialog);
+			async void OnClick(ContentDialogButtonClickEventArgs args, bool isTryLogin)
+			{
+				args.Cancel = true;
+				if (!busy)
+				{
+					if (!isTryLogin)
+					{
+						try
+						{
+							Process.Start(new ProcessStartInfo(url)
+							{
+								UseShellExecute = true
+							});
+							return;
+						}
+						catch
+						{
+							return;
+						}
+					}
+					busy = true;
+					dialog.IsPrimaryButtonEnabled = false;
+					dialog.IsSecondaryButtonEnabled = false;
+					tblock.Text = "正在等待上行短信验证生效…（10 秒内自动确认，成功后自动登录）";
+					Progress<string> progress = new Progress<string>((string t) =>
+					{
+						tblock.Text = t;
+					});
+					if (await TrySmsUpCheckOnceAsync(phone, channel, smsUp, progress))
+					{
+						LogHelper.Log("[smsup] 上行验证完成，关闭指引弹窗");
+						dialog.Hide();
+					}
+					else
+					{
+						tblock.Text = guideText + "\n\n刚刚 10 秒内未确认到上行短信，发送后稍等片刻可再点一次。";
+						dialog.IsPrimaryButtonEnabled = true;
+						dialog.IsSecondaryButtonEnabled = true;
+						busy = false;
+					}
+				}
+			}
 		}
 		catch
 		{
 		}
 	}
 
-	/// <summary>
-	/// 单次触发的上行验证确认（点一次触发一轮轮询）：get_sms 初查 →
-	/// 仍要求上行验证时，按 WPFLauncher_Hook 还原的协议循环调 verify_sms（up_content=回复内容），
-	/// 每 5 秒一次、最长 10 秒；拿到 ticket 自动免验证码直登绑定。
-	/// dialogProgress：弹窗内进度文本回调（可选）。
-	/// </summary>
 	private async Task<bool> TrySmsUpCheckOnceAsync(string phone, string channel, NeteaseLogin.SmsUpVerifyInfo? smsUpHint, IProgress<string>? dialogProgress = null)
 	{
 		SendCodeButton.IsEnabled = false;
@@ -1606,10 +1440,10 @@ public sealed partial class LoginPage : Page
 		{
 			if (channel == "4399")
 			{
-				var (ok4, msg4) = await Task.Run(async delegate
+				var (ok4, msg4) = await Task.Run(async () =>
 				{
 					using Login4399Service svc = new Login4399Service();
-					return await svc.SendSmsCodeAsync(phone);
+					return ((bool Ok, string Message))(await svc.SendSmsCodeAsync(phone));
 				});
 				ShowInfo(msg4, ok4, ok4 ? "验证码已发送" : null);
 				if (ok4)
@@ -1621,18 +1455,18 @@ public sealed partial class LoginPage : Page
 				return false;
 			}
 			using NeteaseLogin login = new NeteaseLogin();
-			var (ok, msg, _, smsUp, ticket) = await login.SendSmsCodeAsync(phone);
-			if (ok && !string.IsNullOrWhiteSpace(ticket))
+			var (ok5, msg5, _, smsUp, ticket) = await login.SendSmsCodeAsync(phone);
+			if (ok5 && !string.IsNullOrWhiteSpace(ticket))
 			{
 				LogHelper.Log("[smsup] 检查通过：get_sms 返回 ticket，自动免验证码直登");
 				await CompleteMobileTicketLoginAsync(phone, ticket);
 				return true;
 			}
-			if (ok)
+			if (ok5)
 			{
 				LogHelper.Log("[smsup] 检查通过：验证码已正常下发，可输入验证码登录");
 				_smsCodeSent = true;
-				ShowInfo("短信验证已通过！" + msg, ok: true);
+				ShowInfo("短信验证已通过！" + msg5, ok: true);
 				UpdateChannelMarkers();
 				return true;
 			}
@@ -1642,13 +1476,10 @@ public sealed partial class LoginPage : Page
 			}
 			if (smsUp != null)
 			{
-				// 轮询确认：verify_sms(up_content=回复内容) 每 5 秒一次，最长 10 秒
-				// （协议来源：WPFLauncher_Hook MpayLogin.VerifySms —— up_content 必须传 reply_sms.content）
 				LogHelper.Log("[smsup] 进入轮询确认（最长 10 秒，每 5 秒一次 verify_sms up_content=" + smsUp.Content + "）");
-				const int maxTries = 3; // 第 0/5/10 秒各确认一次，共约 10 秒
-				for (int i = 1; i <= maxTries; i++)
+				for (int i = 1; i <= 3; i++)
 				{
-					string progressText = "正在等待上行短信验证生效…（" + i + "/" + maxTries + "，共 10 秒）";
+					string progressText = "正在等待上行短信验证生效…（" + i + "/" + 3 + "，共 10 秒）";
 					ShowInfo(progressText, ok: true, "短信验证");
 					dialogProgress?.Report(progressText);
 					var (t, _) = await login.TrySmsUpConfirmAsync(phone, smsUp.Content);
@@ -1658,7 +1489,7 @@ public sealed partial class LoginPage : Page
 						await CompleteMobileTicketLoginAsync(phone, t);
 						return true;
 					}
-					if (i < maxTries)
+					if (i < 3)
 					{
 						await Task.Delay(5000);
 					}
@@ -1667,12 +1498,13 @@ public sealed partial class LoginPage : Page
 				ShowInfo("10 秒内未确认收到上行短信。请核对：①用的是账号绑定的本机号（不是别的手机）\n②短信内容一字不差「" + smsUp.Content + "」\n③手机发送记录里确有发往 " + smsUp.ReplyFields.GetValueOrDefault("number", "(见指引)") + " 的那条\n可在弹窗里再点一次重试。", ok: false, "短信验证");
 				return false;
 			}
-			ShowInfo(msg, ok: false);
+			ShowInfo(msg5, ok: false);
 			return false;
 		}
 		catch (Exception ex)
 		{
-			ShowInfo("检查失败：" + ex.Message, ok: false);
+			Exception ex2 = ex;
+			ShowInfo("检查失败：" + ex2.Message, ok: false);
 			return false;
 		}
 		finally
@@ -1681,7 +1513,6 @@ public sealed partial class LoginPage : Page
 		}
 	}
 
-	/// <summary>打开验证页后的收尾弹窗：用户完成验证后点「我已完成」继续登录/重发验证码。</summary>
 	private async Task ShowRiskVerifyFinishDialog(string account, string channel, string? verifyUrl)
 	{
 		try
@@ -1706,13 +1537,12 @@ public sealed partial class LoginPage : Page
 		}
 	}
 
-	/// <summary>上行验证通过后的免验证码直登：ticket → finish → Cookie → 游戏会话 → 绑定落盘。</summary>
 	private async Task CompleteMobileTicketLoginAsync(string phone, string ticket)
 	{
 		SetBusy(busy: true);
 		try
 		{
-			NeteaseLoginResult result = await Task.Run(async delegate
+			NeteaseLoginResult result = await Task.Run(async () =>
 			{
 				using NeteaseLogin login = new NeteaseLogin();
 				return await login.LoginWithSmsTicketAsync(phone, ticket);
@@ -1724,7 +1554,7 @@ public sealed partial class LoginPage : Page
 				ShowInfo(bind, ok: true);
 				RefreshAccountList();
 				ElsewhereLoginNotice.Clear("netease-mobile", phone);
-				_ = ProbeElsewhereLoginAsync("netease-mobile", phone, result.EntityId, result.Token);
+				ProbeElsewhereLoginAsync("netease-mobile", phone, result.EntityId, result.Token);
 				await CaptureRolesAsync(phone, result, "netease-mobile");
 			}
 			else
@@ -1734,7 +1564,8 @@ public sealed partial class LoginPage : Page
 		}
 		catch (Exception ex)
 		{
-			ShowInfo("上行验证直登失败：" + ex.Message, ok: false);
+			Exception ex2 = ex;
+			ShowInfo("上行验证直登失败：" + ex2.Message, ok: false);
 		}
 		finally
 		{
@@ -1742,19 +1573,17 @@ public sealed partial class LoginPage : Page
 		}
 	}
 
-	/// <summary>安全验证完成后的继续动作：账密账号自动重新登录（直接拿有效 token），手机号账号单次检查上行验证状态（点一次查一次）。</summary>
 	private async Task FinishRiskVerifyAsync(string account, string channel)
 	{
-		bool hasPassword = !IsPhone(account) && !string.IsNullOrEmpty(PasswordBox.Password);
-		if (hasPassword)
+		if (!IsPhone(account) && !string.IsNullOrEmpty(PasswordBox.Password))
 		{
-			// 输入框里账号+密码仍在：直接走「验证并绑定」完整流程（登录 → 换会话 token → 绑定落盘）
 			ShowInfo("正在自动重新登录…", ok: true, "安全验证");
 			Verify_Click(VerifyButton, new RoutedEventArgs());
-			return;
 		}
-		// 手机号账号：单次检查（用户定版：不做自动轮询，未通过可再次点击重试）
-		await TrySmsUpCheckOnceAsync(account, channel, null);
+		else
+		{
+			await TrySmsUpCheckOnceAsync(account, channel, null);
+		}
 	}
 
 	private UIElement BuildAccountRow(AccountStore.LocalAccount acc)
@@ -1786,7 +1615,6 @@ public sealed partial class LoginPage : Page
 			VerticalAlignment = VerticalAlignment.Center
 		};
 		labelPanel.Children.Add(textBlock);
-		// 「✓ 验证账号」标记已随验证账号 UI 入口一并移除（用户定版 2026-11-01）
 		ElsewhereLoginNotice.Notice elsewhere = ElsewhereLoginNotice.Get(acc.Channel, acc.Account);
 		if (elsewhere != null)
 		{
@@ -1860,12 +1688,11 @@ public sealed partial class LoginPage : Page
 						if (await TryReloginAsync(cur))
 						{
 							AccountStore.SetLoginState(cur.Channel, cur.Account, loggedIn: true);
-							// 手动登录成功：解除该账号的自动登录暂停（手动不受限，成功即说明会话已恢复）
 							AccountAutoLoginService.ClearAutoLoginSuspension(cur.Channel, cur.Account);
 							ElsewhereLoginNotice.Clear(cur.Channel, cur.Account);
 							ProxyCaptureService.RestartIfRunningForPreset();
 							ShowInfo("已登录该账号，加入代理分配池。", ok: true, "登录成功");
-							_ = ProbeElsewhereLoginAsync(cur.Channel, cur.Account, cur.EntityId, cur.Token);
+							ProbeElsewhereLoginAsync(cur.Channel, cur.Account, cur.EntityId, cur.Token);
 						}
 						else
 						{
@@ -1890,19 +1717,16 @@ public sealed partial class LoginPage : Page
 		};
 		button2.Click += delegate
 		{
-			string deletedChannel = acc.Channel;
-			string deletedAccount = acc.Account;
+			string channel = acc.Channel;
+			string account = acc.Account;
 			AccountStore.Remove(acc.Channel, acc.Account);
-			// 删号收尾：停掉该账号的机器人监听、撤掉客户端机器人账号、清掉自启动记忆与卡片配置。
-			NexusEndpointService.ForgetDeletedAccounts(new[] { (deletedChannel, deletedAccount) });
+			NexusEndpointService.ForgetDeletedAccounts(new (string, string)[1] { (channel, account) });
 			ProxyCaptureService.RestartIfRunningForPreset();
 			ShowInfo("已删除该账号及其保存的会话，并清理了对应的机器人代理与自启动记录。分组角色与端口记忆已保留，重新绑定同账号可继续使用。", ok: true, "删除账号");
 			RefreshAccountList();
 		};
 		Grid.SetColumn(button2, 3);
 		grid.Children.Add(button2);
-		// 用户定版（2026-11-01）：账号行不再放「设为验证/取消验证」按钮（程序锁验证账号 UI 入口移除；
-		// 本机锁机制现已整体移除，解锁/改密/验证通道不复存在）
 		return grid;
 	}
 
@@ -1926,19 +1750,16 @@ public sealed partial class LoginPage : Page
 			LogHelper.Log("[自动登录] 用户关闭自动登录（原开启 " + num + " 个）");
 			ShowInfo("已关闭自动登录，账号记录保留。", ok: true, "自动登录");
 			RefreshAccountList();
-			return;
 		}
-		AccountStore.SetAutoLoginAll(autoLogin: true);
-		LogHelper.Log("[自动登录] 用户开启自动登录（" + list.Count + " 个账号），账密定时保活每 6 小时自动进行");
-		ShowInfo("已开启自动登录：保存了账密的账号每 6 小时自动重登一次，进入服务器时按需换取新 token。", ok: true, "自动登录");
-		RefreshAccountList();
+		else
+		{
+			AccountStore.SetAutoLoginAll(autoLogin: true);
+			LogHelper.Log("[自动登录] 用户开启自动登录（" + list.Count + " 个账号），账密定时保活每 6 小时自动进行");
+			ShowInfo("已开启自动登录：保存了账密的账号每 6 小时自动重登一次，进入服务器时按需换取新 token。", ok: true, "自动登录");
+			RefreshAccountList();
+		}
 	}
 
-	/// <summary>
-	/// 修复登录环境：备份并重置本机网易设备指纹（设备号/udid/mac/disk），清理绑定旧指纹的会话，
-	/// 然后可选立即重新登录全部有账密的账号。对应「登录环境异常 code=32」的本地侧排查手段
-	/// （机理来自 404Launcher 删除 device.json 后重新注册设备）。
-	/// </summary>
 	private async void RepairLoginEnvironment_Click(object sender, RoutedEventArgs e)
 	{
 		if (_busy)
@@ -1946,23 +1767,16 @@ public sealed partial class LoginPage : Page
 			ShowInfo("当前正在执行登录操作，请稍后再修复登录环境。", ok: false, "修复登录环境");
 			return;
 		}
-		// 上一次弹窗异常退出时门控可能没还回来，点「修复登录环境」会没反应；先清残留锁。
 		DialogGate.ResetStaleGate();
 		string state = LoginEnvironmentRepair.DescribeCurrentState();
 		ContentDialog confirm = new ContentDialog
 		{
 			Title = "修复登录环境",
-			Content = "将执行以下操作：\n\n"
-				+ "1. 备份本机网易设备指纹（" + state + "）到 secure\\env_backup_时间戳\\，可手工回滚；\n"
-				+ "2. 重置设备指纹（设备号 / udid / mac / disk），下次登录按干净指纹重新上报；\n"
-				+ "3. 清除所有已保存账号的旧会话（Cookie / Token，已绑定旧指纹，换指纹后必然失效）。\n\n"
-				+ "账号密码、角色列表、备注与分组端口记忆都会保留，只需重新登录一次。\n\n"
-				+ "适用场景：登录报「登录环境异常 / code=32 / login abnormally」。\n"
-				+ "注意：频繁重置会被网易视为新设备，可能加重风控，仅在异常时使用。",
+			Content = "将执行以下操作：\n\n1. 备份本机网易设备指纹（" + state + "）到 secure\\env_backup_时间戳\\，可手工回滚；\n2. 重置设备指纹（设备号 / udid / mac / disk），下次登录按干净指纹重新上报；\n3. 清除所有已保存账号的旧会话（Cookie / Token，已绑定旧指纹，换指纹后必然失效）。\n\n账号密码、角色列表、备注与分组端口记忆都会保留，只需重新登录一次。\n\n适用场景：登录报「登录环境异常 / code=32 / login abnormally」。\n注意：频繁重置会被网易视为新设备，可能加重风控，仅在异常时使用。",
 			PrimaryButtonText = "备份并修复",
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = base.XamlRoot,
+			XamlRoot = XamlRoot,
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		};
 		if (await DialogGate.ShowAsync(confirm) != ContentDialogResult.Primary)
@@ -1979,24 +1793,19 @@ public sealed partial class LoginPage : Page
 		{
 			_envRepairStatusText.Text = "正在备份并重置设备指纹…";
 		}
-		// 修复期间挂起自动重登：后台保活不能在指纹重置/会话清理过程中旧会话写回。
-		var suspended = AccountStore.All
-			.Where((AccountStore.LocalAccount a) => a.HasCredentials)
-			.Select((AccountStore.LocalAccount a) => (a.Channel, a.Account))
-			.ToList();
-		foreach ((string channel, string account) in suspended)
+		List<(string Channel, string Account)> suspended = (from a in AccountStore.All
+			where a.HasCredentials
+			select (Channel: a.Channel, Account: a.Account)).ToList();
+		foreach (var (channel, account) in suspended)
 		{
 			AccountAutoLoginService.BeginManualLogin(channel, account);
 		}
 		try
 		{
-			LoginEnvironmentRepair.RepairResult result = await Task.Run(delegate
+			LoginEnvironmentRepair.RepairResult result = await Task.Run(() => LoginEnvironmentRepair.Run((string line) =>
 			{
-				return LoginEnvironmentRepair.Run(delegate (string line)
-				{
-					LogHelper.Force(line);
-				});
-			});
+				LogHelper.Force(line);
+			}));
 			if (_envRepairStatusText != null)
 			{
 				_envRepairStatusText.Text = result.Message;
@@ -2007,9 +1816,7 @@ public sealed partial class LoginPage : Page
 			{
 				return;
 			}
-			List<AccountStore.LocalAccount> candidates = AccountStore.All
-				.Where((AccountStore.LocalAccount a) => a.HasCredentials)
-				.ToList();
+			List<AccountStore.LocalAccount> candidates = AccountStore.All.Where((AccountStore.LocalAccount a) => a.HasCredentials).ToList();
 			if (candidates.Count == 0)
 			{
 				return;
@@ -2021,7 +1828,7 @@ public sealed partial class LoginPage : Page
 				PrimaryButtonText = "立即重新登录",
 				CloseButtonText = "稍后手动登录",
 				DefaultButton = ContentDialogButton.Close,
-				XamlRoot = base.XamlRoot,
+				XamlRoot = XamlRoot,
 				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 			};
 			if (await DialogGate.ShowAsync(relogin) != ContentDialogResult.Primary)
@@ -2036,135 +1843,6 @@ public sealed partial class LoginPage : Page
 				{
 					_envRepairStatusText.Text = "正在重新登录 " + AccountStore.Mask(acc.Account) + " …";
 				}
-				bool ok = await AccountAutoLoginService.ReloginAsync(acc);
-				if (ok)
-				{
-					okCount++;
-				}
-				else
-				{
-					failCount++;
-				}
-				await Task.Delay(2000);
-			}
-			string summary = "重新登录完成：成功 " + okCount + " 个"
-				+ ((failCount > 0) ? ("，失败 " + failCount + " 个（若仍提示登录环境异常，属网络出口风控，请关闭加速器/VPN 或更换网络后再试）") : "")
-				+ "。";
-			if (_envRepairStatusText != null)
-			{
-				_envRepairStatusText.Text = summary;
-			}
-			ShowInfo(summary, failCount == 0, "修复登录环境");
-			RefreshAccountList();
-		}
-		catch (Exception ex)
-		{
-			LogHelper.LogError(ex, "[修复登录环境] 界面执行失败");
-			ShowInfo("修复失败：" + ex.Message, ok: false, "修复登录环境");
-		}
-		finally
-		{
-			foreach ((string channel, string account) in suspended)
-			{
-				AccountAutoLoginService.EndManualLogin(channel, account);
-			}
-			_busy = false;
-			LoginEnvRepairButton.IsEnabled = true;
-		}
-	}
-
-	private async void SwitchNodeKeepAlive_Click(object sender, RoutedEventArgs e)
-	{
-		await RunKeepAliveAsync(byResetFingerprint: false);
-	}
-
-	private async void ResetFingerprintKeepAlive_Click(object sender, RoutedEventArgs e)
-	{
-		await RunKeepAliveAsync(byResetFingerprint: true);
-	}
-
-	/// <summary>
-	/// 两种保活路径的共用执行：①换节点=保留设备指纹、只清会话（清节点缓存）；
-	/// ②重置指纹=重生成设备身份并清会话。两者都逐个重登，间隔 2 秒避免并发触发风控。
-	/// </summary>
-	private async Task RunKeepAliveAsync(bool byResetFingerprint)
-	{
-		if (_busy)
-		{
-			ShowInfo("当前正在执行登录操作，请稍后再试。", ok: false, "脱维护保活");
-			return;
-		}
-		DialogGate.ResetStaleGate();
-		string node = SettingsManager.Instance.LoginCoreNode ?? "";
-		string nodeLabel = string.IsNullOrWhiteSpace(node) ? "自动" : node;
-		string pathName = byResetFingerprint ? "重置设备指纹保活" : "换节点保活";
-		ContentDialog confirm = new ContentDialog
-		{
-			Title = pathName,
-			Content = (byResetFingerprint
-					? "将备份并重置本机 x19 设备指纹（设备号 / udid / mac / disk），保留当前登录节点（" + nodeLabel + "），并清除所有账号的旧会话。"
-					: "将保留本机设备指纹不变，切换到登录节点（" + nodeLabel + "）并清除所有账号的旧会话。")
-				+ "\n\n相当于沙盒隔离出的干净环境：账号密码与角色保留，需要逐个重新登录一次。\n\n"
-				+ "适用场景：官方启动器进不去、沙盒包住却能进服的「地区维护 / code=32」。",
-			PrimaryButtonText = "执行",
-			CloseButtonText = "取消",
-			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
-		};
-		if (await DialogGate.ShowAsync(confirm) != ContentDialogResult.Primary)
-		{
-			if (_keepAliveStatusText != null)
-			{
-				_keepAliveStatusText.Text = "已取消";
-			}
-			return;
-		}
-		_busy = true;
-		SwitchNodeKeepAliveButton.IsEnabled = false;
-		ResetFingerprintKeepAliveButton.IsEnabled = false;
-		if (_keepAliveStatusText != null)
-		{
-			_keepAliveStatusText.Text = "正在执行保活（" + pathName + "）…";
-		}
-		var suspended = AccountStore.All
-			.Where((AccountStore.LocalAccount a) => a.HasCredentials)
-			.Select((AccountStore.LocalAccount a) => (a.Channel, a.Account))
-			.ToList();
-		foreach ((string channel, string account) in suspended)
-		{
-			AccountAutoLoginService.BeginManualLogin(channel, account);
-		}
-		try
-		{
-			LoginEnvironmentRepair.RepairResult result = await Task.Run(() => byResetFingerprint
-				? LoginEnvironmentRepair.ResetFingerprintOnly(LogHelper.Force)
-				: LoginEnvironmentRepair.ClearSessionsOnly(LogHelper.Force));
-			if (!byResetFingerprint)
-			{
-				NeteaseLogin.ResetCoreEndpoints();
-			}
-			if (_keepAliveStatusText != null)
-			{
-				_keepAliveStatusText.Text = result.Message;
-			}
-			ShowInfo(result.Message, result.Ok, pathName);
-			RefreshAccountList();
-			if (!result.Ok)
-			{
-				return;
-			}
-			List<AccountStore.LocalAccount> candidates = AccountStore.All
-				.Where((AccountStore.LocalAccount a) => a.HasCredentials)
-				.ToList();
-			int okCount = 0;
-			int failCount = 0;
-			foreach (AccountStore.LocalAccount acc in candidates)
-			{
-				if (_keepAliveStatusText != null)
-				{
-					_keepAliveStatusText.Text = "正在重新登录 " + AccountStore.Mask(acc.Account) + " …";
-				}
 				if (await AccountAutoLoginService.ReloginAsync(acc))
 				{
 					okCount++;
@@ -2175,29 +1853,28 @@ public sealed partial class LoginPage : Page
 				}
 				await Task.Delay(2000);
 			}
-			string summary = pathName + "完成：成功 " + okCount + " 个"
-				+ ((failCount > 0) ? ("，失败 " + failCount + " 个（可换另一个节点或改走另一条路径再试）") : "") + "。";
-			if (_keepAliveStatusText != null)
+			string summary = "重新登录完成：成功 " + okCount + " 个" + ((failCount > 0) ? ("，失败 " + failCount + " 个（若仍提示登录环境异常，属网络出口风控，请关闭加速器/VPN 或更换网络后再试）") : "") + "。";
+			if (_envRepairStatusText != null)
 			{
-				_keepAliveStatusText.Text = summary;
+				_envRepairStatusText.Text = summary;
 			}
-			ShowInfo(summary, failCount == 0, pathName);
+			ShowInfo(summary, failCount == 0, "修复登录环境");
 			RefreshAccountList();
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "[" + pathName + "] 执行失败");
-			ShowInfo("保活失败：" + ex.Message, ok: false, pathName);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "[修复登录环境] 界面执行失败");
+			ShowInfo("修复失败：" + ex2.Message, ok: false, "修复登录环境");
 		}
 		finally
 		{
-			foreach ((string channel, string account) in suspended)
+			foreach (var (channel2, account2) in suspended)
 			{
-				AccountAutoLoginService.EndManualLogin(channel, account);
+				AccountAutoLoginService.EndManualLogin(channel2, account2);
 			}
 			_busy = false;
-			SwitchNodeKeepAliveButton.IsEnabled = true;
-			ResetFingerprintKeepAliveButton.IsEnabled = true;
+			LoginEnvRepairButton.IsEnabled = true;
 		}
 	}
 
@@ -2217,7 +1894,7 @@ public sealed partial class LoginPage : Page
 				PrimaryButtonText = "全部删除",
 				CloseButtonText = "取消",
 				DefaultButton = ContentDialogButton.Close,
-				XamlRoot = base.XamlRoot,
+				XamlRoot = XamlRoot,
 				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 			}) != ContentDialogResult.Primary)
 			{
@@ -2225,14 +1902,11 @@ public sealed partial class LoginPage : Page
 			}
 			try
 			{
-				List<(string Channel, string Account)> deleted = accounts
-					.Select(a => (a.Channel, a.Account))
-					.ToList();
+				List<(string Channel, string Account)> deleted = accounts.Select((AccountStore.LocalAccount a) => (Channel: a.Channel, Account: a.Account)).ToList();
 				foreach (AccountStore.LocalAccount item in accounts)
 				{
 					AccountStore.Remove(item.Channel, item.Account);
 				}
-				// 全部删号后必须清掉自启动记忆与机器人卡片配置，否则下次启动仍会按旧记录拉代理/机器人。
 				NexusEndpointService.ForgetDeletedAccounts(deleted);
 				ProxyCaptureService.RestartIfRunningForPreset();
 				LogHelper.Log("[账号] 全部删除账号会话: " + accounts.Count + " 个");
@@ -2253,7 +1927,6 @@ public sealed partial class LoginPage : Page
 		NeteaseLoginResult neteaseLoginResult;
 		try
 		{
-			// 账号绑定页的自动角色刷新只检测会话；建会话会顶掉另一台电脑同账号。
 			neteaseLoginResult = await Task.Run(() => login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false));
 		}
 		finally

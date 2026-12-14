@@ -86,7 +86,8 @@ public static class ProxyGroupStarter
 			if (!dictionary.TryGetValue(text, out var value))
 			{
 				List<ProxyCaptureService.ProxyBinding> list3 = (dictionary[text] = new List<ProxyCaptureService.ProxyBinding>());
-				value = list3;
+				List<ProxyCaptureService.ProxyBinding> list5 = list3;
+				value = list5;
 			}
 			value.Add(item2);
 			log?.Invoke("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] 已开启分组「" + group.Name + "」代理 " + item2.LoginName + " -> " + item2.ListenPort + "（" + text + "）\n");

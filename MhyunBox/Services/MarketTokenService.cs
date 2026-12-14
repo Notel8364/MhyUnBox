@@ -9,19 +9,11 @@ using MhyunBox.Settings;
 
 namespace MhyunBox.Services;
 
-// 行情模组 token 自动同步：
-// 元素之诗「交易行行情」mod（dev.marketprices）把同步配置放在游戏目录下的
-// market-prices\sync.txt（Properties 格式，含 backend= / token= 等键）。
-// 玩家在 sync.txt 里填好 token 后，本服务自动把它同步给 MarisaBot 机器人
-// （写入 C:\MarisaBot\secrets\market.token），供机器人走行情站 JSON 接口。
-// 找不到 token 时静默跳过，不影响任何现有流程。
 public static class MarketTokenService
 {
-	// 机器人所在目录（secrets\market.token 的写入目标）
-	private static readonly string[] BotDirs = new string[1] { @"C:\MarisaBot" };
+	private static readonly string[] BotDirs = new string[1] { "C:\\MarisaBot" };
 
-	// 除了设置里的 PCL 路径外，额外浅扫描这些根目录下的 .minecraft
-	private static readonly string[] ExtraRoots = new string[1] { @"C:\Notel_Exe" };
+	private static readonly string[] ExtraRoots = new string[1] { "C:\\Notel_Exe" };
 
 	private const int ScanMaxDepth = 6;
 
@@ -32,6 +24,8 @@ public static class MarketTokenService
 	private static string? _lastSyncedToken;
 
 	private static bool _loggedEmptySync;
+
+	private static readonly string[] PrunedNames = new string[9] { "windows", "program files", "program files (x86)", "programdata", "appdata", "node_modules", "$recycle.bin", "system volume information", "users" };
 
 	public static void StartBackgroundSync()
 	{
@@ -49,28 +43,20 @@ public static class MarketTokenService
 			{
 				LogHelper.LogError(ex, "[行情token] 后台同步异常");
 			}
-		}, null, 8000, PeriodMs);
+		}, null, 8000, 600000);
 		LogHelper.Log("[行情token] 后台同步已启动（每 10 分钟扫描一次 market-prices\\sync.txt）");
 	}
 
 	public static async Task SyncAsync()
 	{
-		string token = await Task.Run(delegate
-		{
-			string source;
-			bool syncFileExists;
-			return FindToken(out source, out syncFileExists);
-		}).ConfigureAwait(false);
+		string token = await Task.Run(() => FindToken(out var _, out var _)).ConfigureAwait(continueOnCapturedContext: false);
 		if (string.IsNullOrWhiteSpace(token))
 		{
-			bool emptySyncLogged = await Task.Run(delegate
+			if (await Task.Run(() =>
 			{
-				string source2;
-				bool syncFileExists2;
-				FindToken(out source2, out syncFileExists2);
-				return syncFileExists2;
-			}).ConfigureAwait(false);
-			if (emptySyncLogged && !_loggedEmptySync)
+				FindToken(out var _, out var syncFileExists);
+				return syncFileExists;
+			}).ConfigureAwait(continueOnCapturedContext: false) && !_loggedEmptySync)
 			{
 				_loggedEmptySync = true;
 				LogHelper.Log("[行情token] 已找到 market-prices\\sync.txt，但 token 为空 —— 请把分享者提供的 token 填进 sync.txt 的 token= 行，10 分钟内会自动同步给机器人");
@@ -80,50 +66,51 @@ public static class MarketTokenService
 				LogHelper.Log("[行情token] 实例里已找不到有效 token（sync.txt 被清空或移除）");
 				_lastSyncedToken = null;
 			}
-			return;
 		}
-		if (string.Equals(_lastSyncedToken, token, StringComparison.Ordinal))
+		else
 		{
-			return;
-		}
-		foreach (string botDir in BotDirs)
-		{
-			try
+			if (string.Equals(_lastSyncedToken, token, StringComparison.Ordinal))
 			{
-				string secretsDir = Path.Combine(botDir, "secrets");
-				Directory.CreateDirectory(secretsDir);
-				string path = Path.Combine(secretsDir, "market.token");
-				string old = (File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "").Trim();
-				if (string.Equals(old, token, StringComparison.Ordinal))
+				return;
+			}
+			string[] botDirs = BotDirs;
+			foreach (string botDir in botDirs)
+			{
+				try
 				{
-					LogHelper.Log("[行情token] token 未变化，跳过写入");
-				}
-				else
-				{
+					string secretsDir = Path.Combine(botDir, "secrets");
+					Directory.CreateDirectory(secretsDir);
+					string path = Path.Combine(secretsDir, "market.token");
+					string old = (File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "").Trim();
+					if (string.Equals(old, token, StringComparison.Ordinal))
+					{
+						LogHelper.Log("[行情token] token 未变化，跳过写入");
+						continue;
+					}
 					File.WriteAllText(path, token + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 					LogHelper.Log($"[行情token] 已写入 {path}（长度 {token.Length}）");
 				}
+				catch (Exception ex)
+				{
+					LogHelper.LogError(ex, "[行情token] 写入失败: " + botDir);
+				}
 			}
-			catch (Exception ex)
-			{
-				LogHelper.LogError(ex, "[行情token] 写入失败: " + botDir);
-			}
+			_lastSyncedToken = token;
 		}
-		_lastSyncedToken = token;
 	}
 
-	// 返回 "token" 或空串；sourceOut 输出来源路径；syncFileExistsOut 表示找到了 sync.txt（哪怕 token 为空）
 	private static string FindToken(out string source, out bool syncFileExists)
 	{
 		source = "";
 		syncFileExists = false;
 		foreach (string mcDir in CandidateMinecraftDirs())
 		{
-			foreach (string candidate in new string[2]
+			string[] array = new string[2]
 			{
 				Path.Combine(mcDir, "market-prices", "sync.txt"),
 				Path.Combine(mcDir, "Market-prices", "sync.txt")
-			})
+			};
+			foreach (string candidate in array)
 			{
 				if (!syncFileExists && File.Exists(candidate))
 				{
@@ -175,14 +162,14 @@ public static class MarketTokenService
 				return "";
 			}
 			string[] array = File.ReadAllLines(path, Encoding.UTF8);
-			foreach (string line in array)
+			string[] array2 = array;
+			foreach (string line in array2)
 			{
 				string text = line.Trim();
-				if (text.StartsWith("#") || !text.StartsWith("token=", StringComparison.OrdinalIgnoreCase))
+				if (!text.StartsWith("#") && text.StartsWith("token=", StringComparison.OrdinalIgnoreCase))
 				{
-					continue;
+					return text.Substring("token=".Length).Trim();
 				}
-				return text.Substring("token=".Length).Trim();
 			}
 		}
 		catch (Exception ex)
@@ -196,7 +183,7 @@ public static class MarketTokenService
 	{
 		HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		List<string> list = new List<string>();
-		Action<string?> add = delegate(string? mc)
+		Action<string> add = (string? mc) =>
 		{
 			if (!string.IsNullOrWhiteSpace(mc) && Directory.Exists(mc) && seen.Add(mc))
 			{
@@ -206,7 +193,7 @@ public static class MarketTokenService
 		try
 		{
 			AppSettings instance = SettingsManager.Instance;
-			string? pclPath = instance.PclPath;
+			string pclPath = instance.PclPath;
 			if (!string.IsNullOrWhiteSpace(pclPath) && File.Exists(pclPath))
 			{
 				add(Path.Combine(Path.GetDirectoryName(pclPath) ?? "", ".minecraft"));
@@ -214,7 +201,8 @@ public static class MarketTokenService
 			string pclClientRootDir = instance.PclClientRootDir;
 			if (!string.IsNullOrWhiteSpace(pclClientRootDir))
 			{
-				if (Path.GetFileName(pclClientRootDir.TrimEnd(Path.DirectorySeparatorChar))?.Equals(".minecraft", StringComparison.OrdinalIgnoreCase) ?? false)
+				string? fileName = Path.GetFileName(pclClientRootDir.TrimEnd(Path.DirectorySeparatorChar));
+				if (fileName != null && fileName.Equals(".minecraft", StringComparison.OrdinalIgnoreCase))
 				{
 					add(pclClientRootDir);
 				}
@@ -234,7 +222,8 @@ public static class MarketTokenService
 			LogHelper.LogError(ex, "[行情token] 从设置推导 .minecraft 失败");
 		}
 		string[] extraRoots = ExtraRoots;
-		foreach (string root in extraRoots)
+		string[] array = extraRoots;
+		foreach (string root in array)
 		{
 			if (!Directory.Exists(root))
 			{
@@ -248,13 +237,17 @@ public static class MarketTokenService
 		return list;
 	}
 
-	// 从任意子目录向上找最近的 .minecraft（最多 6 层）
 	private static string? AscendToMinecraft(string startDir)
 	{
-		string? text = startDir;
-		for (int i = 0; i < 6 && text != null; i++)
+		string text = startDir;
+		for (int i = 0; i < 6; i++)
 		{
-			if ((Path.GetFileName(text)?.Equals(".minecraft", StringComparison.OrdinalIgnoreCase)) ?? false)
+			if (text == null)
+			{
+				break;
+			}
+			string? fileName = Path.GetFileName(text);
+			if (fileName != null && fileName.Equals(".minecraft", StringComparison.OrdinalIgnoreCase))
 			{
 				return text;
 			}
@@ -263,15 +256,9 @@ public static class MarketTokenService
 		return null;
 	}
 
-	private static readonly string[] PrunedNames = new string[9]
-	{
-		"windows", "program files", "program files (x86)", "programdata", "appdata",
-		"node_modules", "$recycle.bin", "system volume information", "users"
-	};
-
 	private static IEnumerable<string> FindMinecraftDirs(string root, int depth)
 	{
-		if (depth > ScanMaxDepth)
+		if (depth > 6)
 		{
 			yield break;
 		}
@@ -285,7 +272,8 @@ public static class MarketTokenService
 			yield break;
 		}
 		DirectoryInfo[] array = directories;
-		foreach (DirectoryInfo directoryInfo in array)
+		DirectoryInfo[] array2 = array;
+		foreach (DirectoryInfo directoryInfo in array2)
 		{
 			string name = directoryInfo.Name;
 			if (PrunedNames.Any((string p) => name.Equals(p, StringComparison.OrdinalIgnoreCase)) || name.StartsWith("$"))

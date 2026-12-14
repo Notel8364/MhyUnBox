@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -11,74 +12,8 @@ using System.Threading.Tasks;
 
 namespace MhyunBox.Services;
 
-/// <summary>
-/// 网易「服务器列表入口」自动发现（协议逆向自 Alane2.exe 的 Alane.patched.dll / Codexus.Cipher.dll）：
-///   1) POST /item/query/available（master_type_id=2，兜底 11）
-///      body: {"available_mc_versions":[],"item_type":1,"length":N,"offset":M,"master_type_id":"2","secondary_type_id":""}
-///      响应 entities[]: entity_id(=gameId) / name / online_count / title_image_url / brief_summary
-///      headers: user-id / user-token（NeteaseCipher.ComputeHttpRequestToken 签名）、user-agent: WPFLauncher/0.0.0.0
-///   2) POST /item-address/get  body: {"item_id":"<gameId>"}
-///      响应 entity: ip / port / game_status / announcement / in_whitelist
-///   3) 兜底 POST /item-details/get_v2  body: {"item_id":"<gameId>"}
-///      响应 entity: server_address / server_port / brief_image_urls / detail_description
-///   4) 端口仍无效时按 Alane 同款逻辑回落 25565。
-/// 拿到 ip:port 后注册为动态 ServerPreset，即可走既有的代理启动链路。
-/// </summary>
 public static class NeteaseServerListService
 {
-	private const string ApiBase = "https://x19apigatewayobt.nie.netease.com";
-
-	private const string ListPath = "/item/query/available";
-
-	private const string AddressPath = "/item-address/get";
-
-	private const string DetailPath = "/item-details/get_v2";
-
-	// UA 拟真官方启动器（真实启动器版本号），0.0.0.0 属非官方特征
-	private static string UserAgent => "WPFLauncher/" + (NeteaseYggdrasil.LauncherVersion ?? "0.0.0.0");
-
-	private static readonly string[] MasterTypeCandidates = new string[2] { "2", "11" };
-
-	private static readonly JsonSerializerOptions Relaxed = new JsonSerializerOptions
-	{
-		Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-	};
-
-	// ---------- 封面图下载（BitmapImage 直接加载 CDN URL 常因 UA/防盗链失败，改为手动下载） ----------
-
-	private static readonly HttpClient ImageHttp = new HttpClient(new HttpClientHandler { UseProxy = false })
-	{
-		Timeout = TimeSpan.FromSeconds(15.0)
-	};
-
-	/// <summary>下载服务器封面图（带 WPFLauncher UA 与 Referer，规避 CDN 防盗链）。失败返回 null。</summary>
-	public static async Task<byte[]?> DownloadImageAsync(string url, CancellationToken ct = default)
-	{
-		if (string.IsNullOrWhiteSpace(url))
-		{
-			return null;
-		}
-		try
-		{
-			using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url);
-			req.Headers.UserAgent.ParseAdd(UserAgent);
-			req.Headers.TryAddWithoutValidation("Referer", "https://mc.163.com/");
-			req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/png,image/jpeg,*/*");
-			using HttpResponseMessage resp = await ImageHttp.SendAsync(req, ct).ConfigureAwait(false);
-			if (!resp.IsSuccessStatusCode)
-			{
-				return null;
-			}
-			byte[] data = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-			return (data.Length > 0) ? data : null;
-		}
-		catch (Exception)
-		{
-			return null;
-		}
-	}
-
 	public sealed class NetGameSummary
 	{
 		[JsonPropertyName("entity_id")]
@@ -96,7 +31,6 @@ public static class NeteaseServerListService
 		[JsonPropertyName("brief_summary")]
 		public string BriefSummary { get; set; } = "";
 
-		/// <summary>服务器封面图 URL（列表接口不带图；由 /item-details/get_v2 的 brief_image_urls[0] 懒加载补齐并随缓存持久化）。</summary>
 		public string CoverUrl { get; set; } = "";
 	}
 
@@ -119,17 +53,70 @@ public static class NeteaseServerListService
 		public string HostPort => (Ok && Port > 0) ? (Ip + ":" + Port) : Ip;
 	}
 
-	/// <summary>
-	/// 拉取账号可用的网络游戏（服务器）列表，带分页。
-	/// 返回按 name 去重后的列表；失败时抛出异常由调用方处理提示。
-	/// </summary>
+	private const string ApiBase = "https://x19apigatewayobt.nie.netease.com";
+
+	private const string ListPath = "/item/query/available";
+
+	private const string AddressPath = "/item-address/get";
+
+	private const string DetailPath = "/item-details/get_v2";
+
+	private static readonly string[] MasterTypeCandidates = new string[2] { "2", "11" };
+
+	private static readonly JsonSerializerOptions Relaxed = new JsonSerializerOptions
+	{
+		Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+	};
+
+	private static readonly HttpClient ImageHttp = new HttpClient(new HttpClientHandler
+	{
+		UseProxy = false
+	})
+	{
+		Timeout = TimeSpan.FromSeconds(15.0)
+	};
+
+	private static readonly Dictionary<string, string> CoverCache = new Dictionary<string, string>(StringComparer.Ordinal);
+
+	private static string UserAgent => "WPFLauncher/" + (NeteaseYggdrasil.LauncherVersion ?? "0.0.0.0");
+
+	private static string CachePath => Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Logs", "server_list_cache.json");
+
+	public static async Task<byte[]?> DownloadImageAsync(string url, CancellationToken ct = default(CancellationToken))
+	{
+		if (string.IsNullOrWhiteSpace(url))
+		{
+			return null;
+		}
+		try
+		{
+			using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url);
+			req.Headers.UserAgent.ParseAdd(UserAgent);
+			req.Headers.TryAddWithoutValidation("Referer", "https://mc.163.com/");
+			req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/png,image/jpeg,*/*");
+			using HttpResponseMessage resp = await ImageHttp.SendAsync(req, ct).ConfigureAwait(continueOnCapturedContext: false);
+			if (!resp.IsSuccessStatusCode)
+			{
+				return null;
+			}
+			byte[] data = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
+			return (data.Length != 0) ? data : null;
+		}
+		catch (Exception)
+		{
+			return null;
+		}
+	}
+
 	public static async Task<List<NetGameSummary>> ListServersAsync(string userId, string userToken, int offset, int length, string? keyword = null, CancellationToken ct = default(CancellationToken))
 	{
 		if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(userToken))
 		{
 			throw new InvalidOperationException("缺少网易游戏会话（EntityId/Token），请先到账号绑定页登录");
 		}
-		foreach (string masterType in MasterTypeCandidates)
+		string[] masterTypeCandidates = MasterTypeCandidates;
+		foreach (string masterType in masterTypeCandidates)
 		{
 			string body = JsonSerializer.Serialize(new Dictionary<string, object>
 			{
@@ -140,39 +127,42 @@ public static class NeteaseServerListService
 				["master_type_id"] = masterType,
 				["secondary_type_id"] = ""
 			}, Relaxed);
-			var (status, text) = await PostAsync(ListPath, body, userId, userToken, ct);
-			(int code, string? msg) = ParseCode(text);
-			LogHelper.Log($"[服务器列表] POST {ListPath} master_type={masterType} offset={offset} length={length} => HTTP {status} code={code} {msg}");
-			if (code == 22)
+			var (status, text) = await PostAsync("/item/query/available", body, userId, userToken, ct);
+			var (code, msg) = ParseCode(text);
+			LogHelper.Log($"[服务器列表] POST {"/item/query/available"} master_type={masterType} offset={offset} length={length} => HTTP {status} code={code} {msg}");
+			switch (code)
 			{
-				// 会话被顶（账号在别处登录）：直接抛出让页面层走自动重登，换 game_type 无意义
+			case 22:
 				throw new NeteaseRoleService.NeteaseSessionKickedException(string.IsNullOrWhiteSpace(msg) ? "您的帐号在另一处登录" : msg);
-			}
-			if (code != 0)
+			case 0:
 			{
-				continue;
-			}
-			List<NetGameSummary> list = new List<NetGameSummary>();
-			try
-			{
-				using JsonDocument doc = JsonDocument.Parse(text);
-				if (doc.RootElement.TryGetProperty("entities", out JsonElement arr) && arr.ValueKind == JsonValueKind.Array)
+				List<NetGameSummary> list = new List<NetGameSummary>();
+				try
 				{
-					foreach (JsonElement el in arr.EnumerateArray())
+					JsonElement arr;
+					using (JsonDocument doc = JsonDocument.Parse(text))
 					{
-						NetGameSummary? item = JsonSerializer.Deserialize<NetGameSummary>(el.GetRawText(), Relaxed);
-						if (item != null && !string.IsNullOrWhiteSpace(item.EntityId) && !string.IsNullOrWhiteSpace(item.Name))
+						if (doc.RootElement.TryGetProperty("entities", out arr) && arr.ValueKind == JsonValueKind.Array)
 						{
-							list.Add(item);
+							foreach (JsonElement item2 in arr.EnumerateArray())
+							{
+								NetGameSummary item = JsonSerializer.Deserialize<NetGameSummary>(item2.GetRawText(), Relaxed);
+								if (item != null && !string.IsNullOrWhiteSpace(item.EntityId) && !string.IsNullOrWhiteSpace(item.Name))
+								{
+									list.Add(item);
+								}
+							}
 						}
 					}
+					arr = default;
 				}
-			}
-			catch
-			{
-			}
-			if (list.Count > 0 || offset == 0)
-			{
+				catch
+				{
+				}
+				if (list.Count <= 0 && offset != 0)
+				{
+					break;
+				}
 				if (!string.IsNullOrWhiteSpace(keyword))
 				{
 					string k = keyword.Trim();
@@ -180,14 +170,11 @@ public static class NeteaseServerListService
 				}
 				return list;
 			}
+			}
 		}
 		throw new InvalidOperationException("服务器列表查询失败（未返回有效数据，请确认账号会话有效后重试）");
 	}
 
-	/// <summary>
-	/// 解析指定服务器（gameId）的实际进入地址 ip:port。
-	/// 顺序：/item-address/get → /item-details/get_v2(server_address/server_port) → 端口回落 25565。
-	/// </summary>
 	public static async Task<ServerAddressInfo> ResolveAddressAsync(string userId, string userToken, string gameId, CancellationToken ct = default(CancellationToken))
 	{
 		ServerAddressInfo info = new ServerAddressInfo();
@@ -196,18 +183,17 @@ public static class NeteaseServerListService
 			info.Message = "缺少网易游戏会话（EntityId/Token），请先到账号绑定页登录";
 			return info;
 		}
-		if (string.IsNullOrWhiteSpace(gameId) || !long.TryParse(gameId, out _))
+		if (string.IsNullOrWhiteSpace(gameId) || !long.TryParse(gameId, out var _))
 		{
 			info.Message = "gameId 无效";
 			return info;
 		}
 		try
 		{
-			// 1) /item-address/get
 			string body = "{\"item_id\":\"" + gameId + "\"}";
-			var (status, text) = await PostAsync(AddressPath, body, userId, userToken, ct);
-			(int code, string? msg) = ParseCode(text);
-			LogHelper.Log($"[服务器列表] POST {AddressPath} item_id={gameId} => HTTP {status} code={code} {msg}");
+			var (status, text) = await PostAsync("/item-address/get", body, userId, userToken, ct);
+			var (code, msg) = ParseCode(text);
+			LogHelper.Log($"[服务器列表] POST {"/item-address/get"} item_id={gameId} => HTTP {status} code={code} {msg}");
 			if (code == 0)
 			{
 				JsonElement? entity = TryGetEntity(text);
@@ -216,16 +202,15 @@ public static class NeteaseServerListService
 					info.Ip = TryGetString(entity.Value, "ip") ?? "";
 					info.Port = TryGetInt(entity.Value, "port");
 					info.GameStatus = TryGetInt(entity.Value, "game_status");
-					info.InWhitelist = TryGetBool(entity.Value, "in_whitelist") ?? false;
+					info.InWhitelist = TryGetBool(entity.Value, "in_whitelist") == true;
 					info.Announcement = TryGetString(entity.Value, "announcement") ?? "";
 				}
 			}
-			// 2) /item-details/get_v2 兜底 server_address/server_port
 			if (string.IsNullOrWhiteSpace(info.Ip) || info.Port <= 0)
 			{
-				var (status2, text2) = await PostAsync(DetailPath, body, userId, userToken, ct);
-				(int code2, string? msg2) = ParseCode(text2);
-				LogHelper.Log($"[服务器列表] POST {DetailPath} item_id={gameId} => HTTP {status2} code={code2} {msg2}");
+				var (status2, text2) = await PostAsync("/item-details/get_v2", body, userId, userToken, ct);
+				var (code2, msg2) = ParseCode(text2);
+				LogHelper.Log($"[服务器列表] POST {"/item-details/get_v2"} item_id={gameId} => HTTP {status2} code={code2} {msg2}");
 				if (code2 == 0)
 				{
 					JsonElement? detail = TryGetEntity(text2);
@@ -246,7 +231,6 @@ public static class NeteaseServerListService
 					}
 				}
 			}
-			// 3) 端口回落（与 Alane 同款：无效端口一律 25565）
 			if (!string.IsNullOrWhiteSpace(info.Ip) && info.Port <= 0)
 			{
 				info.Port = 25565;
@@ -266,12 +250,6 @@ public static class NeteaseServerListService
 		}
 	}
 
-	// ---------- 封面 ----------
-
-	// 实测（2026-11-19 抓包+实调）：/item/query/available 响应不含任何图片字段，
-	// 封面在 /item-details/get_v2 的 entity.brief_image_urls[0]。懒加载 + 内存缓存。
-	private static readonly Dictionary<string, string> CoverCache = new Dictionary<string, string>(StringComparer.Ordinal);
-
 	public static async Task<string> GetCoverUrlAsync(string userId, string userToken, string gameId, CancellationToken ct = default(CancellationToken))
 	{
 		if (string.IsNullOrWhiteSpace(gameId))
@@ -280,7 +258,7 @@ public static class NeteaseServerListService
 		}
 		lock (CoverCache)
 		{
-			if (CoverCache.TryGetValue(gameId, out string? hit))
+			if (CoverCache.TryGetValue(gameId, out var hit))
 			{
 				return hit;
 			}
@@ -288,17 +266,21 @@ public static class NeteaseServerListService
 		try
 		{
 			string body = "{\"item_id\":\"" + gameId + "\"}";
-			var (status, text) = await PostAsync(DetailPath, body, userId, userToken, ct);
-			(int code, string? msg) = ParseCode(text);
+			(int Status, string Body) tuple = await PostAsync("/item-details/get_v2", body, userId, userToken, ct);
+			int status = tuple.Status;
+			string text = tuple.Body;
+			(int, string) tuple2 = ParseCode(text);
+			int code = tuple2.Item1;
+			string msg = tuple2.Item2;
 			string url = "";
 			if (code == 0)
 			{
 				JsonElement? entity = TryGetEntity(text);
-				if (entity.HasValue && entity.Value.ValueKind == JsonValueKind.Object && entity.Value.TryGetProperty("brief_image_urls", out JsonElement arr) && arr.ValueKind == JsonValueKind.Array)
+				if (entity.HasValue && entity.Value.ValueKind == JsonValueKind.Object && entity.Value.TryGetProperty("brief_image_urls", out var arr) && arr.ValueKind == JsonValueKind.Array)
 				{
-					foreach (JsonElement el in arr.EnumerateArray())
+					foreach (JsonElement item in arr.EnumerateArray())
 					{
-						string? u = el.GetString();
+						string u = item.GetString();
 						if (!string.IsNullOrWhiteSpace(u))
 						{
 							url = u;
@@ -312,13 +294,11 @@ public static class NeteaseServerListService
 				LogHelper.Log($"[服务器列表] 封面获取失败 item_id={gameId} HTTP {status} code={code} {msg}");
 				if (code == 22)
 				{
-					// 会话被顶：抛出让卡片懒加载层触发一次自动重登
 					throw new NeteaseRoleService.NeteaseSessionKickedException(string.IsNullOrWhiteSpace(msg) ? "您的帐号在另一处登录" : msg);
 				}
 			}
 			lock (CoverCache)
 			{
-				// 只缓存非空结果；空结果（接口暂无图/网络抖动）下次卡片重建时重试
 				if (!string.IsNullOrWhiteSpace(url))
 				{
 					CoverCache[gameId] = url;
@@ -328,19 +308,14 @@ public static class NeteaseServerListService
 		}
 		catch (NeteaseRoleService.NeteaseSessionKickedException)
 		{
-			// 会话被顶：上抛给卡片懒加载层触发自动重登，不要吞掉
 			throw;
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			LogHelper.Log("[服务器列表] 封面获取异常 item_id=" + gameId + " => " + ex.Message);
+			LogHelper.Log("[服务器列表] 封面获取异常 item_id=" + gameId + " => " + ex2.Message);
 			return "";
 		}
 	}
-
-	// ---------- 缓存 ----------
-
-	private static string CachePath => System.IO.Path.Combine(AppContext.BaseDirectory, "MhyUnBox_Logs", "server_list_cache.json");
 
 	public static List<NetGameSummary> LoadCache()
 	{
@@ -361,7 +336,7 @@ public static class NeteaseServerListService
 	{
 		try
 		{
-			string? dir = System.IO.Path.GetDirectoryName(CachePath);
+			string dir = Path.GetDirectoryName(CachePath);
 			if (!string.IsNullOrEmpty(dir))
 			{
 				Directory.CreateDirectory(dir);
@@ -376,14 +351,14 @@ public static class NeteaseServerListService
 		}
 	}
 
-	// ---------- 底层 ----------
-
 	private static async Task<(int Status, string Body)> PostAsync(string path, string body, string userId, string userToken, CancellationToken ct)
 	{
-		// 服务器列表是登录后立即拉取的，直连不受用户加速器/系统代理影响
-		using HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false });
+		using HttpClient http = new HttpClient(new HttpClientHandler
+		{
+			UseProxy = false
+		});
 		http.Timeout = TimeSpan.FromSeconds(20.0);
-		using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, ApiBase + path);
+		using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, "https://x19apigatewayobt.nie.netease.com" + path);
 		request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
 		request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 		foreach (KeyValuePair<string, string> item in NeteaseCipher.ComputeHttpRequestToken(path, body, userId, userToken))
@@ -391,7 +366,8 @@ public static class NeteaseServerListService
 			request.Headers.TryAddWithoutValidation(item.Key, item.Value);
 		}
 		using HttpResponseMessage response = await http.SendAsync(request, ct);
-		return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+		int statusCode = (int)response.StatusCode;
+		return (Status: statusCode, Body: await response.Content.ReadAsStringAsync(ct));
 	}
 
 	private static JsonElement? TryGetEntity(string json)
@@ -399,7 +375,7 @@ public static class NeteaseServerListService
 		try
 		{
 			using JsonDocument doc = JsonDocument.Parse(json);
-			if (doc.RootElement.TryGetProperty("entity", out JsonElement el))
+			if (doc.RootElement.TryGetProperty("entity", out var el))
 			{
 				return el.Clone();
 			}
@@ -415,7 +391,7 @@ public static class NeteaseServerListService
 		try
 		{
 			using JsonDocument doc = JsonDocument.Parse(text);
-			if (doc.RootElement.TryGetProperty("code", out JsonElement value))
+			if (doc.RootElement.TryGetProperty("code", out var value))
 			{
 				int code = 0;
 				if (value.ValueKind == JsonValueKind.Number)
@@ -426,8 +402,8 @@ public static class NeteaseServerListService
 				{
 					int.TryParse(value.GetString(), out code);
 				}
-				string? msg = null;
-				if (doc.RootElement.TryGetProperty("message", out JsonElement m) && m.ValueKind == JsonValueKind.String)
+				string msg = null;
+				if (doc.RootElement.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String)
 				{
 					msg = m.GetString();
 				}
@@ -444,7 +420,7 @@ public static class NeteaseServerListService
 	{
 		try
 		{
-			if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.String)
+			if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String)
 			{
 				return v.GetString();
 			}
@@ -459,13 +435,13 @@ public static class NeteaseServerListService
 	{
 		try
 		{
-			if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out JsonElement v))
+			if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out var v))
 			{
-				if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n))
+				if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n))
 				{
 					return n;
 				}
-				if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out int n2))
+				if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out var n2))
 				{
 					return n2;
 				}
@@ -481,7 +457,7 @@ public static class NeteaseServerListService
 	{
 		try
 		{
-			if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out JsonElement v))
+			if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out var v))
 			{
 				if (v.ValueKind == JsonValueKind.True)
 				{
@@ -491,7 +467,7 @@ public static class NeteaseServerListService
 				{
 					return false;
 				}
-				if (v.ValueKind == JsonValueKind.String && bool.TryParse(v.GetString(), out bool b))
+				if (v.ValueKind == JsonValueKind.String && bool.TryParse(v.GetString(), out var b))
 				{
 					return b;
 				}

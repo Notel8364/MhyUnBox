@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -25,6 +25,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using WinRT;
 using WinRT.Interop;
+using WinRT.MhyunBoxVtableClasses;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -33,7 +34,8 @@ using Windows.UI;
 
 namespace MhyunBox.Pages;
 
-public sealed partial class ProxyCapturePage : Page
+[WinRTRuntimeClassName("Microsoft.UI.Xaml.IUIElementOverrides")]
+public sealed partial class ProxyCapturePage : Page, IComponentConnector
 {
 	private sealed class SessionItem : INotifyPropertyChanged
 	{
@@ -103,6 +105,19 @@ public sealed partial class ProxyCapturePage : Page
 		public List<StatusRowItem> Rows { get; } = new List<StatusRowItem>();
 	}
 
+	private sealed class RoleStartTag
+	{
+		public AccountStore.LocalAccount? Account;
+
+		public int AccountIndex = -1;
+
+		public string? RoleName;
+
+		public string? TargetHost;
+
+		public int TargetPort;
+	}
+
 	private Microsoft.UI.Dispatching.DispatcherQueue _queue;
 
 	private readonly List<SessionItem> _items = new List<SessionItem>();
@@ -119,7 +134,6 @@ public sealed partial class ProxyCapturePage : Page
 
 	private PointerEventHandler? _statusWheelHandler;
 
-	/// <summary>滚轮一格对应的滚动像素数（对齐 WinUI 默认的「一格 3 行」手感）。</summary>
 	private const double WheelStepPixels = 48.0;
 
 	private bool _statusUiReady;
@@ -175,7 +189,6 @@ public sealed partial class ProxyCapturePage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private StackPanel LogSection;
 
-
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private ListView SessionList;
 
@@ -196,19 +209,15 @@ public sealed partial class ProxyCapturePage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button PclCopyCptdButton;
 
-	/// <summary>「启动启动器」按钮：旧 XBF 里复用 PclGameLaunchButton，缺失时运行时补建。</summary>
 	private Button PclLaunchButton;
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private TextBox PclPathBox;
 
-
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button PclFindButton;
 
-	/// <summary>「打开版本文件夹」按钮：旧 XBF 里没有，运行时补建并插到「打开mods」右边。</summary>
 	private Button PclVersionsButton;
-
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private ScrollViewer StatusCardsScroller;
@@ -222,22 +231,14 @@ public sealed partial class ProxyCapturePage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private ListView PresetListView;
 
-
-
-
-
-
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button ViewSolutionButton;
-
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button RestartButton;
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button StopAllButton;
-
-
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private TextBox ListenPortBox;
@@ -248,21 +249,25 @@ public sealed partial class ProxyCapturePage : Page
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button StopButton;
 
-
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	private Button OneClickStartButton;
 
-	// —— 布吉岛专用 A/B 会话共享代理（仅布吉岛预设可见，代码构建，不依赖 XBF）——
 	private Border _bjdSection;
+
 	private Button _bjdInjectButton;
+
 	private Button _bjdReInjectButton;
+
 	private TextBlock _bjdStatusText;
+
 	private TextBlock _bjdHintText;
+
 	private Button _bjdLogButton;
+
 	private bool _bjdBusy;
-	/// <summary>布吉岛区块的状态刷新定时器（看 B 是否接入 / A 是否重连）。</summary>
+
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _bjdTimer;
-	/// <summary>最近一次按钮操作的可视反馈（"HH:mm:ss 结果"），避免用户觉得点了没反应。</summary>
+
 	private string _bjdLastAction = "";
 
 	public ProxyCapturePage()
@@ -270,42 +275,28 @@ public sealed partial class ProxyCapturePage : Page
 		InitializeComponent();
 		RemoveDisconnectHintBanner();
 		RemoveSessionAndLogSections();
-		// 2026-12-02：代理页按需求去掉「清理日志 / 清空记录 / 重启选中服务器 / 查看教程解决方案」。
-		// XAML 不参与编译（运行时加载预编译 .xbf），必须在这里运行时隐藏旧 XBF 里的按钮。
 		RemoveObsoleteButtons();
 		RearrangeProxyButtons();
 		RebuildPresetChips();
-		// 代理流模式开关改为跟随「目标地址」放在控制卡片内（见 BuildTargetAddressBox），
-		// 不再挂在页面底部，避免用户要滚到最下面才能切模式。
 		BuildTrapButton();
 		PclPathBox.TextChanged += PclPath_TextChanged;
-		base.Unloaded += OnUnloaded;
-		base.Loaded += OnLoaded;
+		Unloaded += OnUnloaded;
+		Loaded += OnLoaded;
+		Loaded += (_, _) => RearrangeProxyButtons();
 		BuildTargetAddressBox();
-		// 旧「布吉岛专用代理（A/B 会话共享）」与旧「官方客户端脱盒启动」区块已合并为顶部
-		// 统一的「客户端配置与启动」卡片（见 RoleLauncherPanel），不再重复构建。
 		BuildClientLauncherSection();
 	}
 
-	/// <summary>
-	/// 移除不再提供的按钮：清理日志、清空记录、重启选中服务器、打开教程、查看教程/解决方案。
-	/// 直接把按钮连同它独占的那一行 StackPanel 一起从可视化树里摘掉，避免留空白行。
-	/// 注意 XBF 是预编译的，改 XAML 不生效，只能运行时操作。
-	/// </summary>
 	private void RemoveObsoleteButtons()
 	{
-		string[] obsolete =
-		{
-			"CleanLogsButton", "ClearSessionsButton", "RestartButton",
-			"OpenTutorialButton", "ViewSolutionButton"
-		};
-		foreach (string name in obsolete)
+		string[] obsolete = new string[5] { "CleanLogsButton", "ClearSessionsButton", "RestartButton", "OpenTutorialButton", "ViewSolutionButton" };
+		string[] array = obsolete;
+		foreach (string name in array)
 		{
 			try
 			{
 				if (XamlScope.Find(this, name) is FrameworkElement btn)
 				{
-					// 若按钮独占一行 StackPanel（如「查看教程/解决方案」），整行移除；否则只隐藏按钮。
 					if (btn.Parent is StackPanel row && row.Children.Count == 1 && row.Parent is Panel host)
 					{
 						host.Children.Remove(row);
@@ -323,69 +314,73 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	/// <summary>
-	/// 2026-12-02：代理控制区按钮重排（兼容预编译旧 XBF）。
-	/// 去掉「一键启动」；把「停止全部代理」「打开抓取目录」按
-	/// 停止 → 停止全部代理 → 打开抓取目录 的顺序放到第一行。
-	/// 新 XBF 已经是这个布局，这里探测到目标顺序就跳过。
-	/// </summary>
 	private void RearrangeProxyButtons()
 	{
 		try
 		{
-			FrameworkElement? stop = XamlScope.Find(this, "StopButton") as FrameworkElement;
-			if (stop?.Parent is not Panel firstRow)
+			// 2026-12-13 定版：只把「打开抓取目录」放到「一键启动」后面同一行；
+			// 「停止全部代理」单独放第二行（用户要求，避免一行过挤和右边框沉边）。
+			if (!(XamlScope.Find(this, "OneClickStartButton") is FrameworkElement oneClick))
+			{
+				oneClick = XamlScope.Find(this, "StopButton") as FrameworkElement;
+			}
+			if (!(oneClick?.Parent is Panel firstRow))
 			{
 				return;
 			}
-			// 旧 XBF 的「一键启动」移除
-			if (XamlScope.Find(this, "OneClickStartButton") is FrameworkElement oneClick)
-			{
-				if (oneClick.Parent is Panel row)
-				{
-					row.Children.Remove(oneClick);
-				}
-			}
-			FrameworkElement? stopAll = XamlScope.Find(this, "StopAllButton") as FrameworkElement;
-			FrameworkElement? captureDir = XamlScope.Find(this, "OpenCaptureDirButton") as FrameworkElement;
+			FrameworkElement stopAll = XamlScope.Find(this, "StopAllButton") as FrameworkElement;
+			FrameworkElement captureDir = XamlScope.Find(this, "OpenCaptureDirButton") as FrameworkElement;
 			if (stopAll == null || captureDir == null)
 			{
 				return;
 			}
-			// 目标：两者都在第一行，且紧跟在 StopButton 之后、顺序为 StopAll → CaptureDir。
-			int stopIndex = firstRow.Children.IndexOf(stop);
-			bool alreadyOk = ReferenceEquals(stopAll.Parent, firstRow)
-				&& ReferenceEquals(captureDir.Parent, firstRow)
-				&& firstRow.Children.IndexOf(stopAll) == stopIndex + 1
-				&& firstRow.Children.IndexOf(captureDir) == stopIndex + 2;
-			if (alreadyOk)
+			int baseIndex = firstRow.Children.IndexOf(oneClick);
+			if (baseIndex < 0)
+			{
+				baseIndex = firstRow.Children.Count;
+			}
+			// 打开抓取目录 → 一键启动后
+			if ((object)captureDir.Parent != firstRow || firstRow.Children.IndexOf(captureDir) != baseIndex + 1)
+			{
+				MoveTo(firstRow, captureDir, baseIndex + 1);
+			}
+			// 停止全部代理 → 独立第二行
+			Panel host = firstRow.Parent as Panel;
+			if (host == null)
 			{
 				return;
 			}
-			void MoveTo(Panel host, FrameworkElement el, int index)
+			int rowIndex = host.Children.IndexOf(firstRow);
+			if ((object)stopAll.Parent != host)
 			{
-				if (el.Parent is Panel oldParent)
+				if (stopAll.Parent is Panel oldParent)
 				{
-					oldParent.Children.Remove(el);
+					oldParent.Children.Remove(stopAll);
 				}
-				host.Children.Insert(Math.Min(index, host.Children.Count), el);
-			}
-			// 先插抓取目录再插停止全部，最终顺序：Stop, StopAll, CaptureDir
-			MoveTo(firstRow, captureDir, stopIndex + 1);
-			MoveTo(firstRow, stopAll, stopIndex + 1);
-			// 若第二行因搬空而残留空 StackPanel，移除它
-			if (captureDir.Parent == firstRow && stopAll.Parent == firstRow)
-			{
-				CleanEmptyButtonRows(firstRow.Parent as Panel);
+				StackPanel secondRow = new StackPanel
+				{
+					Orientation = Orientation.Horizontal,
+					Spacing = 20.0,
+					Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
+				};
+				host.Children.Insert(Math.Min(rowIndex + 1, host.Children.Count), secondRow);
+				secondRow.Children.Add(stopAll);
 			}
 		}
 		catch (Exception ex)
 		{
 			LogHelper.DebugError(ex, "[代理启动] 按钮重排失败");
 		}
+		static void MoveTo(Panel host, FrameworkElement el, int index)
+		{
+			if (el.Parent is Panel oldParent)
+			{
+				oldParent.Children.Remove(el);
+			}
+			host.Children.Insert(Math.Min(index, host.Children.Count), el);
+		}
 	}
 
-	/// <summary>移除控制卡片里被搬空的水平按钮行（保留含其它控件的行）。</summary>
 	private void CleanEmptyButtonRows(Panel? host)
 	{
 		if (host == null)
@@ -490,22 +485,21 @@ public sealed partial class ProxyCapturePage : Page
 				_targetAddressBox.TextChanged += TargetAddressBox_TextChanged;
 				stackPanel2.Children.Add(_targetAddressBox);
 				stackPanel.Children.Add(stackPanel2);
-				// 代理流模式开关紧跟在「目标地址」下面（与设置页 / 首页 / 快速启动 / 账号绑定共用同一份设置）
 				try
 				{
 					stackPanel.Children.Add(SettingsPage.CreateProxyModeSelector());
 				}
-				catch (Exception exMode)
+				catch (Exception ex)
 				{
-					LogHelper.DebugError(exMode, "[代理启动] 代理模式切换构建失败");
+					LogHelper.DebugError(ex, "[代理启动] 代理模式切换构建失败");
 				}
 				UpdateTargetPlaceholder();
 				LogHelper.Log("[代理启动] 已添加目标服务器地址输入框");
 			}
 		}
-		catch (Exception ex)
+		catch (Exception ex2)
 		{
-			LogHelper.DebugError(ex, "[代理启动] 添加目标地址输入框失败");
+			LogHelper.DebugError(ex2, "[代理启动] 添加目标地址输入框失败");
 		}
 	}
 
@@ -531,41 +525,30 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	// =====================================================================================
-	// 布吉岛专用 A/B 会话共享代理
-	//
-	// 与「启动代理」按钮那条通用链路（ProxyCaptureService，按账号重走网易云认证）互相独立：
-	// 这里是把 WtfNel/SakuraTools 的 payload 反射注入 A 客户端 JVM，由 payload 把 A 的
-	// 已登录会话复制给 B，B 连本机端口即可，不需要第二个账号。
-	//
-	// 门禁：只有选中布吉岛预设（BjdGate.GameId）时区块才可见，点击时再判一次。
-	// =====================================================================================
-
-	/// <summary>「服务器预设 · 启动客户端」区块（选预设直接脱盒启动官方客户端）。</summary>
-	/// <summary>代理启动页布局整理（2026-11-20）：
-	/// 「客户端配置与启动」卡已按需求从代理启动页移除（只在快速启动页显示）；
-	/// 「PCL 启动器」块从 ProxyCardGrid 里单独分出来，作为独立卡放在角色端口卡区域中间
-	/// （角色端口卡下方、「千!万!不!要!点!」按钮上方）。</summary>
 	private void BuildClientLauncherSection()
 	{
 		try
 		{
-			// 1) PCL 启动器块单独分出来：从 ProxyCardGrid 移到 ProxyRoot，紧跟在角色端口卡（ProxyCardGrid）后面
-			if (XamlScope.Find(this, "ProxyCardGrid") is Panel cardGrid
-				&& cardGrid.Children.Contains(PclSection)
-				&& ProxyRoot != null && !ProxyRoot.Children.Contains(PclSection))
+			if (XamlScope.Find(this, "ProxyCardGrid") is Panel cardGrid && cardGrid.Children.Contains(PclSection) && ProxyRoot != null && !ProxyRoot.Children.Contains(PclSection))
 			{
 				cardGrid.Children.Remove(PclSection);
 				int gi = ProxyRoot.Children.IndexOf(cardGrid);
 				ProxyRoot.Children.Insert((gi >= 0) ? (gi + 1) : ProxyRoot.Children.Count, PclSection);
 				LogHelper.Log("[代理启动] PCL 启动器块已从端口卡网格分出，独立置于其下方");
 			}
-			// 2) 去掉「角色端口栏 / 状态」标题（XBF 预编译，运行时摘除）
-			if (XamlScope.Find(this, "StatusSection") is StackPanel status)
+			if (!(XamlScope.Find(this, "StatusSection") is StackPanel status))
 			{
-				for (int i = status.Children.Count - 1; i >= 0; i--)
+				return;
+			}
+			for (int i = status.Children.Count - 1; i >= 0; i--)
+			{
+				if (status.Children[i] is TextBlock { Text: var text })
 				{
-					if (status.Children[i] is TextBlock tb && (tb.Text ?? "").StartsWith("角色端口栏", StringComparison.Ordinal))
+					if (text == null)
+					{
+						text = "";
+					}
+					if (text.StartsWith("角色端口栏", StringComparison.Ordinal))
 					{
 						status.Children.RemoveAt(i);
 					}
@@ -578,30 +561,20 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	/// <summary>
-	/// 区块常驻显示（用户要求）：不再随预设切换隐藏。
-	/// 但目标服务器恒为布吉岛内置预设 —— 当前选中的预设若不是布吉岛，状态行会说明。
-	/// </summary>
 	private void UpdateBjdSectionVisibility()
 	{
 		try
 		{
-			if (_bjdSection == null)
+			if (!(_bjdSection == null))
 			{
-				return;
+				_bjdSection.Visibility = Visibility.Visible;
+				if (_bjdHintText != null)
+				{
+					bool selectedIsBjd = BjdGate.IsBjd(SelectedPreset());
+					_bjdHintText.Text = "把 A 已登录的会话共享给 B，不用第二个账号。⚠ 必须先用 A 进入布吉岛服务器（看到游戏世界）再点注入：若 A 还没进服，payload 会挂起游戏主线程等待 B，画面会卡死，且按 DEL 也解不开。" + (selectedIsBjd ? "" : "\n（本区块常驻：注入目标固定为「布吉岛·新玩法上线」，与上面选中的服务器预设无关。）");
+				}
+				SyncBjdStatus();
 			}
-			_bjdSection.Visibility = Visibility.Visible;
-			if (_bjdHintText != null)
-			{
-				bool selectedIsBjd = BjdGate.IsBjd(SelectedPreset());
-				_bjdHintText.Text = "把 A 已登录的会话共享给 B，不用第二个账号。"
-					+ "⚠ 必须先用 A 进入布吉岛服务器（看到游戏世界）再点注入："
-					+ "若 A 还没进服，payload 会挂起游戏主线程等待 B，画面会卡死，且按 DEL 也解不开。"
-					+ (selectedIsBjd
-						? ""
-						: "\n（本区块常驻：注入目标固定为「" + BjdGate.PresetName + "」，与上面选中的服务器预设无关。）");
-			}
-			SyncBjdStatus();
 		}
 		catch (Exception ex)
 		{
@@ -622,44 +595,35 @@ public sealed partial class ProxyCapturePage : Page
 			{
 				return;
 			}
-			// 程序重启后接管仍存活的注入会话（payload 常驻游戏进程，端口可能还在）
 			BjdProxyService.AdoptExistingSession();
 			BjdProxyService.Refresh();
-			string actionLine = string.IsNullOrWhiteSpace(_bjdLastAction)
-				? ""
-				: (Environment.NewLine + "上次操作：" + _bjdLastAction);
+			string actionLine = (string.IsNullOrWhiteSpace(_bjdLastAction) ? "" : (Environment.NewLine + "上次操作：" + _bjdLastAction));
 			if (BjdProxyService.IsActive)
 			{
-				string pid = (BjdProxyService.ActivePid > 0) ? ("（A 客户端 pid " + BjdProxyService.ActivePid + "）") : "";
+				string pid = ((BjdProxyService.ActivePid > 0) ? ("（A 客户端 pid " + BjdProxyService.ActivePid + "）") : "");
 				if (BjdProxyService.IsGameFrozen)
 				{
-					_bjdStatusText.Text = "状态：⚠ 已注入，但游戏主线程被挂起（画面卡住）· "
-						+ "让 B 连 127.0.0.1:" + BjdProxyService.ActivePort + " 即可恢复；按 DEL 无效" + pid;
+					_bjdStatusText.Text = "状态：⚠ 已注入，但游戏主线程被挂起（画面卡住）· 让 B 连 127.0.0.1:" + BjdProxyService.ActivePort + " 即可恢复；按 DEL 无效" + pid;
 				}
 				else
 				{
 					_bjdStatusText.Text = "状态：运行中（未阻塞游戏）· 端口 127.0.0.1:" + BjdProxyService.ActivePort + pid;
 				}
-				// B 是否接入：这是「注入成功却没效果」的最常见原因 —— 没有 B 就没有任何共享
 				if (BjdProxyService.BConnected)
 				{
-					_bjdStatusText.Text += Environment.NewLine + "B：已接入";
+					TextBlock bjdStatusText = _bjdStatusText;
+					bjdStatusText.Text = bjdStatusText.Text + Environment.NewLine + "B：已接入";
 				}
 				else
 				{
-					_bjdStatusText.Text += Environment.NewLine
-						+ "B：TCP 已连接，但尚未到达 PLAY —— 当前仍是握手未完成状态；"
-						+ "不要重复注入。检查第二个客户端是否卡在“正在连接至服务器”，"
-						+ "若出现 ServerboundHelloPacket / 12 bytes extra 异常，请重启两个客户端后重试";
+					TextBlock bjdStatusText2 = _bjdStatusText;
+					bjdStatusText2.Text = bjdStatusText2.Text + Environment.NewLine + "B：TCP 已连接，但尚未到达 PLAY —— 当前仍是握手未完成状态；不要重复注入。检查第二个客户端是否卡在“正在连接至服务器”，若出现 ServerboundHelloPacket / 12 bytes extra 异常，请重启两个客户端后重试";
 				}
-				// A 重连会让 payload 在新连接上重挂 Relay，实测会破坏 Forge 的进服流程
 				int aConn = BjdProxyService.AConnectionCount;
 				if (BjdProxyService.CapturedLiveSession && aConn > 0)
 				{
-					_bjdStatusText.Text += Environment.NewLine
-						+ "⚠ 检测到 A 已重新建连 " + aConn + " 次：payload 会在新连接上重挂 Relay，"
-						+ "实测可能触发 Forge 重复注册（Duplicate handler name: forge:vanilla_filter）、"
-						+ "进服失败或服务端反作弊验证超时。建议重启客户端后按流程重来。";
+					TextBlock bjdStatusText3 = _bjdStatusText;
+					bjdStatusText3.Text = bjdStatusText3.Text + Environment.NewLine + "⚠ 检测到 A 已重新建连 " + aConn + " 次：payload 会在新连接上重挂 Relay，实测可能触发 Forge 重复注册（Duplicate handler name: forge:vanilla_filter）、进服失败或服务端反作弊验证超时。建议重启客户端后按流程重来。";
 				}
 				_bjdStatusText.Text += actionLine;
 				if (_bjdInjectButton != null)
@@ -668,13 +632,12 @@ public sealed partial class ProxyCapturePage : Page
 				}
 				if (_bjdReInjectButton != null)
 				{
-					// 二次注入会重复挂 Hook/Relay 并破坏连接，固定禁用
 					_bjdReInjectButton.IsEnabled = false;
 				}
 			}
 			else
 			{
-				string last = string.IsNullOrWhiteSpace(BjdProxyService.LastMessage) ? "" : ("。" + BjdProxyService.LastMessage);
+				string last = (string.IsNullOrWhiteSpace(BjdProxyService.LastMessage) ? "" : ("。" + BjdProxyService.LastMessage));
 				_bjdStatusText.Text = "状态：未运行" + last + actionLine;
 				if (_bjdInjectButton != null)
 				{
@@ -763,7 +726,6 @@ public sealed partial class ProxyCapturePage : Page
 			}
 			if (ControlCard.Child is Panel panel)
 			{
-				// 2026-11-20 修复：预设多时横排会溢出边缘——套横向滑栏（与角色端口栏同款样式）
 				ScrollViewer presetScroller = new ScrollViewer
 				{
 					Content = stackPanel,
@@ -810,7 +772,6 @@ public sealed partial class ProxyCapturePage : Page
 			ProxyCardGrid.RowDefinitions.Add(new RowDefinition());
 			SetCell(ControlCard, 0, 0, 2);
 			SetCell(StatusSection, 1, 0, 2);
-			// PclSection 已分出网格（见 BuildClientLauncherSection），不再占网格行
 		}
 		else
 		{
@@ -833,8 +794,8 @@ public sealed partial class ProxyCapturePage : Page
 	{
 		try
 		{
-			base.KeyDown += PageRoot_KeyDown;
-			_queue = base.DispatcherQueue;
+			KeyDown += PageRoot_KeyDown;
+			_queue = DispatcherQueue;
 			StartBjdStatusTimer();
 			RestorePresetSelection();
 			ApplySelectedPreset();
@@ -847,7 +808,6 @@ public sealed partial class ProxyCapturePage : Page
 			ProxyCaptureService.SessionClosed += OnSessionClosed;
 			ElsewhereLoginNotice.Changed += OnElsewhereChanged;
 			ActivationService.StateChanged += OnActivationChanged;
-			// 2026-11-20：「允许局域网设备连接」UI 已移除；设置值仍然生效（AllowLanListen），仅不再提供界面开关。
 			ProxyCaptureService.AllowLanBindings = SettingsManager.Instance.AllowLanListen;
 			RefreshSessionList();
 			SyncUiState();
@@ -856,39 +816,32 @@ public sealed partial class ProxyCapturePage : Page
 			StartStatusRefreshTimer();
 			if (_statusWheelHandler == null)
 			{
-				_statusWheelHandler = delegate(object s, PointerRoutedEventArgs e2)
+				_statusWheelHandler = (object s, PointerRoutedEventArgs e2) =>
 				{
-					// 光标落在内部可纵向滚动的区域时交给它自己处理，不要抢
-					if (((e2.OriginalSource is DependencyObject source) ? FindScrollableScroller(source, StatusCardsScroller) : null) != null)
+					if (!(((e2.OriginalSource is DependencyObject source) ? FindScrollableScroller(source, StatusCardsScroller) : null) != null))
 					{
-						return;
+						int mouseWheelDelta = e2.GetCurrentPoint(StatusCardsScroller).Properties.MouseWheelDelta;
+						if (mouseWheelDelta != 0)
+						{
+							double num = 48.0 * (0.0 - (double)mouseWheelDelta / 120.0);
+							double num2 = StatusCardsScroller.HorizontalOffset + num;
+							double scrollableWidth = StatusCardsScroller.ScrollableWidth;
+							if (num2 < 0.0)
+							{
+								num2 = 0.0;
+							}
+							else if (scrollableWidth > 0.0 && num2 > scrollableWidth)
+							{
+								num2 = scrollableWidth;
+							}
+							StatusCardsScroller.ChangeView(num2, null, null, disableAnimation: true);
+							e2.Handled = true;
+						}
 					}
-					int mouseWheelDelta = e2.GetCurrentPoint(StatusCardsScroller).Properties.MouseWheelDelta;
-					if (mouseWheelDelta == 0)
-					{
-						return;
-					}
-					// 修正「滚轮不准」：MouseWheelDelta 一格是 120（WHEEL_DELTA），
-					// 早前直接把它当像素用（一格跳 120px）且开着过渡动画，
-					// 连续滚动时动画排队错帧，看起来就是滚过头 / 滚不到位。
-					// 现按「一格 ≈ 3 行 ≈ 48 有效像素」换算并关闭动画，做到一格一格精确跟手。
-					double step = WheelStepPixels * (0.0 - (double)mouseWheelDelta / 120.0);
-					double value = StatusCardsScroller.HorizontalOffset + step;
-					double max = StatusCardsScroller.ScrollableWidth;
-					if (value < 0.0)
-					{
-						value = 0.0;
-					}
-					else if (max > 0.0 && value > max)
-					{
-						value = max;
-					}
-					StatusCardsScroller.ChangeView(value, null, null, disableAnimation: true);
-					e2.Handled = true;
 				};
 			}
 			StatusCardsScroller.AddHandler(UIElement.PointerWheelChangedEvent, _statusWheelHandler, handledEventsToo: true);
-			RelayoutProxy(base.ActualWidth);
+			RelayoutProxy(ActualWidth);
 		}
 		catch (Exception ex)
 		{
@@ -904,7 +857,7 @@ public sealed partial class ProxyCapturePage : Page
 		ElsewhereLoginNotice.Changed -= OnElsewhereChanged;
 		ActivationService.StateChanged -= OnActivationChanged;
 		BjdProxyService.StateChanged -= OnBjdStateChanged;
-		base.KeyDown -= PageRoot_KeyDown;
+		KeyDown -= PageRoot_KeyDown;
 		if (_statusWheelHandler != null)
 		{
 			StatusCardsScroller.RemoveHandler(UIElement.PointerWheelChangedEvent, _statusWheelHandler);
@@ -922,10 +875,6 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	/// <summary>
-	/// 布吉岛区块每 2 秒刷新一次：主要看两件运行期事实 ——
-	/// B 是否已接入 13337（未接入 = 没有任何共享效果）、A 是否重连（会重挂 Relay 破坏进服）。
-	/// </summary>
 	private void StartBjdStatusTimer()
 	{
 		try
@@ -942,11 +891,10 @@ public sealed partial class ProxyCapturePage : Page
 			_bjdTimer.Interval = TimeSpan.FromSeconds(2.0);
 			_bjdTimer.Tick += delegate
 			{
-				if (_bjdBusy || _bjdSection == null || _bjdSection.Visibility != Visibility.Visible)
+				if (!_bjdBusy && !(_bjdSection == null) && _bjdSection.Visibility == Visibility.Visible)
 				{
-					return;
+					SyncBjdStatus();
 				}
-				SyncBjdStatus();
 			};
 			_bjdTimer.Start();
 		}
@@ -974,7 +922,6 @@ public sealed partial class ProxyCapturePage : Page
 		{
 			GoHomeButton.Visibility = (isActivated ? Visibility.Collapsed : Visibility.Visible);
 		}
-		// 「查看教程/解决方案」按钮已移除（2026-12-02），不再改它的可见性。
 	}
 
 	private void GoHome_Click(object sender, RoutedEventArgs e)
@@ -1000,7 +947,6 @@ public sealed partial class ProxyCapturePage : Page
 		StopButton.IsEnabled = isRunning && runningPresets.Contains(text);
 		StopAllButton.IsEnabled = isRunning;
 		StartButton.Content = ((isRunning && !ShouldAllowStartAnother()) ? "查看端口" : "启动代理");
-		// 「重启选中服务器」按钮已移除（2026-12-02），不再更新其状态。
 		UpdatePresetRunningLabels();
 		UpdateActivationGate();
 		UpdateStatus();
@@ -1045,7 +991,7 @@ public sealed partial class ProxyCapturePage : Page
 
 	private void OnSessionOpened(ProxyCaptureService.SessionInfo info)
 	{
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			_items.Add(new SessionItem
 			{
@@ -1061,7 +1007,7 @@ public sealed partial class ProxyCapturePage : Page
 
 	private void OnSessionClosed(ProxyCaptureService.SessionInfo info)
 	{
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			SessionItem sessionItem = _items.FirstOrDefault((SessionItem i) => i.Id == info.Id);
 			if (sessionItem != null)
@@ -1123,7 +1069,8 @@ public sealed partial class ProxyCapturePage : Page
 		{
 			IPAddress[] hostAddresses = Dns.GetHostAddresses(Dns.GetHostName());
 			IPAddress[] array = hostAddresses;
-			foreach (IPAddress iPAddress in array)
+			IPAddress[] array2 = array;
+			foreach (IPAddress iPAddress in array2)
 			{
 				if (iPAddress.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(iPAddress))
 				{
@@ -1166,7 +1113,6 @@ public sealed partial class ProxyCapturePage : Page
 			_fallbackPort = serverPreset.Port;
 		}
 		UpdateTargetPlaceholder();
-		// 布吉岛专用区块跟随预设切换显隐（唯一门禁入口）
 		UpdateBjdSectionVisibility();
 	}
 
@@ -1246,7 +1192,7 @@ public sealed partial class ProxyCapturePage : Page
 				CloseButtonText = "取消",
 				DefaultButton = ContentDialogButton.Primary,
 				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-				XamlRoot = base.XamlRoot,
+				XamlRoot = XamlRoot
 			}.ShowAsync() == ContentDialogResult.Primary)
 			{
 				MainWindow.Instance?.NavigateTo("LoginPage");
@@ -1266,10 +1212,10 @@ public sealed partial class ProxyCapturePage : Page
 		ApplySelectedPreset();
 		ProxyStartDialog dialog = new ProxyStartDialog(presetName: SelectedPreset()?.Name, basePort: result, targetHost: _fallbackHost, targetPort: _fallbackPort, stopOnStart: stopOnStart)
 		{
-			XamlRoot = base.XamlRoot
+			XamlRoot = XamlRoot
 		};
 		bool started = false;
-		dialog.ProxyStarted += delegate
+		dialog.ProxyStarted += () =>
 		{
 			started = true;
 		};
@@ -1282,42 +1228,31 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	private void StopButton_Click(object sender, RoutedEventArgs e)
+	private async void StopButton_Click(object sender, RoutedEventArgs e)
 	{
-		// 「停止」= 停掉当前预设下的全部代理监听（服务器代理 + 机器人代理）。
-		// 机器人自启会先用 nexus- 标记占住同一批端口，旧实现只停服务器侧 → 按钮看起来完全没反应。
-		ServerPreset? preset = SelectedPreset();
+		ServerPreset preset = SelectedPreset();
 		if (preset == null || string.IsNullOrWhiteSpace(preset.Host))
 		{
 			AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] 未选择服务器预设，无法停止\n");
 			return;
 		}
-		List<int> targetPorts = ProxyCaptureService.ActiveBindingsSnapshot()
-			.Where(b => string.Equals(b.TargetHost, preset.Host, StringComparison.OrdinalIgnoreCase))
-			.Select(b => b.ListenPort)
-			.ToList();
-		int stopped = ProxyCaptureService.StopTargetProxies(preset.Host);
+		List<int> targetPorts = (from b in ProxyCaptureService.ActiveBindingsSnapshot()
+			where string.Equals(b.TargetHost, preset.Host, StringComparison.OrdinalIgnoreCase)
+			select b.ListenPort).ToList();
+		int stopped = await Task.Run(() => ProxyCaptureService.StopTargetProxies(preset.Host));
 		int cards = NexusEndpointService.DisableBotCardsForPorts(targetPorts);
-		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] 已停止「{preset.Name}」全部代理（{stopped} 个监听"
-			+ (cards > 0 ? $"，含 {cards} 个机器人代理（其卡片已停用，重新启动请到会话多开页）" : "")
-			+ "）\n");
+		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] 已停止「{preset.Name}」全部代理（{stopped} 个监听" + ((cards > 0) ? $"，含 {cards} 个机器人代理（其卡片已停用，重新启动请到会话多开页）" : "") + "）\n");
 		SyncUiState();
 	}
 
 	private void StopAllButton_Click(object sender, RoutedEventArgs e)
 	{
-		List<int> allPorts = ProxyCaptureService.ActiveBindingsSnapshot()
-			.Select(b => b.ListenPort)
-			.ToList();
+		List<int> allPorts = (from b in ProxyCaptureService.ActiveBindingsSnapshot()
+			select b.ListenPort).ToList();
 		int stopped = ProxyCaptureService.StopAllProxies();
 		int cards = NexusEndpointService.DisableBotCardsForPorts(allPorts);
-		// 「停止全部代理」= 机器人也全部关停：顺带清掉客户端里可能残留的机器人代理卡片
-		//（包括已停用/旧版本留下的、当前没有监听的那些）。
 		int clearedCards = NexusEndpointService.ClearAllBotProxyCards();
-		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] 已停止全部代理（{stopped} 个监听"
-			+ (cards > 0 ? $"，含 {cards} 个机器人代理（其卡片已停用，重新启动请到会话多开页）" : "")
-			+ (clearedCards > 0 ? $"，已清理游戏内代理卡片 {clearedCards} 条" : "")
-			+ "）\n");
+		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] 已停止全部代理（{stopped} 个监听" + ((cards > 0) ? $"，含 {cards} 个机器人代理（其卡片已停用，重新启动请到会话多开页）" : "") + ((clearedCards > 0) ? $"，已清理游戏内代理卡片 {clearedCards} 条" : "") + "）\n");
 		SyncUiState();
 	}
 
@@ -1359,19 +1294,6 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	private sealed class RoleStartTag
-	{
-		public AccountStore.LocalAccount? Account;
-
-		public int AccountIndex = -1;
-
-		public string? RoleName;
-
-		public string? TargetHost;
-
-		public int TargetPort;
-	}
-
 	private void PopulateStatusCards()
 	{
 		List<ProxyCaptureService.ActiveBindingInfo> activeBindings = ProxyCaptureService.ActiveBindingsSnapshot().ToList();
@@ -1394,7 +1316,7 @@ public sealed partial class ProxyCapturePage : Page
 			});
 			bool anyRole = false;
 			List<string> serverKeys = new List<string>();
-			ServerPreset? activePreset = SelectedPreset();
+			ServerPreset activePreset = SelectedPreset();
 			if (account.ServerRoles != null)
 			{
 				if (activePreset != null)
@@ -1417,7 +1339,8 @@ public sealed partial class ProxyCapturePage : Page
 			}
 			foreach (string serverKey in serverKeys)
 			{
-				List<string> roles = ((account.ServerRoles != null && account.ServerRoles.TryGetValue(serverKey, out var value) && value != null) ? value.Where((string r) => !string.IsNullOrWhiteSpace(r)).Distinct().OrderBy((string r) => r, StringComparer.Ordinal).ToList() : new List<string>());
+				List<string> roles = ((account.ServerRoles != null && account.ServerRoles.TryGetValue(serverKey, out var value) && value != null) ? value.Where((string r) => !string.IsNullOrWhiteSpace(r)).Distinct().OrderBy((string r) => r, StringComparer.Ordinal)
+					.ToList() : new List<string>());
 				if (roles.Count == 0)
 				{
 					continue;
@@ -1441,22 +1364,18 @@ public sealed partial class ProxyCapturePage : Page
 						targetPort = serverPreset.Port;
 					}
 					else
-						{
-							ServerPreset? current = SelectedPreset();
-							targetHost = (current?.Host) ?? _fallbackHost;
-							targetPort = ((current != null && current.Port > 0) ? current.Port : _fallbackPort);
-						}
-					ProxyCaptureService.ActiveBindingInfo activeBinding = activeBindings.FirstOrDefault(delegate(ProxyCaptureService.ActiveBindingInfo b)
+					{
+						ServerPreset current = SelectedPreset();
+						targetHost = current?.Host ?? _fallbackHost;
+						targetPort = ((current != null && current.Port > 0) ? current.Port : _fallbackPort);
+					}
+					ProxyCaptureService.ActiveBindingInfo activeBinding = activeBindings.FirstOrDefault((ProxyCaptureService.ActiveBindingInfo b) =>
 					{
 						if (b.AuthAccountIndex != accountIndex || !string.Equals(b.LoginName, role, StringComparison.Ordinal))
 						{
 							return false;
 						}
-						if (!string.Equals(b.TargetHost ?? "", targetHost ?? "", StringComparison.OrdinalIgnoreCase))
-						{
-							return false;
-						}
-						return b.TargetPort == targetPort;
+						return string.Equals(b.TargetHost ?? "", targetHost ?? "", StringComparison.OrdinalIgnoreCase) && b.TargetPort == targetPort;
 					});
 					Grid grid = new Grid
 					{
@@ -1553,8 +1472,7 @@ public sealed partial class ProxyCapturePage : Page
 					TextWrapping = TextWrapping.Wrap
 				});
 			}
-			ServerPreset? selectedPreset = SelectedPreset();
-			string groupServer = (selectedPreset?.Name) ?? serverKeys.FirstOrDefault();
+			string groupServer = SelectedPreset()?.Name ?? serverKeys.FirstOrDefault();
 			Button groupButton = new Button
 			{
 				Content = "分组…",
@@ -1564,7 +1482,7 @@ public sealed partial class ProxyCapturePage : Page
 				HorizontalAlignment = HorizontalAlignment.Stretch,
 				Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
 			};
-			groupButton.Tag = new Tuple<AccountStore.LocalAccount?, string?>(account, groupServer);
+			groupButton.Tag = new Tuple<AccountStore.LocalAccount, string>(account, groupServer);
 			groupButton.Click += AccountGroup_Click;
 			card.Children.Add(groupButton);
 			list.Add(new Border
@@ -1585,11 +1503,11 @@ public sealed partial class ProxyCapturePage : Page
 		StatusEmptyHint.Visibility = ((list.Count > 0) ? Visibility.Collapsed : Visibility.Visible);
 	}
 
-	private void StartRoleProxy_Click(object sender, RoutedEventArgs e)
+	private async void StartRoleProxy_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
-			if (!(sender is FrameworkElement frameworkElement) || !(frameworkElement.Tag is RoleStartTag roleStartTag) || roleStartTag.Account == null)
+			if (!(sender is FrameworkElement { Tag: RoleStartTag { Account: not null } roleStartTag }))
 			{
 				return;
 			}
@@ -1602,8 +1520,8 @@ public sealed partial class ProxyCapturePage : Page
 			int targetPort = roleStartTag.TargetPort;
 			if (string.IsNullOrWhiteSpace(targetHost) || targetPort <= 0)
 			{
-				ServerPreset? current = SelectedPreset();
-				targetHost = (current?.Host) ?? _fallbackHost;
+				ServerPreset current = SelectedPreset();
+				targetHost = current?.Host ?? _fallbackHost;
 				targetPort = ((current != null && current.Port > 0) ? current.Port : _fallbackPort);
 			}
 			if (string.IsNullOrWhiteSpace(targetHost) || targetPort <= 0)
@@ -1634,7 +1552,8 @@ public sealed partial class ProxyCapturePage : Page
 				}
 			};
 			ProxyCaptureService.TargetFromHandshake = true;
-			ProxyCaptureService.StartBatch(list, targetHost, targetPort);
+			// 2026-12-13：绑定/监听创建移到线程池，避免 UI 线程同步阻塞造成“未响应”卡顿。
+			await Task.Run(() => ProxyCaptureService.StartBatch(list, targetHost, targetPort));
 			if (!ProxyCaptureService.IsRunning)
 			{
 				MainWindow.Instance?.ShowToast("代理启动失败（端口可能被占用）", false);
@@ -1660,19 +1579,14 @@ public sealed partial class ProxyCapturePage : Page
 	{
 		try
 		{
-			if (!(sender is FrameworkElement frameworkElement) || !(frameworkElement.Tag is ProxyCaptureService.ActiveBindingInfo binding) || binding.ListenPort < 1)
+			if (sender is FrameworkElement { Tag: ProxyCaptureService.ActiveBindingInfo { ListenPort: >=1 } binding })
 			{
-				return;
+				bool ok = ProxyCaptureService.StopPort(binding.ListenPort);
+				int cards = (ok ? NexusEndpointService.DisableBotCardsForPorts(new int[1] { binding.ListenPort }) : 0);
+				MainWindow.Instance?.ShowToast(ok ? ("已停止 127.0.0.1:" + binding.ListenPort + ((cards > 0) ? "（机器人卡片已停用）" : "")) : ("127.0.0.1:" + binding.ListenPort + " 没有可停止的代理"), ok);
+				SyncUiState();
+				RefreshStatusCards();
 			}
-			// 「停止这一行角色」：服务器代理与机器人代理都按这个端口停。
-			// 机器人自启占住同一端口时，旧实现只拒绝、不停，按钮看起来完全没反应。
-			bool ok = ProxyCaptureService.StopPort(binding.ListenPort);
-			int cards = ok ? NexusEndpointService.DisableBotCardsForPorts(new int[1] { binding.ListenPort }) : 0;
-			MainWindow.Instance?.ShowToast(ok
-				? ("已停止 127.0.0.1:" + binding.ListenPort + (cards > 0 ? "（机器人卡片已停用）" : ""))
-				: ("127.0.0.1:" + binding.ListenPort + " 没有可停止的代理"), ok);
-			SyncUiState();
-			RefreshStatusCards();
 		}
 		catch (Exception ex)
 		{
@@ -1684,15 +1598,14 @@ public sealed partial class ProxyCapturePage : Page
 	{
 		try
 		{
-			if (!(sender is FrameworkElement frameworkElement) || !(frameworkElement.Tag is ProxyCaptureService.ActiveBindingInfo binding) || binding.ListenPort < 1)
+			if (sender is FrameworkElement { Tag: ProxyCaptureService.ActiveBindingInfo { ListenPort: >=1 } binding })
 			{
-				return;
+				string text = "127.0.0.1:" + binding.ListenPort;
+				DataPackage dataPackage = new DataPackage();
+				dataPackage.SetText(text);
+				Clipboard.SetContent(dataPackage);
+				MainWindow.Instance?.ShowToast("已复制代理入口 " + text, true);
 			}
-			string text = "127.0.0.1:" + binding.ListenPort;
-			global::Windows.ApplicationModel.DataTransfer.DataPackage dataPackage = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
-			dataPackage.SetText(text);
-			global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dataPackage);
-			MainWindow.Instance?.ShowToast("已复制代理入口 " + text, true);
 		}
 		catch (Exception ex)
 		{
@@ -1704,12 +1617,26 @@ public sealed partial class ProxyCapturePage : Page
 	{
 		try
 		{
-			if (!(sender is FrameworkElement frameworkElement) || !(frameworkElement.Tag is Tuple<AccountStore.LocalAccount?, string?> tuple) || tuple.Item1 == null)
+			Tuple<AccountStore.LocalAccount?, string?> tuple = default;
+			int num;
+			if (sender is FrameworkElement { Tag: var tag })
+			{
+				tuple = tag as Tuple<AccountStore.LocalAccount, string>;
+				if (tuple != null)
+				{
+					num = ((tuple.Item1 == null) ? 1 : 0);
+					goto IL_0070;
+				}
+			}
+			num = 1;
+			goto IL_0070;
+			IL_0070:
+			if (num != 0)
 			{
 				return;
 			}
 			AccountStore.LocalAccount localAccount = tuple.Item1;
-			string? text = tuple.Item2;
+			string text = tuple.Item2;
 			List<string> list = new List<string>();
 			if (!string.IsNullOrWhiteSpace(text) && localAccount.ServerRoles != null && localAccount.ServerRoles.TryGetValue(text, out var value) && value != null)
 			{
@@ -1741,7 +1668,7 @@ public sealed partial class ProxyCapturePage : Page
 				comboBox.Items.Add(item2.Name);
 			}
 			comboBox.Items.Add("＋ 新建分组…");
-			comboBox.SelectedIndex = ((list2.Count > 0) ? 0 : list2.Count);
+			comboBox.SelectedIndex = ((list2.Count <= 0) ? list2.Count : 0);
 			TextBox textBox = new TextBox
 			{
 				Header = "新分组名称（选择新建时生效）",
@@ -1754,12 +1681,11 @@ public sealed partial class ProxyCapturePage : Page
 			Dictionary<string, CheckBox> dictionary = new Dictionary<string, CheckBox>();
 			foreach (string item3 in list)
 			{
-				CheckBox checkBox = new CheckBox
+				CheckBox checkBox = (dictionary[item3] = new CheckBox
 				{
 					Content = item3,
 					IsChecked = false
-				};
-				dictionary[item3] = checkBox;
+				});
 				stackPanel.Children.Add(checkBox);
 			}
 			StackPanel stackPanel2 = new StackPanel
@@ -1789,24 +1715,27 @@ public sealed partial class ProxyCapturePage : Page
 				CloseButtonText = "取消",
 				DefaultButton = ContentDialogButton.Primary,
 				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-				XamlRoot = base.XamlRoot
+				XamlRoot = XamlRoot
 			};
 			if (await DialogGate.ShowAsync(contentDialog) != ContentDialogResult.Primary)
 			{
 				return;
 			}
 			appSettings = SettingsManager.Instance;
-			appSettings.ProxyGroups ??= new List<ProxyGroup>();
+			AppSettings appSettings2 = appSettings;
+			if (appSettings2.ProxyGroups == null)
+			{
+				appSettings2.ProxyGroups = new List<ProxyGroup>();
+			}
 			ProxyGroup proxyGroup;
-			bool flag = comboBox.SelectedIndex >= list2.Count || string.IsNullOrWhiteSpace(comboBox.SelectedItem as string);
-			if (flag)
+			if (comboBox.SelectedIndex >= list2.Count || string.IsNullOrWhiteSpace(comboBox.SelectedItem as string))
 			{
 				string text2 = textBox.Text.Trim();
 				if (string.IsNullOrEmpty(text2))
 				{
 					text2 = "新分组" + DateTime.Now.ToString("MMdd-HHmmss");
 				}
-				proxyGroup = appSettings.ProxyGroups!.FirstOrDefault((ProxyGroup g) => string.Equals(g.Name, text2, StringComparison.Ordinal));
+				proxyGroup = appSettings.ProxyGroups.FirstOrDefault((ProxyGroup g) => string.Equals(g.Name, text2, StringComparison.Ordinal));
 				if (proxyGroup == null)
 				{
 					proxyGroup = new ProxyGroup
@@ -1814,47 +1743,43 @@ public sealed partial class ProxyCapturePage : Page
 						Name = text2,
 						ServerName = (text ?? "")
 					};
-					appSettings.ProxyGroups!.Add(proxyGroup);
+					appSettings.ProxyGroups.Add(proxyGroup);
 				}
 			}
 			else
 			{
-				proxyGroup = appSettings.ProxyGroups![Math.Max(0, comboBox.SelectedIndex)];
+				proxyGroup = appSettings.ProxyGroups[Math.Max(0, comboBox.SelectedIndex)];
 			}
-			int num = Math.Max(20000, appSettings.GroupPortBase);
-			int num2 = 0;
+			int num2 = Math.Max(20000, appSettings.GroupPortBase);
+			int num3 = 0;
 			foreach (string item4 in list)
 			{
-				if (dictionary[item4].IsChecked != true)
+				if (dictionary[item4].IsChecked == true && !proxyGroup.Roles.Any((ProxyGroupRole r) => string.Equals(r.Channel, localAccount.Channel, StringComparison.Ordinal) && string.Equals(r.Account, localAccount.Account, StringComparison.Ordinal) && string.Equals(r.RoleName, item4, StringComparison.Ordinal) && string.Equals(r.ServerName, text ?? "", StringComparison.Ordinal)))
 				{
-					continue;
-				}
-				bool flag2 = proxyGroup.Roles.Any((ProxyGroupRole r) => string.Equals(r.Channel, localAccount.Channel, StringComparison.Ordinal) && string.Equals(r.Account, localAccount.Account, StringComparison.Ordinal) && string.Equals(r.RoleName, item4, StringComparison.Ordinal) && string.Equals(r.ServerName, text ?? "", StringComparison.Ordinal));
-				if (!flag2)
-				{
-					int num3 = ProxyCaptureService.NextFreePort(num);
-					if (num3 < 1)
+					int num4 = ProxyCaptureService.NextFreePort(num2);
+					if (num4 < 1)
 					{
-						num3 = num;
+						num4 = num2;
 					}
-					num = num3 + 1;
+					num2 = num4 + 1;
 					proxyGroup.Roles.Add(new ProxyGroupRole
 					{
 						Channel = (localAccount.Channel ?? ""),
 						Account = (localAccount.Account ?? ""),
 						RoleName = item4,
 						ServerName = (text ?? ""),
-						ListenPort = num3
+						ListenPort = num4
 					});
-					num2++;
+					num3++;
 				}
 			}
 			SettingsManager.Save(appSettings);
-			MainWindow.Instance?.ShowToast((num2 > 0) ? $"已把 {num2} 个角色加入分组「{proxyGroup.Name}」" : "所选角色已在分组中", false);
+			MainWindow.Instance?.ShowToast((num3 > 0) ? $"已把 {num3} 个角色加入分组「{proxyGroup.Name}」" : "所选角色已在分组中", false);
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "账号角色分组失败");
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "账号角色分组失败");
 		}
 	}
 
@@ -1894,13 +1819,13 @@ public sealed partial class ProxyCapturePage : Page
 			ServerPreset serverPreset = (string.IsNullOrWhiteSpace(item.Key) ? null : ServerPresets.Find(item.Key));
 			rowsRoot.Children.Add(new TextBlock
 			{
-				Text = "◆ " + ((string.IsNullOrWhiteSpace(item.Key)) ? "未知服务器" : (item.Key + ((serverPreset == null) ? "" : $"（{serverPreset.Host}:{serverPreset.Port}）"))),
+				Text = "◆ " + (string.IsNullOrWhiteSpace(item.Key) ? "未知服务器" : (item.Key + ((serverPreset == null) ? "" : $"（{serverPreset.Host}:{serverPreset.Port}）"))),
 				FontSize = 13.5,
 				FontWeight = FontWeights.SemiBold,
 				Opacity = 0.95
 			});
 			foreach (IGrouping<int, ProxyCaptureService.ActiveBindingInfo> item2 in from b in item
-					group b by b.AuthAccountIndex)
+				group b by b.AuthAccountIndex)
 			{
 				rowsRoot.Children.Add(new TextBlock
 				{
@@ -1937,7 +1862,16 @@ public sealed partial class ProxyCapturePage : Page
 		{
 			Title = "查看端口",
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-			XamlRoot = base.XamlRoot
+			XamlRoot = XamlRoot,
+			// 2026-12-13：背景图片模式下弹窗不能跟着透明——按明暗主题给实色背景，
+			// 同时补一圈边框消除右边框"沉边"。
+			Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(ThemeHelper.IsDark
+				? Windows.UI.Color.FromArgb(255, 32, 32, 36)
+				: Windows.UI.Color.FromArgb(255, 248, 248, 250)),
+			BorderThickness = new Thickness(1.0),
+			BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(ThemeHelper.IsDark
+				? Windows.UI.Color.FromArgb(255, 90, 90, 100)
+				: Windows.UI.Color.FromArgb(255, 210, 210, 218))
 		};
 		Button button2 = new Button
 		{
@@ -1952,7 +1886,7 @@ public sealed partial class ProxyCapturePage : Page
 		};
 		stackPanel.Children.Add(button2);
 		contentDialog.Content = stackPanel;
-		_ = DialogGate.ShowAsync(contentDialog);
+		DialogGate.ShowAsync(contentDialog);
 	}
 
 	private FrameworkElement BuildPortRow(string label, string address)
@@ -2004,9 +1938,22 @@ public sealed partial class ProxyCapturePage : Page
 			MinHeight = 32.0,
 			Tag = address
 		};
-		button.Click += async delegate(object s, RoutedEventArgs e)
+		button.Click += async (object s, RoutedEventArgs e) =>
 		{
-			if (s is Button button2 && button2.Tag is string text)
+			Button button2 = s as Button;
+			string text = default;
+			int num;
+			if ((object)button2 != null)
+			{
+				object tag = button2.Tag;
+				text = tag as string;
+				num = ((text != null) ? 1 : 0);
+			}
+			else
+			{
+				num = 0;
+			}
+			if (num != 0)
 			{
 				try
 				{
@@ -2094,7 +2041,7 @@ public sealed partial class ProxyCapturePage : Page
 
 	private static IEnumerable<IGrouping<string, ProxyCaptureService.ActiveBindingInfo>> GroupBindingsByServer(List<ProxyCaptureService.ActiveBindingInfo> bindings)
 	{
-		return bindings.GroupBy(delegate(ProxyCaptureService.ActiveBindingInfo b)
+		return bindings.GroupBy((ProxyCaptureService.ActiveBindingInfo b) =>
 		{
 			object obj;
 			if (!string.IsNullOrWhiteSpace(b.TargetHost))
@@ -2175,8 +2122,8 @@ public sealed partial class ProxyCapturePage : Page
 			Title = "清理日志",
 			Content = ((num > 0) ? $"已清理 {num} 个日志文件(保留今天的应用日志)" : "没有可清理的日志"),
 			CloseButtonText = "确定",
-			XamlRoot = base.XamlRoot,
-			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
+			XamlRoot = XamlRoot,
+			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
 		}.ShowAsync();
 	}
 
@@ -2217,7 +2164,6 @@ public sealed partial class ProxyCapturePage : Page
 		return "";
 	}
 
-	/// <summary>快速候选：注册表卸载项 + 各固定盘根目录两层浅扫（深度扫描留给手动「查找」按钮）。实现已抽到 PclLocator 供更新页复用。</summary>
 	private static List<string> FindPclCandidatesFast()
 	{
 		return PclLocator.FindPclCandidatesFast();
@@ -2254,8 +2200,7 @@ public sealed partial class ProxyCapturePage : Page
 		{
 			PclInjectCptdCheck.IsEnabled = isEnabled;
 		}
-		// 「启动启动器」按钮：选中有效程序路径后要立刻从淡色禁用态变为可点。
-		Button? launch = XamlScope.Find(this, "PclGameLaunchButton") as Button ?? PclLaunchButton;
+		Button launch = (XamlScope.Find(this, "PclGameLaunchButton") as Button) ?? PclLaunchButton;
 		if (launch != null)
 		{
 			launch.IsEnabled = isEnabled;
@@ -2264,19 +2209,18 @@ public sealed partial class ProxyCapturePage : Page
 
 	private void PclOption_Changed(object sender, RoutedEventArgs e)
 	{
-		if (_suppressPclOption)
+		if (!_suppressPclOption)
 		{
-			return;
-		}
-		AppSettings instance = SettingsManager.Instance;
-		bool flag = instance.PclInjectCptd;
-		instance.PclAutoLaunchGame = PclAutoLaunchCheck.IsChecked == true;
-		instance.AutoStartPcl = PclAutoStartCheck.IsChecked == true;
-		instance.PclInjectCptd = PclInjectCptdCheck?.IsChecked == true;
-		SettingsManager.Save(instance);
-		if (instance.PclInjectCptd != flag)
-		{
-			_ = ApplyCptdToggleAsync();
+			AppSettings instance = SettingsManager.Instance;
+			bool flag = instance.PclInjectCptd;
+			instance.PclAutoLaunchGame = PclAutoLaunchCheck.IsChecked == true;
+			instance.AutoStartPcl = PclAutoStartCheck.IsChecked == true;
+			instance.PclInjectCptd = (PclInjectCptdCheck?.IsChecked == true);
+			SettingsManager.Save(instance);
+			if (instance.PclInjectCptd != flag)
+			{
+				ApplyCptdToggleAsync();
+			}
 		}
 	}
 
@@ -2317,7 +2261,6 @@ public sealed partial class ProxyCapturePage : Page
 		return proxyListenPort;
 	}
 
-	/// <summary>打开「更多显示」模组下载页（2026-11-20：玩家自主下载/更换模组，注入按钮已移除）。</summary>
 	private void PclMoreLink_Click(object sender, RoutedEventArgs e)
 	{
 		try
@@ -2326,12 +2269,12 @@ public sealed partial class ProxyCapturePage : Page
 			{
 				StartInfo = new ProcessStartInfo
 				{
-					FileName = ModInjectService.MoreShowDownloadPage,
+					FileName = "https://elementsystem.xyz/downloads/",
 					UseShellExecute = true
 				}
 			};
 			p.Start();
-			LogHelper.Log("[PCL] 已打开更多显示模组下载页：" + ModInjectService.MoreShowDownloadPage);
+			LogHelper.Log("[PCL] 已打开更多显示模组下载页：https://elementsystem.xyz/downloads/");
 		}
 		catch (Exception ex)
 		{
@@ -2340,15 +2283,12 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	/// <summary>把内置 MhyCPTD 模组（程序 Mods 目录里最新的 MhyCPTD-*.jar）复制到桌面（2026-11-20 新增）。</summary>
 	private void PclCopyCptd_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
 			string mods = ModInjectService.ModsDirectory();
-			string src = Directory.GetFiles(mods, "MhyCPTD-*.jar")
-				.OrderByDescending(File.GetLastWriteTimeUtc)
-				.FirstOrDefault() ?? "";
+			string src = Directory.GetFiles(mods, "MhyCPTD-*.jar").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() ?? "";
 			if (src.Length == 0 || !File.Exists(src))
 			{
 				MainWindow.Instance?.ShowToast("未找到内置 CPTD 模组（程序 Mods 目录无 MhyCPTD-*.jar）");
@@ -2358,7 +2298,7 @@ public sealed partial class ProxyCapturePage : Page
 			string dest = Path.Combine(desktop, Path.GetFileName(src));
 			File.Copy(src, dest, overwrite: true);
 			LogHelper.Log("[PCL] 内置 CPTD 已复制到桌面：" + dest);
-			MainWindow.Instance?.ShowToast("已复制到桌面：" + Path.GetFileName(src) + "，请自行放入客户端 mods 文件夹", ok: true);
+			MainWindow.Instance?.ShowToast("已复制到桌面：" + Path.GetFileName(src) + "，请自行放入客户端 mods 文件夹", true);
 		}
 		catch (Exception ex)
 		{
@@ -2384,24 +2324,15 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	/// <summary>
-	/// 我的世界实例启动器区版式重建（兼容旧预编译 XBF）：
-	/// 移除「允许局域网设备连接」「指定端口」行；标题改为「我的世界实例启动器」；
-	/// 加回「启动启动器」按钮（选中 PCL / 其它 MC 启动器后可在程序内直接启动），
-	/// 并保留「打开链接」「复制到桌面」。
-	/// XAML 不参与编译（运行时加载预编译 .xbf），标题与启动按钮都要在这里运行时兜底创建。
-	/// </summary>
 	private void ReconcilePclSection()
 	{
 		try
 		{
-			// 1) 允许局域网设备连接：摘除勾选框（设置值 AllowLanListen 仍生效，只是不再提供界面开关）
 			if (XamlScope.Find(this, "LanListenCheck") is FrameworkElement lan)
 			{
 				(lan.Parent as Panel)?.Children.Remove(lan);
 			}
-			// 2) 指定端口行（文字 + 输入框）整行摘除
-			if (XamlScope.Find(this, "PclJoinPortBox") is FrameworkElement portBox && portBox.Parent is Panel portRow)
+			if (XamlScope.Find(this, "PclJoinPortBox") is FrameworkElement { Parent: Panel portRow } portBox)
 			{
 				if (portRow.Parent is Panel portHost)
 				{
@@ -2412,15 +2343,11 @@ public sealed partial class ProxyCapturePage : Page
 					portRow.Children.Remove(portBox);
 				}
 			}
-			// 3) 标题：旧 XBF 里仍是「PCL 启动器」，运行时改成「我的世界实例启动器」
-			// TextBlock 没有 x:Name 也不是 ContentControl，XamlScope.FindByContent 找不到，
-			// 只能沿逻辑树（Panel.Children / Border.Child）递归找。
-			TextBlock? title = FindTextBlockByText(PclSection, "PCL 启动器");
+			TextBlock title = FindTextBlockByText(PclSection, "PCL 启动器");
 			if (title != null)
 			{
 				title.Text = "我的世界实例启动器";
 			}
-			// 3b) 文案：旧 XBF 里仍是旧文字，运行时改成新文案。
 			if (PclFindButton != null && string.Equals(PclFindButton.Content as string, "查找此电脑上的PCL", StringComparison.Ordinal))
 			{
 				PclFindButton.Content = "查找我的世界启动器";
@@ -2433,21 +2360,17 @@ public sealed partial class ProxyCapturePage : Page
 			{
 				PclPathBox.PlaceholderText = "启动器路径，如 G:\\PCL\\PCL2.exe";
 			}
-			// 3c) 「打开版本文件夹」按钮：旧 XBF 里没有，运行时补一个插到「打开mods」右边。
 			EnsureVersionsButton();
-			// 4) 按钮行整行重建：统一为「启动启动器 / 打开链接 / 复制到桌面」三个按钮。
-			// 旧 XBF 只有 PclGameLaunchButton（无 PclMoreLinkButton/PclCopyCptdButton），
-			// 新 XBF 三个都有；两种都先摘掉旧行，再用复用+补建得到的按钮建新行插回原位。
-			Panel? btnRowHost = null;
+			Panel btnRowHost = null;
 			int btnRowIndex = -1;
-			Panel? oldRow = null;
-			if (XamlScope.Find(this, "PclMoreLinkButton") is FrameworkElement more && more.Parent is Panel moreRow && moreRow.Parent is Panel moreHost)
+			Panel oldRow = null;
+			if (XamlScope.Find(this, "PclMoreLinkButton") is FrameworkElement { Parent: Panel { Parent: Panel moreHost } moreRow })
 			{
 				btnRowHost = moreHost;
 				btnRowIndex = moreHost.Children.IndexOf(moreRow);
 				oldRow = moreRow;
 			}
-			else if (XamlScope.Find(this, "PclGameLaunchButton") is FrameworkElement oldBtn && oldBtn.Parent is Panel gRow && gRow.Parent is Panel gHost)
+			else if (XamlScope.Find(this, "PclGameLaunchButton") is FrameworkElement { Parent: Panel { Parent: Panel gHost } gRow })
 			{
 				btnRowHost = gHost;
 				btnRowIndex = gHost.Children.IndexOf(gRow);
@@ -2455,7 +2378,6 @@ public sealed partial class ProxyCapturePage : Page
 			}
 			if (btnRowHost != null && btnRowIndex >= 0)
 			{
-				// 复用可视化树里已有的按钮，或从字段/新建补齐
 				Button launch = XamlScope.Find(this, "PclGameLaunchButton") as Button;
 				if (launch == null)
 				{
@@ -2474,10 +2396,7 @@ public sealed partial class ProxyCapturePage : Page
 					copyCptd = PclCopyCptdButton ?? (PclCopyCptdButton = CreatePclActionButton("复制到桌面", PclCopyCptd_Click));
 				}
 				PclCopyCptdButton = copyCptd;
-				// 幂等挂接（先摘后挂，避免重建时重复触发）
 				launch.Content = "启动启动器";
-				// 旧 XBF 里的 PclGameLaunchButton 原本是禁用态（原来的「启动PCL我的世界」被停用），
-				// 复用时必须显式打开，否则选中程序后按钮仍然是淡的、点不动。
 				launch.IsEnabled = File.Exists(PclPathBox.Text.Trim());
 				launch.Click -= PclGameLaunch_Click;
 				launch.Click += PclGameLaunch_Click;
@@ -2485,8 +2404,8 @@ public sealed partial class ProxyCapturePage : Page
 				moreLink.Click += PclMoreLink_Click;
 				copyCptd.Click -= PclCopyCptd_Click;
 				copyCptd.Click += PclCopyCptd_Click;
-				// 从旧行摘下按钮，整行移除后用三个按钮建新行插回原位
-				foreach (Button b in new[] { launch, moreLink, copyCptd })
+				Button[] array = new Button[3] { launch, moreLink, copyCptd };
+				foreach (Button b in array)
 				{
 					if (b.Parent is Panel oldParent)
 					{
@@ -2497,7 +2416,11 @@ public sealed partial class ProxyCapturePage : Page
 				{
 					btnRowHost.Children.Remove(oldRow);
 				}
-				StackPanel newRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8.0 };
+				StackPanel newRow = new StackPanel
+				{
+					Orientation = Orientation.Horizontal,
+					Spacing = 8.0
+				};
 				newRow.Children.Add(launch);
 				newRow.Children.Add(moreLink);
 				newRow.Children.Add(copyCptd);
@@ -2505,33 +2428,28 @@ public sealed partial class ProxyCapturePage : Page
 			}
 			LogHelper.Log("[PCL] 区块版式已重建（标题=我的世界实例启动器；含启动启动器/打开链接/复制到桌面）");
 		}
-		catch (Exception exRecon)
+		catch (Exception ex)
 		{
-			LogHelper.LogError(exRecon, "[PCL] 区块版式重建失败");
+			LogHelper.LogError(ex, "[PCL] 区块版式重建失败");
 		}
 	}
 
-	/// <summary>「启动启动器」按钮：在程序内直接启动用户选中的 PCL / 其它我的世界启动器。</summary>
 	private void PclGameLaunch_Click(object sender, RoutedEventArgs e)
 	{
 		LaunchPclProcess();
 	}
 
-	/// <summary>
-	/// 「打开版本文件夹」按钮：旧 XBF 里没有该控件，运行时补建并插到「打开mods」右边；
-	/// 新 XBF 已提供则复用并挂事件（幂等）。
-	/// </summary>
 	private void EnsureVersionsButton()
 	{
 		try
 		{
-			Button? btn = XamlScope.Find(this, "PclVersionsButton") as Button ?? PclVersionsButton;
+			Button btn = (XamlScope.Find(this, "PclVersionsButton") as Button) ?? PclVersionsButton;
 			if (btn == null)
 			{
 				btn = CreatePclActionButton("打开版本文件夹", PclVersions_Click);
 				btn.Name = "PclVersionsButton";
 				PclVersionsButton = btn;
-				FrameworkElement? mods = XamlScope.Find(this, "PclModsButton") as FrameworkElement;
+				FrameworkElement mods = XamlScope.Find(this, "PclModsButton") as FrameworkElement;
 				if (mods?.Parent is Panel row)
 				{
 					int idx = row.Children.IndexOf(mods);
@@ -2539,8 +2457,8 @@ public sealed partial class ProxyCapturePage : Page
 				}
 				else if (PclPathBox?.Parent is Panel pathRow)
 				{
-					int idx = pathRow.Children.IndexOf(PclPathBox);
-					pathRow.Children.Insert(Math.Min(idx + 3, pathRow.Children.Count), btn);
+					int idx2 = pathRow.Children.IndexOf(PclPathBox);
+					pathRow.Children.Insert(Math.Min(idx2 + 3, pathRow.Children.Count), btn);
 				}
 			}
 			else
@@ -2556,7 +2474,6 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	/// <summary>打开当前启动器对应的 Minecraft 版本容器文件夹（versions / version）。</summary>
 	private void PclVersions_Click(object sender, RoutedEventArgs e)
 	{
 		string pclPath = PclPathBox.Text.Trim();
@@ -2568,15 +2485,15 @@ public sealed partial class ProxyCapturePage : Page
 		try
 		{
 			string baseDir = Path.GetDirectoryName(pclPath) ?? "";
-			string? versions = null;
-			// 依次尝试：启动器同目录 .minecraft\versions、version；启动器同目录 versions、version
-			foreach (string candidate in new[]
+			string versions = null;
+			string[] array = new string[4]
 			{
 				Path.Combine(baseDir, ".minecraft", "versions"),
 				Path.Combine(baseDir, ".minecraft", "version"),
 				Path.Combine(baseDir, "versions"),
 				Path.Combine(baseDir, "version")
-			})
+			};
+			foreach (string candidate in array)
 			{
 				if (Directory.Exists(candidate))
 				{
@@ -2602,7 +2519,6 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	/// <summary>沿逻辑树找指定文本的 TextBlock（TextBlock 无 x:Name，XamlScope.Find 找不到）。</summary>
 	private static TextBlock? FindTextBlockByText(object node, string text, int depth = 0)
 	{
 		if (node == null || depth > 32)
@@ -2615,55 +2531,60 @@ public sealed partial class ProxyCapturePage : Page
 		}
 		if (node is Panel panel)
 		{
-			foreach (object child in panel.Children)
+			foreach (UIElement child in panel.Children)
 			{
-				TextBlock? found = FindTextBlockByText(child, text, depth + 1);
+				TextBlock found = FindTextBlockByText(child, text, depth + 1);
 				if (found != null)
 				{
 					return found;
 				}
 			}
 		}
-		else if (node is Border border)
+		else
 		{
-			return FindTextBlockByText(border.Child, text, depth + 1);
-		}
-		else if (node is ContentControl cc)
-		{
-			return FindTextBlockByText(cc.Content, text, depth + 1);
+			if (node is Border border)
+			{
+				return FindTextBlockByText(border.Child, text, depth + 1);
+			}
+			if (node is ContentControl cc)
+			{
+				return FindTextBlockByText(cc.Content, text, depth + 1);
+			}
 		}
 		return null;
 	}
 
 	private static Button CreatePclActionButton(string text, RoutedEventHandler onClick)
 	{
-		Button b = new Button { Content = text };
+		Button b = new Button
+		{
+			Content = text
+		};
 		b.Click += onClick;
 		return b;
 	}
 
 	private void AddPclCptdToggle()
 	{
-		if (PclInjectCptdCheck != null || !(PclAutoStartCheck?.Parent is Panel row) || !(row.Parent is Panel section))
+		if (!(PclInjectCptdCheck != null) && PclAutoStartCheck?.Parent is Panel { Parent: Panel section } row)
 		{
-			return;
+			PclInjectCptdCheck = new CheckBox
+			{
+				Content = "注入 MhyCPTD 模组（关闭时自动禁用）",
+				Margin = PclAutoStartCheck.Margin,
+				IsChecked = SettingsManager.Instance.PclInjectCptd
+			};
+			StackPanel cptdRow = new StackPanel
+			{
+				Orientation = Orientation.Horizontal,
+				Spacing = 16.0,
+				Margin = row.Margin
+			};
+			cptdRow.Children.Add(PclInjectCptdCheck);
+			section.Children.Insert(section.Children.IndexOf(row) + 1, cptdRow);
+			PclInjectCptdCheck.Checked += PclOption_Changed;
+			PclInjectCptdCheck.Unchecked += PclOption_Changed;
 		}
-		PclInjectCptdCheck = new CheckBox
-		{
-			Content = "注入 MhyCPTD 模组（关闭时自动禁用）",
-			Margin = PclAutoStartCheck.Margin,
-			IsChecked = SettingsManager.Instance.PclInjectCptd
-		};
-		StackPanel cptdRow = new StackPanel
-		{
-			Orientation = Orientation.Horizontal,
-			Spacing = 16.0,
-			Margin = row.Margin
-		};
-		cptdRow.Children.Add(PclInjectCptdCheck);
-		section.Children.Insert(section.Children.IndexOf(row) + 1, cptdRow);
-		PclInjectCptdCheck.Checked += PclOption_Changed;
-		PclInjectCptdCheck.Unchecked += PclOption_Changed;
 	}
 
 	private async Task ApplyCptdToggleAsync()
@@ -2676,7 +2597,7 @@ public sealed partial class ProxyCapturePage : Page
 		bool injectCptd = SettingsManager.Instance.PclInjectCptd;
 		try
 		{
-			var (_, text) = await Task.Run(() => ModInjectService.InjectAll(path, injectCptd));
+			string text = (await Task.Run(() => ModInjectService.InjectAll(path, injectCptd))).Item2;
 			LogHelper.Log("[模组注入] CPTD 开关切换为" + (injectCptd ? "启用" : "禁用") + "：" + text);
 			MainWindow.Instance?.ShowToast((injectCptd ? "已启用 MhyCPTD 注入" : "已禁用 MhyCPTD（模组已停用）") + "：" + text);
 			UpdatePclHint(path);
@@ -2712,7 +2633,7 @@ public sealed partial class ProxyCapturePage : Page
 	private void LaunchPclProcess()
 	{
 		string text = PclPathBox.Text.Trim();
-		string jvmMsg = PclLauncherService.WriteJvmArgs(text, out var jvmWritten);
+		string jvmMsg = PclLauncherService.WriteJvmArgs(text, out var _);
 		LogHelper.Log("[PCL] " + jvmMsg);
 		if (!PclLauncherService.Launch(text))
 		{
@@ -2735,7 +2656,8 @@ public sealed partial class ProxyCapturePage : Page
 			{
 				string[] array = File.ReadAllLines(path);
 				string[] array2 = array;
-				foreach (string text3 in array2)
+				string[] array3 = array2;
+				foreach (string text3 in array3)
 				{
 					if (text3.StartsWith("Version:"))
 					{
@@ -2794,7 +2716,6 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	// 主题笔刷统一走 ThemeHelper（App.xaml 未定义 ThemeDictionaries，本地查表在深色主题下会拿到浅色画笔）
 	private static Brush? ThemeBrush(string key)
 	{
 		return ThemeHelper.Resolve(key);
@@ -2805,7 +2726,8 @@ public sealed partial class ProxyCapturePage : Page
 		List<string> list = new List<string>();
 		DriveInfo[] drives = DriveInfo.GetDrives();
 		DriveInfo[] array = drives;
-		foreach (DriveInfo driveInfo in array)
+		DriveInfo[] array2 = array;
+		foreach (DriveInfo driveInfo in array2)
 		{
 			if (driveInfo.IsReady && (driveInfo.DriveType == DriveType.Fixed || driveInfo.DriveType == DriveType.Removable))
 			{
@@ -2934,7 +2856,7 @@ public sealed partial class ProxyCapturePage : Page
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Primary,
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-			XamlRoot = base.XamlRoot,
+			XamlRoot = XamlRoot
 		}.ShowAsync() == ContentDialogResult.Primary && list3.SelectedIndex >= 0 && list3.SelectedIndex < found.Count)
 		{
 			PclPathBox.Text = found[list3.SelectedIndex];
@@ -2964,7 +2886,7 @@ public sealed partial class ProxyCapturePage : Page
 				CloseButtonText = "取消",
 				DefaultButton = ContentDialogButton.Primary,
 				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-				XamlRoot = base.XamlRoot,
+				XamlRoot = XamlRoot
 			}.ShowAsync() == ContentDialogResult.Primary)
 			{
 				MainWindow.Instance?.NavigateTo("LoginPage");
@@ -2997,9 +2919,7 @@ public sealed partial class ProxyCapturePage : Page
 			};
 			menuFlyout.Items.Add(menuFlyoutItem2);
 		}
-		// 「一键启动」按钮已移除（2026-12-02）；若仍从旧 XBF 触发，用事件源做锚点，
-		// 避免 ShowAt(OneClickStartButton) 在按钮已被移出树后抛异常。
-		menuFlyout.ShowAt(sender as FrameworkElement ?? OneClickStartButton ?? StartButton);
+		menuFlyout.ShowAt((sender as FrameworkElement) ?? OneClickStartButton ?? StartButton);
 	}
 
 	private async Task OneClickStartWithPresetAsync(ServerPreset preset, int port)
@@ -3018,9 +2938,9 @@ public sealed partial class ProxyCapturePage : Page
 		bool started = false;
 		ProxyStartDialog dialog = new ProxyStartDialog(port, preset.Host, preset.Port, preset.Name, stopOnStart: false, enableAutoPcl: true)
 		{
-			XamlRoot = base.XamlRoot
+			XamlRoot = XamlRoot
 		};
-		dialog.ProxyStarted += delegate
+		dialog.ProxyStarted += () =>
 		{
 			started = true;
 		};
@@ -3062,7 +2982,7 @@ public sealed partial class ProxyCapturePage : Page
 
 	private async Task BringPclToFrontAsync()
 	{
-		await Task.Run(delegate
+		await Task.Run(() =>
 		{
 			try
 			{
@@ -3073,7 +2993,8 @@ public sealed partial class ProxyCapturePage : Page
 					{
 						Process[] processes = Process.GetProcesses();
 						Process[] array = processes;
-						foreach (Process process in array)
+						Process[] array2 = array;
+						foreach (Process process in array2)
 						{
 							if (process.ProcessName.StartsWith("PCL", StringComparison.OrdinalIgnoreCase) && process.MainWindowHandle != IntPtr.Zero)
 							{
@@ -3102,7 +3023,7 @@ public sealed partial class ProxyCapturePage : Page
 			Content = message + "\n\n" + OneClickFlavor[Random.Shared.Next(OneClickFlavor.Length)],
 			CloseButtonText = "好的",
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-			XamlRoot = base.XamlRoot,
+			XamlRoot = XamlRoot
 		}.ShowAsync();
 	}
 
@@ -3131,12 +3052,45 @@ public sealed partial class ProxyCapturePage : Page
 		}
 	}
 
-	
-	
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
 	[DebuggerNonUserCode]
 	public IComponentConnector GetBindingConnector(int connectionId, object target)
 	{
 		return null;
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void InitializeComponent()
+	{
+		Uri resourceLocator = new Uri("ms-appx:///Pages/ProxyCapturePage.xaml");
+		Application.LoadComponent(this, resourceLocator, ComponentResourceLocation.Application);
+		XamlScope.Bind(this);
+		XamlScope.Wire(XamlScope.Find(this, "ClearSessionsButton"), "Click", this, "ClearSessions_Click");
+		XamlScope.Wire(XamlScope.Find(this, "StopButton"), "Click", this, "StopButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "CleanLogsButton"), "Click", this, "CleanLogs_Click");
+		XamlScope.Wire(this, "SizeChanged", this, "Page_SizeChanged");
+		XamlScope.Wire(XamlScope.Find(this, "GoHomeButton"), "Click", this, "GoHome_Click");
+		XamlScope.Wire(XamlScope.Find(this, "StartButton"), "Click", this, "StartButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "PclMoreLinkButton"), "Click", this, "PclMoreLink_Click");
+		XamlScope.Wire(XamlScope.Find(this, "PclFindButton"), "Click", this, "PclFind_Click");
+		XamlScope.Wire(XamlScope.Find(this, "OpenCaptureDirButton"), "Click", this, "OpenCaptureDir_Click");
+		XamlScope.Wire(XamlScope.Find(this, "OneClickStartButton"), "Click", this, "OneClickStart_Click");
+		XamlScope.Wire(XamlScope.Find(this, "PclBrowseButton"), "Click", this, "PclBrowse_Click");
+		XamlScope.Wire(XamlScope.Find(this, "PclCopyCptdButton"), "Click", this, "PclCopyCptd_Click");
+		XamlScope.Wire(XamlScope.Find(this, "StopAllButton"), "Click", this, "StopAllButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "PclModsButton"), "Click", this, "PclMods_Click");
+		XamlScope.Wire(XamlScope.Find(this, "ListenPortBox"), "LostFocus", this, "PortBox_LostFocus");
+		XamlScope.Wire(XamlScope.Find(this, "RestartButton"), "Click", this, "RestartButton_Click");
+		XamlScope.Wire(XamlScope.Find(this, "PclAutoLaunchCheck"), "Checked", this, "PclOption_Changed");
+		XamlScope.Wire(XamlScope.Find(this, "PclAutoLaunchCheck"), "Unchecked", this, "PclOption_Changed");
+		XamlScope.Wire(XamlScope.Find(this, "PclAutoStartCheck"), "Checked", this, "PclOption_Changed");
+		XamlScope.Wire(XamlScope.Find(this, "PclAutoStartCheck"), "Unchecked", this, "PclOption_Changed");
+	}
+
+	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2509")]
+	[DebuggerNonUserCode]
+	public void Connect(int connectionId, object target)
+	{
 	}
 }

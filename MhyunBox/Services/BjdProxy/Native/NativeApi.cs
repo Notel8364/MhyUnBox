@@ -1,234 +1,274 @@
-using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace MhyunBox.Services.BjdProxy.Native;
 
-/// <summary>Win32 declarations used by the injector.</summary>
 internal static class NativeApi
 {
-    internal const uint PageNoAccess = 0x01;
-    internal const uint PageReadOnly = 0x02;
-    internal const uint PageReadWrite = 0x04;
-    internal const uint PageExecuteRead = 0x20;
-    internal const uint PageExecuteReadWrite = 0x40;
-    internal const uint PageGuard = 0x100;
+	internal delegate bool EnumWindowsProc(nint window, nint param);
 
-    internal const uint MemCommit = 0x1000;
-    internal const uint MemReserve = 0x2000;
-    internal const uint MemRelease = 0x8000;
+	internal struct MibTcpRowOwnerPid
+	{
+		public uint dwState;
 
-    internal const uint ProcessCreateThread = 0x0002;
-    internal const uint ProcessQueryInformation = 0x0400;
-    internal const uint ProcessVmOperation = 0x0008;
-    internal const uint ProcessVmWrite = 0x0020;
-    internal const uint ProcessVmRead = 0x0010;
+		public uint dwLocalAddr;
 
-    internal const uint TokenAdjustPrivileges = 0x0020;
-    internal const uint TokenQuery = 0x0008;
-    internal const uint SePrivilegeEnabled = 0x0002;
+		public uint dwLocalPort;
 
-    internal const uint Th32csSnapProcess = 0x00000002;
-    internal const uint Th32csSnapModule = 0x00000008;
-    internal const uint Th32csSnapModule32 = 0x00000010;
+		public uint dwRemoteAddr;
 
-    internal const uint Infinite = 0xFFFFFFFF;
-    internal const uint DllProcessAttach = 1;
-    internal const uint DllProcessDetach = 0;
+		public uint dwRemotePort;
 
-    internal const ushort ImageFileMachineAmd64 = 0x8664;
-    internal const ushort ImageFileMachineArm64 = 0xAA64;
-    internal const ushort ImageFileMachineUnknown = 0x0000;
+		public uint dwOwningPid;
+	}
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern IntPtr OpenProcess(uint access, bool inheritHandle, int processId);
+	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+	internal struct ProcessEntry32W
+	{
+		public uint dwSize;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool CloseHandle(IntPtr handle);
+		public uint cntUsage;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern IntPtr VirtualAllocEx(IntPtr process, IntPtr address, nuint size, uint type, uint protect);
+		public uint th32ProcessID;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool VirtualFreeEx(IntPtr process, IntPtr address, nuint size, uint type);
+		public nint th32DefaultHeapID;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool VirtualProtectEx(IntPtr process, IntPtr address, nuint size, uint newProtect, out uint oldProtect);
+		public uint th32ModuleID;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, nuint size, out nuint read);
+		public uint cntThreads;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool WriteProcessMemory(IntPtr process, IntPtr address, byte[] buffer, nuint size, out nuint written);
+		public uint th32ParentProcessID;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern IntPtr CreateRemoteThread(IntPtr process, IntPtr attributes, nuint stackSize, IntPtr start, IntPtr parameter, uint flags, out int threadId);
+		public int pcPriClassBase;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+		public uint dwFlags;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool GetExitCodeThread(IntPtr thread, out uint exitCode);
+		[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+		public string szExeFile;
+	}
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+	internal struct ModuleEntry32W
+	{
+		public uint dwSize;
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern IntPtr GetModuleHandleW(string moduleName);
+		public uint th32ModuleID;
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Ansi, BestFitMapping = false)]
-    internal static extern IntPtr GetProcAddress(IntPtr module, string procName);
+		public uint th32ProcessID;
 
-    [DllImport("kernel32", EntryPoint = "GetProcAddress", SetLastError = true)]
-    internal static extern IntPtr GetProcAddressOrdinal(IntPtr module, IntPtr ordinal);
+		public uint GlblcntUsage;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool VirtualProtectRaw(IntPtr address, nuint size, uint newProtect, out uint oldProtect);
+		public uint ProccntUsage;
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern IntPtr LoadLibraryW(string path);
+		public nint modBaseAddr;
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+		public uint modBaseSize;
 
-    internal const uint LoadLibrarySearchDllLoadDir = 0x00000100;
-    internal const uint LoadLibrarySearchDefaultDirs = 0x00001000;
+		public nint hModule;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool FreeLibrary(IntPtr module);
+		[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+		public string szModule;
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern bool GetModuleFileNameW(IntPtr module, StringBuilder buffer, int size);
+		[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+		public string szExePath;
+	}
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder buffer, ref int size);
+	internal struct Luid
+	{
+		public uint Low;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern IntPtr CreateToolhelp32Snapshot(uint flags, int processId);
+		public int High;
+	}
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry32W entry);
+	internal struct TokenPrivileges
+	{
+		public uint PrivilegeCount;
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry32W entry);
+		public Luid Luid;
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern bool Module32FirstW(IntPtr snapshot, ref ModuleEntry32W entry);
+		public uint Attributes;
+	}
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern bool Module32NextW(IntPtr snapshot, ref ModuleEntry32W entry);
+	internal const uint PageNoAccess = 1u;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+	internal const uint PageReadOnly = 2u;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+	internal const uint PageReadWrite = 4u;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool IsWow64Process(IntPtr process, out bool wow64);
+	internal const uint PageExecuteRead = 32u;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+	internal const uint PageExecuteReadWrite = 64u;
 
-    [DllImport("kernel32", SetLastError = true)]
-    internal static extern bool FlushInstructionCache(IntPtr process, IntPtr address, nuint size);
+	internal const uint PageGuard = 256u;
 
-    [DllImport("advapi32", SetLastError = true, CharSet = CharSet.Unicode)]
-    internal static extern bool LookupPrivilegeValueW(string? system, string name, out long luid);
+	internal const uint MemCommit = 4096u;
 
-    [DllImport("advapi32", SetLastError = true)]
-    internal static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivileges newState, uint bufferLength, IntPtr previous, IntPtr returnLength);
+	internal const uint MemReserve = 8192u;
 
-    [DllImport("user32", CharSet = CharSet.Unicode)]
-    internal static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
+	internal const uint MemRelease = 32768u;
 
-    [DllImport("user32", CharSet = CharSet.Unicode)]
-    internal static extern int GetWindowTextW(IntPtr window, StringBuilder text, int max);
+	internal const uint ProcessCreateThread = 2u;
 
-    [DllImport("user32", CharSet = CharSet.Unicode)]
-    internal static extern int GetWindowTextLengthW(IntPtr window);
+	internal const uint ProcessQueryInformation = 1024u;
 
-    [DllImport("user32")]
-    internal static extern bool IsWindowVisible(IntPtr window);
+	internal const uint ProcessVmOperation = 8u;
 
-    [DllImport("user32")]
-    internal static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+	internal const uint ProcessVmWrite = 32u;
 
-    [DllImport("user32", CharSet = CharSet.Unicode)]
-    internal static extern IntPtr FindWindowW(string? className, string? windowName);
+	internal const uint ProcessVmRead = 16u;
 
-    internal delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
+	internal const uint TokenAdjustPrivileges = 32u;
 
-    // ---------------------------------------------------------------------
-    // TCP 连接表（iphlpapi）：注入前判断游戏进程是否已连上服务器。
-    // 之所以需要"按 PID 看连接"：payload 只有在 A 已入服时才走 mid-session 捕获，
-    // 否则会把 A 的 Render 线程无限期挂起（见 BjdConnectionProbe 注释）。
-    // ---------------------------------------------------------------------
-    internal const int AfInet = 2;
-    internal const int TcpTableOwnerPidAll = 5;
-    internal const uint TcpStateEstablished = 5;
-    internal const uint ErrorInsufficientBuffer = 122;
-    internal const int MibTcpRowOwnerPidSize = 24;
+	internal const uint TokenQuery = 8u;
 
-    [DllImport("iphlpapi.dll", SetLastError = true)]
-    internal static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int af, int tableClass, uint reserved);
+	internal const uint SePrivilegeEnabled = 2u;
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct MibTcpRowOwnerPid
-    {
-        public uint dwState;
-        public uint dwLocalAddr;
-        public uint dwLocalPort;
-        public uint dwRemoteAddr;
-        public uint dwRemotePort;
-        public uint dwOwningPid;
-    }
+	internal const uint Th32csSnapProcess = 2u;
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    internal struct ProcessEntry32W
-    {
-        public uint dwSize;
-        public uint cntUsage;
-        public uint th32ProcessID;
-        public IntPtr th32DefaultHeapID;
-        public uint th32ModuleID;
-        public uint cntThreads;
-        public uint th32ParentProcessID;
-        public int pcPriClassBase;
-        public uint dwFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string szExeFile;
-    }
+	internal const uint Th32csSnapModule = 8u;
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    internal struct ModuleEntry32W
-    {
-        public uint dwSize;
-        public uint th32ModuleID;
-        public uint th32ProcessID;
-        public uint GlblcntUsage;
-        public uint ProccntUsage;
-        public IntPtr modBaseAddr;
-        public uint modBaseSize;
-        public IntPtr hModule;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
-        public string szModule;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string szExePath;
-    }
+	internal const uint Th32csSnapModule32 = 16u;
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Luid
-    {
-        public uint Low;
-        public int High;
-    }
+	internal const uint Infinite = uint.MaxValue;
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct TokenPrivileges
-    {
-        public uint PrivilegeCount;
-        public Luid Luid;
-        public uint Attributes;
-    }
+	internal const uint DllProcessAttach = 1u;
+
+	internal const uint DllProcessDetach = 0u;
+
+	internal const ushort ImageFileMachineAmd64 = 34404;
+
+	internal const ushort ImageFileMachineArm64 = 43620;
+
+	internal const ushort ImageFileMachineUnknown = 0;
+
+	internal const uint LoadLibrarySearchDllLoadDir = 256u;
+
+	internal const uint LoadLibrarySearchDefaultDirs = 4096u;
+
+	internal const int AfInet = 2;
+
+	internal const int TcpTableOwnerPidAll = 5;
+
+	internal const uint TcpStateEstablished = 5u;
+
+	internal const uint ErrorInsufficientBuffer = 122u;
+
+	internal const int MibTcpRowOwnerPidSize = 24;
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern nint OpenProcess(uint access, bool inheritHandle, int processId);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool CloseHandle(nint handle);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern nint VirtualAllocEx(nint process, nint address, nuint size, uint type, uint protect);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool VirtualFreeEx(nint process, nint address, nuint size, uint type);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool VirtualProtectEx(nint process, nint address, nuint size, uint newProtect, out uint oldProtect);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool ReadProcessMemory(nint process, nint address, byte[] buffer, nuint size, out nuint read);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool WriteProcessMemory(nint process, nint address, byte[] buffer, nuint size, out nuint written);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern nint CreateRemoteThread(nint process, nint attributes, nuint stackSize, nint start, nint parameter, uint flags, out int threadId);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern uint WaitForSingleObject(nint handle, uint milliseconds);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool GetExitCodeThread(nint thread, out uint exitCode);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool GetExitCodeProcess(nint process, out uint exitCode);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern nint GetModuleHandleW(string moduleName);
+
+	[DllImport("kernel32", BestFitMapping = false, CharSet = CharSet.Ansi, SetLastError = true)]
+	internal static extern nint GetProcAddress(nint module, string procName);
+
+	[DllImport("kernel32", EntryPoint = "GetProcAddress", SetLastError = true)]
+	internal static extern nint GetProcAddressOrdinal(nint module, nint ordinal);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool VirtualProtectRaw(nint address, nuint size, uint newProtect, out uint oldProtect);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern nint LoadLibraryW(string path);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern nint LoadLibraryExW(string path, nint file, uint flags);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool FreeLibrary(nint module);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern bool GetModuleFileNameW(nint module, StringBuilder buffer, int size);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern bool QueryFullProcessImageNameW(nint process, uint flags, StringBuilder buffer, ref int size);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern nint CreateToolhelp32Snapshot(uint flags, int processId);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern bool Process32FirstW(nint snapshot, ref ProcessEntry32W entry);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern bool Process32NextW(nint snapshot, ref ProcessEntry32W entry);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern bool Module32FirstW(nint snapshot, ref ModuleEntry32W entry);
+
+	[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern bool Module32NextW(nint snapshot, ref ModuleEntry32W entry);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool GetProcessTimes(nint process, out long creation, out long exit, out long kernel, out long user);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool IsWow64Process2(nint process, out ushort processMachine, out ushort nativeMachine);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool IsWow64Process(nint process, out bool wow64);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool OpenProcessToken(nint process, uint access, out nint token);
+
+	[DllImport("kernel32", SetLastError = true)]
+	internal static extern bool FlushInstructionCache(nint process, nint address, nuint size);
+
+	[DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+	internal static extern bool LookupPrivilegeValueW(string? system, string name, out long luid);
+
+	[DllImport("advapi32", SetLastError = true)]
+	internal static extern bool AdjustTokenPrivileges(nint token, bool disableAll, ref TokenPrivileges newState, uint bufferLength, nint previous, nint returnLength);
+
+	[DllImport("user32", CharSet = CharSet.Unicode)]
+	internal static extern bool EnumWindows(EnumWindowsProc callback, nint param);
+
+	[DllImport("user32", CharSet = CharSet.Unicode)]
+	internal static extern int GetWindowTextW(nint window, StringBuilder text, int max);
+
+	[DllImport("user32", CharSet = CharSet.Unicode)]
+	internal static extern int GetWindowTextLengthW(nint window);
+
+	[DllImport("user32")]
+	internal static extern bool IsWindowVisible(nint window);
+
+	[DllImport("user32")]
+	internal static extern uint GetWindowThreadProcessId(nint window, out int processId);
+
+	[DllImport("user32", CharSet = CharSet.Unicode)]
+	internal static extern nint FindWindowW(string? className, string? windowName);
+
+	[DllImport("iphlpapi.dll", SetLastError = true)]
+	internal static extern uint GetExtendedTcpTable(nint table, ref int size, bool order, int af, int tableClass, uint reserved);
 }

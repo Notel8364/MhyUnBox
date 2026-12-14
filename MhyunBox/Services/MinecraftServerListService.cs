@@ -42,7 +42,8 @@ public static class MinecraftServerListService
 		}
 		DriveInfo[] array2 = array;
 		DriveInfo[] array3 = array2;
-		foreach (DriveInfo driveInfo in array3)
+		DriveInfo[] array4 = array3;
+		foreach (DriveInfo driveInfo in array4)
 		{
 			string path;
 			try
@@ -54,15 +55,17 @@ public static class MinecraftServerListService
 				continue;
 			}
 			string[] pclRoots = PclRoots;
-			string[] array4 = pclRoots;
-			foreach (string path2 in array4)
+			string[] array5 = pclRoots;
+			string[] array6 = array5;
+			foreach (string path2 in array6)
 			{
 				AddIfDir(result, seen, Path.Combine(path, path2, ".minecraft"));
 				AddIfDir(result, seen, Path.Combine(path, path2, "Game", ".minecraft"));
 			}
 			pclRoots = MclRoots;
-			string[] array5 = pclRoots;
-			foreach (string path3 in array5)
+			string[] array7 = pclRoots;
+			string[] array8 = array7;
+			foreach (string path3 in array8)
 			{
 				string path4 = Path.Combine(path, path3);
 				AddIfDir(result, seen, Path.Combine(path4, ".minecraft"));

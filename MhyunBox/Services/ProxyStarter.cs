@@ -23,7 +23,7 @@ public static class ProxyStarter
 			}
 			if (!preset.IsPending && localAccount.ServerRoles.TryGetValue(preset.Name, out var value) && value != null && value.Count > 0)
 			{
-				foreach (string item in value.OrderBy<string, string>((string r) => r, StringComparer.Ordinal))
+				foreach (string item in value.OrderBy((string r) => r, StringComparer.Ordinal))
 				{
 					if (!RoleReserved(reserved, preset.GameId, item))
 					{
@@ -35,7 +35,7 @@ public static class ProxyStarter
 			{
 				continue;
 			}
-			foreach (string item2 in value2.OrderBy<string, string>((string r) => r, StringComparer.Ordinal))
+			foreach (string item2 in value2.OrderBy((string r) => r, StringComparer.Ordinal))
 			{
 				if (!RoleReserved(reserved, preset.GameId, item2))
 				{
@@ -85,8 +85,8 @@ public static class ProxyStarter
 						TargetHost = preset.Host,
 						TargetPort = preset.Port,
 						AuthAccountIndex = num,
-					AuthAccountKey = AuthKeyAt(num)
-				});
+						AuthAccountKey = AuthKeyAt(num)
+					});
 				}
 			}
 		}
@@ -152,35 +152,16 @@ public static class ProxyStarter
 				TargetHost = serverPreset.Host,
 				TargetPort = serverPreset.Port,
 				AuthAccountIndex = num,
-			AuthAccountKey = AuthKeyAt(num)
-				});
+				AuthAccountKey = AuthKeyAt(num)
+			});
 			usedAny = true;
 		}
 		return list;
 	}
 
-	/// <summary>
-	/// 启动代理前只检测会话并补齐角色白名单（不重建会话、不写回新的 EntityId/Token）。
-	/// 真实会话属于每台电脑各自保存的 EntityId/Token；登录层重建会让另一台电脑同账号掉线。
-	/// 角色抓取继续使用本机保存的会话字段，字段缺失时跳过，由进服阶段自行判定。
-	/// </summary>
 	public static async Task EnsureSessionFreshAsync(AccountStore.LocalAccount acc, ServerPreset? preset)
 	{
-		if (acc == null || string.IsNullOrWhiteSpace(acc.CookieJson))
-		{
-			return;
-		}
-		// 角色齐全且包含目标服务器时无需刷新，避免每次启动都建立新会话（顶号/风控）
-		if (preset != null && !preset.IsPending && acc.ServerRoles != null
-			&& acc.ServerRoles.ContainsKey(preset.Name) && !string.IsNullOrWhiteSpace(acc.Token))
-		{
-			return;
-		}
-		if (SettingsManager.Instance.CompatNeteaseLauncher)
-		{
-			return;
-		}
-		if (GameProcessDetector.IsOfficialLauncherRunning())
+		if (acc == null || string.IsNullOrWhiteSpace(acc.CookieJson) || (preset != null && !preset.IsPending && acc.ServerRoles != null && acc.ServerRoles.ContainsKey(preset.Name) && !string.IsNullOrWhiteSpace(acc.Token)) || SettingsManager.Instance.CompatNeteaseLauncher || GameProcessDetector.IsOfficialLauncherRunning())
 		{
 			return;
 		}
@@ -189,7 +170,7 @@ public static class ProxyStarter
 			NeteaseLoginResult probe;
 			using (NeteaseLogin login = new NeteaseLogin())
 			{
-				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false).ConfigureAwait(false);
+				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false).ConfigureAwait(continueOnCapturedContext: false);
 			}
 			if (!probe.Success)
 			{
@@ -201,8 +182,7 @@ public static class ProxyStarter
 				LogHelper.Log("[代理启动] 会话有效但本地无 EntityId/Token，跳过角色刷新（不建会话顶号）: " + acc.Account);
 				return;
 			}
-			List<string> names = ServerPresets.All.Select((ServerPreset p) => p.Name).ToList();
-			(bool ok, Dictionary<string, List<string>> roles, string msg) = await NeteaseRoleService.CaptureRolesAsync(acc.EntityId, acc.Token, names).ConfigureAwait(false);
+			var (ok, roles, msg) = await NeteaseRoleService.CaptureRolesAsync(serverNames: ServerPresets.All.Select((ServerPreset p) => p.Name).ToList(), userId: acc.EntityId, userToken: acc.Token).ConfigureAwait(continueOnCapturedContext: false);
 			if (ok)
 			{
 				AccountStore.UpdateRoles(acc.Channel, acc.Account, roles);
@@ -219,15 +199,14 @@ public static class ProxyStarter
 		}
 	}
 
-	/// <summary>把账号索引固化成 Channel|Account 键：会话认证时用它重新对准，索引漂移不会拿错登录态。</summary>
 	public static string AuthKeyAt(int index)
 	{
 		try
 		{
-			System.Collections.Generic.IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
+			IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
 			if (index >= 0 && index < all.Count)
 			{
-				return (all[index].Channel ?? "") + "|" + (all[index].Account ?? "");
+				return all[index].Channel + "|" + all[index].Account;
 			}
 		}
 		catch
@@ -296,10 +275,10 @@ public static class ProxyStarter
 				if (item2 != null && !string.IsNullOrWhiteSpace(item2.LoginName) && item2.AuthAccountIndex >= 0 && item2.AuthAccountIndex < list2.Count && string.Equals(item2.TargetHost, preset.Host, StringComparison.OrdinalIgnoreCase))
 				{
 					AccountStore.LocalAccount localAccount2 = list2[item2.AuthAccountIndex];
-					string item = localAccount2.Channel + "\u0001" + localAccount2.Account.ToLowerInvariant() + "\u0001" + (item2.LoginName ?? "").ToLowerInvariant();
-					if (!hashSet.Contains(item))
+					string item3 = localAccount2.Channel + "\u0001" + localAccount2.Account.ToLowerInvariant() + "\u0001" + (item2.LoginName ?? "").ToLowerInvariant();
+					if (!hashSet.Contains(item3))
 					{
-						hashSet.Add(item);
+						hashSet.Add(item3);
 						list.Add(new SavedProxyBinding
 						{
 							ServerName = preset.Name,
@@ -410,8 +389,8 @@ public static class ProxyStarter
 				TargetHost = serverPreset.Host,
 				TargetPort = serverPreset.Port,
 				AuthAccountIndex = num,
-			AuthAccountKey = AuthKeyAt(num)
-				});
+				AuthAccountKey = AuthKeyAt(num)
+			});
 		}
 		return list;
 	}
@@ -422,11 +401,11 @@ public static class ProxyStarter
 		{
 			return false;
 		}
-		if (!preset.IsPending && acc.ServerRoles.TryGetValue(preset.Name, out var value) && value != null && value.Contains<string>(roleName, StringComparer.Ordinal))
+		if (!preset.IsPending && acc.ServerRoles.TryGetValue(preset.Name, out var value) && value != null && value.Contains(roleName, StringComparer.Ordinal))
 		{
 			return true;
 		}
-		if (acc.ServerRoles.TryGetValue("未分组", out var value2) && value2 != null && value2.Contains<string>(roleName, StringComparer.Ordinal))
+		if (acc.ServerRoles.TryGetValue("未分组", out var value2) && value2 != null && value2.Contains(roleName, StringComparer.Ordinal))
 		{
 			return true;
 		}
@@ -448,7 +427,7 @@ public static class ProxyStarter
 			TargetHost = host,
 			TargetPort = port,
 			AuthAccountIndex = accountIndex,
-		AuthAccountKey = AuthKeyAt(accountIndex)
-				});
+			AuthAccountKey = AuthKeyAt(accountIndex)
+		});
 	}
 }

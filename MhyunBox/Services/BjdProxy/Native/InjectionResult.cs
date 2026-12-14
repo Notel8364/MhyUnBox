@@ -2,44 +2,20 @@ using System;
 
 namespace MhyunBox.Services.BjdProxy.Native;
 
-/// <summary>Injection strategies, options and results.</summary>
-public enum InjectionStrategy
+public sealed record InjectionResult(bool Success, InjectionStrategy Strategy, string Detail, TimeSpan Elapsed, ulong RemoteModuleBase = 0uL, Exception? Error = null)
 {
-    Auto,
-    Reflective,
-    ManualMap,
-    LoadLibrary,
-}
+	internal static InjectionResult Fail(InjectionStrategy strategy, string detail, TimeSpan elapsed, ulong module = 0uL, Exception? error = null)
+	{
+		return new InjectionResult(Success: false, strategy, detail, elapsed, module, error);
+	}
 
-public sealed class InjectionOptions
-{
-    public InjectionStrategy Strategy { get; init; } = InjectionStrategy.Auto;
+	internal static InjectionResult Ok(InjectionStrategy strategy, string detail, TimeSpan elapsed, ulong module = 0uL)
+	{
+		return new InjectionResult(Success: true, strategy, detail, elapsed, module);
+	}
 
-    public int WaitMs { get; init; } = 15000;
-
-    public IntPtr Parameter { get; init; }
-
-    public bool FallbackToLoadLibrary { get; init; } = true;
-
-    public string? InitExport { get; init; }
-
-    public Action<string>? Log { get; init; }
-}
-
-public sealed record InjectionResult(
-    bool Success,
-    InjectionStrategy Strategy,
-    string Detail,
-    TimeSpan Elapsed,
-    ulong RemoteModuleBase = 0,
-    Exception? Error = null)
-{
-    internal static InjectionResult Fail(InjectionStrategy strategy, string detail, TimeSpan elapsed, ulong module = 0, Exception? error = null)
-        => new(false, strategy, detail, elapsed, module, error);
-
-    internal static InjectionResult Ok(InjectionStrategy strategy, string detail, TimeSpan elapsed, ulong module = 0)
-        => new(true, strategy, detail, elapsed, module);
-
-    public override string ToString()
-        => $"{(Success ? "成功" : "失败")} [{Strategy}] {Detail} ({Elapsed.TotalMilliseconds:F0} ms)";
+	public override string ToString()
+	{
+		return $"{(Success ? "成功" : "失败")} [{Strategy}] {Detail} ({Elapsed.TotalMilliseconds:F0} ms)";
+	}
 }

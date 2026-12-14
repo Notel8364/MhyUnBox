@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -10,41 +10,22 @@ using System.Threading.Tasks;
 
 namespace MhyunBox.Services;
 
-/// <summary>
-/// 假「网易发烧启动器」IPC 服务端（脱盒用）。
-///
-/// 协议来源：2026-11-19 对官方启动器 127.0.0.1:&lt;launcherport&gt; 的双向抓包逆向（已完整解出）。
-/// 帧格式：[u16 LE 长度][u16 LE SMID][字段…]；字段小端；字符串 = [u16 LE 长度][UTF-8]。
-///
-/// 已观察消息：
-///   0    C→L 登录：short gameid + 空字符串
-///   530  C→L 心跳
-///   261  C→L 阶段握手 short=1
-///   1799 L→C ReplyJoinGame：string host + short port + short 0 + string room
-///   1799 C→L 应答
-///   2064 C→L "loadworld"
-///   520  C→L/C→L 皮肤请求/回复（玩家名 + uuid / 玩家名 + 本地 png 路径 + 6 字节标记）
-///   18/1298 C→L 低频杂项
-///   1    L→C ReplyCloseMinecraft（会让客户端关游戏）
-///
-/// 服务端职责：接受客户端连接、回应登录（延迟后下发房间信息）、静默心跳、记录请求；
-/// 对无法解析的连接（例如 native 认证的私有协议）转入原始字节记录模式，便于继续逆向。
-/// </summary>
 public sealed class FakeLauncherService
 {
 	private static readonly object Gate = new object();
-	// 允许同时存在多个假启动器（每个多开的客户端一个），不再强行只保留最后一个。
+
 	private static readonly List<FakeLauncherService> _instances = new List<FakeLauncherService>();
 
 	private TcpListener? _listener;
+
 	private CancellationTokenSource? _cts;
+
 	private readonly List<string> _log = new List<string>();
+
 	private readonly object _logLock = new object();
 
-	/// <summary>监听端口（127.0.0.1）。</summary>
 	public int Port { get; private set; }
 
-	/// <summary>下发给客户端的房间地址（一般指向本地认证代理）。</summary>
 	public string RoomHost { get; private set; } = "127.0.0.1";
 
 	public int RoomPort { get; private set; }
@@ -55,7 +36,7 @@ public sealed class FakeLauncherService
 	{
 		get
 		{
-			TcpListener? l = _listener;
+			TcpListener l = _listener;
 			return l != null && _cts != null && !_cts.IsCancellationRequested;
 		}
 	}
@@ -71,7 +52,6 @@ public sealed class FakeLauncherService
 		}
 	}
 
-	/// <summary>当前在跑（或多开中）的假启动器数量。</summary>
 	public static int RunningCount
 	{
 		get
@@ -108,14 +88,35 @@ public sealed class FakeLauncherService
 		LogHelper.Log("[假启动器] " + s);
 	}
 
-	/// <summary>启动假启动器。端口传 0 时自动挑选空闲端口。允许多开（不复用/不停掉已有实例）。</summary>
 	public static FakeLauncherService Start(int port, string roomHost, int roomPort, string roomName)
 	{
+		// 2026-12-13：端口被上一次启动残留的假启动器占用（SocketException 10048）时，
+		// 先停掉旧实例再重试——用户"启动一次后第二次启动不了"就是这个原因。
+		if (port > 0)
+		{
+			try
+			{
+				List<FakeLauncherService> stale;
+				lock (Gate)
+				{
+					stale = _instances.Where(x => x.Port == port).ToList();
+				}
+				foreach (FakeLauncherService old in stale)
+				{
+					LogHelper.Log("[假启动器] 端口 " + port + " 被旧实例占用，先停止旧实例");
+					old.Stop();
+				}
+			}
+			catch (Exception ex)
+			{
+				LogHelper.Log("[假启动器] 清理旧实例失败：" + ex.Message);
+			}
+		}
 		FakeLauncherService svc = new FakeLauncherService
 		{
-			RoomHost = string.IsNullOrWhiteSpace(roomHost) ? "127.0.0.1" : roomHost,
+			RoomHost = (string.IsNullOrWhiteSpace(roomHost) ? "127.0.0.1" : roomHost),
 			RoomPort = roomPort,
-			RoomName = string.IsNullOrWhiteSpace(roomName) ? "MhyunBox" : roomName
+			RoomName = (string.IsNullOrWhiteSpace(roomName) ? "MhyunBox" : roomName)
 		};
 		svc.Bind(port);
 		lock (Gate)
@@ -125,7 +126,6 @@ public sealed class FakeLauncherService
 		return svc;
 	}
 
-	/// <summary>关闭所有假启动器实例（旧接口语义）。</summary>
 	public static void StopCurrent()
 	{
 		List<FakeLauncherService> all;
@@ -140,30 +140,30 @@ public sealed class FakeLauncherService
 		}
 	}
 
-	/// <summary>只关闭指定的假启动器实例（启动失败回滚用）。</summary>
 	public static void StopInstance(FakeLauncherService? svc)
 	{
-		if (svc == null)
+		if (svc != null)
 		{
-			return;
+			lock (Gate)
+			{
+				_instances.Remove(svc);
+			}
+			svc.Stop();
 		}
-		lock (Gate)
-		{
-			_instances.Remove(svc);
-		}
-		svc.Stop();
 	}
 
 	private void Bind(int port)
 	{
 		TcpListener listener = new TcpListener(IPAddress.Loopback, port);
+		listener.Server.SetSocketOption(System.Net.Sockets.SocketOptionLevel.Socket,
+			System.Net.Sockets.SocketOptionName.ReuseAddress, true);
 		listener.Start();
 		Port = ((IPEndPoint)listener.LocalEndpoint).Port;
 		_listener = listener;
 		_cts = new CancellationTokenSource();
 		AddLog("监听 127.0.0.1:" + Port + "，房间下发 " + RoomHost + ":" + RoomPort + " / " + RoomName);
 		CancellationToken token = _cts.Token;
-		_ = Task.Run(() => AcceptLoopAsync(listener, token), token);
+		Task.Run(() => AcceptLoopAsync(listener, token), token);
 	}
 
 	private async Task AcceptLoopAsync(TcpListener listener, CancellationToken token)
@@ -180,13 +180,14 @@ public sealed class FakeLauncherService
 			{
 				break;
 			}
-			catch (Exception ex)
+			catch (Exception ex2)
 			{
-				AddLog("accept 失败：" + ex.Message);
+				AddLog("accept 失败：" + ex2.Message);
 				break;
 			}
-			connId++;
-			_ = Task.Run(() => HandleClientAsync(client, connId, token), token);
+			int num = connId;
+			connId = num + 1;
+			Task.Run(() => HandleClientAsync(client, connId, token), token);
 		}
 	}
 
@@ -232,13 +233,11 @@ public sealed class FakeLauncherService
 					{
 						pending.Add(readBuf[i]);
 					}
-					// 尝试解析帧
 					while (pending.Count >= 2)
 					{
 						int len = pending[0] | (pending[1] << 8);
-						if (len < 2 || len > 0x8000)
+						if (len < 2 || len > 32768)
 						{
-							// 不是帧协议：可能是 native 认证私有协议，转原始记录
 							rawMode = true;
 							AddLog("连接 #" + connId + " 非帧数据（len=" + len + "），转原始记录：" + Hex(pending.ToArray(), pending.Count));
 							pending.Clear();
@@ -251,14 +250,14 @@ public sealed class FakeLauncherService
 						byte[] payload = new byte[len];
 						pending.CopyTo(2, payload, 0, len);
 						pending.RemoveRange(0, 2 + len);
-						int smid = payload[0] | (payload[1] << 8);
-						OnFrame(connId, stream, smid, payload, roomSentBox, ref lastHeartbeat, token);
+						OnFrame(smid: payload[0] | (payload[1] << 8), connId: connId, stream: stream, payload: payload, roomSentBox: roomSentBox, lastHeartbeat: ref lastHeartbeat, token: token);
 					}
 				}
 			}
-			catch (Exception ex)
+			catch (Exception ex3)
 			{
-				AddLog("连接 #" + connId + " 异常：" + ex.Message);
+				Exception ex4 = ex3;
+				AddLog("连接 #" + connId + " 异常：" + ex4.Message);
 			}
 			finally
 			{
@@ -272,11 +271,8 @@ public sealed class FakeLauncherService
 		switch (smid)
 		{
 		case 0:
-		{
 			AddLog("连接 #" + connId + " 登录帧 " + Hex(payload, payload.Length));
-			// 官方启动器是在客户端发 261 阶段握手时才下发房间；这里额外做一个 25s 兜底，
-			// 防止某些版本不经过 261（保持只发一次）。
-			Task.Run(async delegate
+			Task.Run(async () =>
 			{
 				await Task.Delay(25000).ConfigureAwait(continueOnCapturedContext: false);
 				if (!roomSentBox[0])
@@ -286,12 +282,10 @@ public sealed class FakeLauncherService
 				}
 			});
 			break;
-		}
 		case 530:
 			lastHeartbeat = DateTime.UtcNow;
 			break;
 		case 261:
-		{
 			AddLog("连接 #" + connId + " 阶段握手 261 " + Hex(payload, payload.Length));
 			if (!roomSentBox[0])
 			{
@@ -299,7 +293,6 @@ public sealed class FakeLauncherService
 				SendJoinGame(connId, stream);
 			}
 			break;
-		}
 		case 1799:
 			AddLog("连接 #" + connId + " 客户端 1799 应答 " + Hex(payload, payload.Length));
 			break;
@@ -308,20 +301,20 @@ public sealed class FakeLauncherService
 			break;
 		case 520:
 		{
-			// 皮肤请求：smid + short + 玩家名 + uuid → 回 smid + 玩家名 + 路径 + 6 字节标记
-			string name = ReadString(payload, 4, out int next);
-			string uuid = ReadString(payload, next, out _);
+			string name = ReadString(payload, 4, out var next);
+			string uuid = ReadString(payload, next, out var _);
 			AddLog("连接 #" + connId + " 皮肤请求 name=" + name + " uuid=" + uuid);
 			byte[] resp = Frame(520, Concat(EncString(name), EncString("C:\\MCLDownload\\cache\\skin\\skin_10000.png"), new byte[6]));
 			try
 			{
 				stream.Write(resp, 0, resp.Length);
+				break;
 			}
 			catch (Exception ex)
 			{
 				AddLog("连接 #" + connId + " 回皮肤失败：" + ex.Message);
+				break;
 			}
-			break;
 		}
 		case 18:
 		case 1298:
@@ -346,6 +339,7 @@ public sealed class FakeLauncherService
 			AddLog("连接 #" + connId + " 发房间失败：" + ex.Message);
 		}
 	}
+
 	private void Stop()
 	{
 		try
@@ -384,8 +378,7 @@ public sealed class FakeLauncherService
 	private static byte[] Frame(int smid, byte[] body)
 	{
 		int len = 2 + body.Length;
-		byte[] framed = Concat(U16Le(len), U16Le(smid), body);
-		return framed;
+		return Concat(U16Le(len), U16Le(smid), body);
 	}
 
 	private static byte[] Concat(params byte[][] parts)
@@ -397,10 +390,10 @@ public sealed class FakeLauncherService
 		}
 		byte[] result = new byte[total];
 		int offset = 0;
-		foreach (byte[] p in parts)
+		foreach (byte[] p2 in parts)
 		{
-			Buffer.BlockCopy(p, 0, result, offset, p.Length);
-			offset += p.Length;
+			Buffer.BlockCopy(p2, 0, result, offset, p2.Length);
+			offset += p2.Length;
 		}
 		return result;
 	}

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -7,60 +7,28 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MhyunBox.Settings;
 
 namespace MhyunBox.Services;
 
-/// <summary>PCL / 通用 .minecraft 客户端检测结果。</summary>
-public sealed class PclClientInfo
-{
-	public string McRoot = "";
-
-	/// <summary>选中版本目录名（versions\&lt;name&gt;\）。</summary>
-	public string VersionName = "";
-
-	/// <summary>选中的版本 JSON 全路径。</summary>
-	public string VersionJson = "";
-
-	/// <summary>工作目录（版本隔离时为 versions\&lt;name&gt;，否则 .minecraft）。</summary>
-	public string WorkingDir = "";
-}
-
-/// <summary>
-/// PCL / 通用 .minecraft 客户端启动适配（2026-11-20）。
-///
-/// OfficialClientLauncher 只认网易官方 1.20.1（versions\1.20\1.20.json 的官方启动器格式）。
-/// 当用户填的是 PCL 管理的客户端目录（versions\&lt;版本名&gt;\&lt;版本名&gt;.json 标准格式，如 1.12.2-Forge）时，
-/// 由此处按标准版本 JSON（含 inheritsFrom 继承链、libraries 规则、natives 解包）拼命令行启动。
-/// 进服走 --server/--port（1.12.2 原生支持），认证交给服务器认证模组，不需要网易 -DToken/userProperties。
-/// </summary>
 public static class PclClientLauncher
 {
-	/// <summary>游戏参数值含空格时加双引号（参数串按空格切分，不引用会截断路径）。</summary>
 	private static string QuoteArg(string? value)
 	{
 		string text = value ?? "";
-		return text.IndexOf(' ') >= 0 ? "\"" + text + "\"" : text;
+		return (text.IndexOf(' ') >= 0) ? ("\"" + text + "\"") : text;
 	}
 
-	/// <summary>PCL 版本容器目录名：兼容标准 versions 与用户实际的 version 单数写法。</summary>
 	public static bool IsVersionsContainer(string? name)
 	{
-		return string.Equals(name, "versions", StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(name, "version", StringComparison.OrdinalIgnoreCase);
+		return string.Equals(name, "versions", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "version", StringComparison.OrdinalIgnoreCase);
 	}
 
-	/// <summary>目录自身或其下一级是否为版本容器。</summary>
 	private static bool HasVersionsContainer(string root)
 	{
-		return IsVersionsContainer(Path.GetFileName(root.TrimEnd('\\', '/')))
-			|| Directory.Exists(Path.Combine(root, "versions"))
-			|| Directory.Exists(Path.Combine(root, "version"));
+		return IsVersionsContainer(Path.GetFileName(root.TrimEnd('\\', '/'))) || Directory.Exists(Path.Combine(root, "versions")) || Directory.Exists(Path.Combine(root, "version"));
 	}
 
-	/// <summary>
-	/// 把任意形态的客户端路径归一到 .minecraft 根目录：
-	/// 版本容器本身（versions / version）、容器内某个版本目录、.minecraft 本身、PCL 根目录、自包含官方客户端根。
-	/// </summary>
 	public static string? ResolveMcRoot(string? dir)
 	{
 		try
@@ -72,13 +40,11 @@ public static class PclClientLauncher
 			}
 			path = Path.GetFullPath(path).TrimEnd('\\', '/');
 			string name = Path.GetFileName(path) ?? "";
-			DirectoryInfo? parent = Directory.GetParent(path);
-			// 用户直接选到版本容器（...\.minecraft\versions 或 ...\version）
+			DirectoryInfo parent = Directory.GetParent(path);
 			if (IsVersionsContainer(name))
 			{
 				return parent?.FullName;
 			}
-			// 用户选到容器里的某个版本目录（旧行为，继续兼容）
 			if (parent != null && IsVersionsContainer(parent.Name))
 			{
 				return parent.Parent?.FullName;
@@ -96,31 +62,32 @@ public static class PclClientLauncher
 		}
 		catch (Exception ex)
 		{
-			LogHelper.DebugError(ex, "[PCL客户端] 归一客户端目录失败：" + (dir ?? ""));
+			LogHelper.DebugError(ex, "[PCL客户端] 归一客户端目录失败：" + dir);
 			return null;
 		}
 	}
 
-	/// <summary>列出版本容器下所有可启动版本目录（容器名兼容 versions / version）。</summary>
 	public static List<string> EnumerateVersionDirectories(string? dir)
 	{
 		List<string> list = new List<string>();
 		try
 		{
-			string? mcRoot = ResolveMcRoot(dir);
+			string mcRoot = ResolveMcRoot(dir);
 			if (mcRoot == null)
 			{
 				return list;
 			}
 			HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			foreach (string containerName in new[] { "versions", "version" })
+			string[] array = new string[2] { "versions", "version" };
+			foreach (string containerName in array)
 			{
 				string container = Path.Combine(mcRoot, containerName);
 				if (!Directory.Exists(container))
 				{
 					continue;
 				}
-				foreach (string versionDir in Directory.GetDirectories(container))
+				string[] directories = Directory.GetDirectories(container);
+				foreach (string versionDir in directories)
 				{
 					if (IsLaunchableVersionDir(versionDir) && seen.Add(versionDir))
 					{
@@ -132,17 +99,16 @@ public static class PclClientLauncher
 		}
 		catch (Exception ex)
 		{
-			LogHelper.DebugError(ex, "[PCL客户端] 枚举版本目录失败：" + (dir ?? ""));
+			LogHelper.DebugError(ex, "[PCL客户端] 枚举版本目录失败：" + dir);
 		}
 		return list;
 	}
 
-	/// <summary>可启动版本目录：有版本 json，或是隔离工作目录（mods/config），或是自带 versions\&lt;id&gt; 的官方客户端根。</summary>
 	private static bool IsLaunchableVersionDir(string dir)
 	{
 		try
 		{
-			if (Directory.GetFiles(dir, "*.json").Length > 0)
+			if (Directory.GetFiles(dir, "*.json").Length != 0)
 			{
 				return true;
 			}
@@ -150,10 +116,11 @@ public static class PclClientLauncher
 			{
 				return true;
 			}
-			foreach (string containerName in new[] { "versions", "version" })
+			string[] array = new string[2] { "versions", "version" };
+			foreach (string containerName in array)
 			{
 				string nested = Path.Combine(dir, containerName);
-				if (Directory.Exists(nested) && Directory.GetDirectories(nested).Any((string d) => Directory.GetFiles(d, "*.json").Length > 0))
+				if (Directory.Exists(nested) && Directory.GetDirectories(nested).Any((string d) => Directory.GetFiles(d, "*.json").Length != 0))
 				{
 					return true;
 				}
@@ -165,8 +132,6 @@ public static class PclClientLauncher
 		return false;
 	}
 
-	/// <summary>检测给定目录是否为可启动的 PCL / 通用 .minecraft 客户端。
-	/// 接受 .minecraft、PCL 根目录、versions/version 容器本身、容器内任意版本目录。</summary>
 	public static PclClientInfo? Detect(string? dir)
 	{
 		try
@@ -178,25 +143,19 @@ public static class PclClientLauncher
 			}
 			path = Path.GetFullPath(path).TrimEnd('\\', '/');
 			string dirName = Path.GetFileName(path) ?? "";
-			DirectoryInfo? parent = Directory.GetParent(path);
-			// 形态 1：给的就是版本目录（versions / version 容器下）
-			if (parent != null && IsVersionsContainer(parent.Name)
-				&& (File.Exists(Path.Combine(path, dirName + ".json")) || Directory.GetFiles(path, "*.json").Length > 0
-					|| Directory.Exists(Path.Combine(path, "versions")) || Directory.Exists(Path.Combine(path, "version"))))
+			DirectoryInfo parent = Directory.GetParent(path);
+			if (parent != null && IsVersionsContainer(parent.Name) && (File.Exists(Path.Combine(path, dirName + ".json")) || Directory.GetFiles(path, "*.json").Length != 0 || Directory.Exists(Path.Combine(path, "versions")) || Directory.Exists(Path.Combine(path, "version"))))
 			{
 				return PickVersion(parent.Parent?.FullName ?? path, path);
 			}
-			// 形态 2：给的就是版本容器本身（...\versions 或 ...\version）——直接枚举容器里的版本
 			if (IsVersionsContainer(dirName))
 			{
 				return PickVersion(parent?.FullName ?? path, null);
 			}
-			// 形态 3：.minecraft 本身 / 自包含官方客户端根（直接含版本容器）
 			if (Directory.Exists(Path.Combine(path, "versions")) || Directory.Exists(Path.Combine(path, "version")))
 			{
 				return PickVersion(path, null);
 			}
-			// 形态 4：PCL 根目录（下一级含 .minecraft）
 			string inner = Path.Combine(path, ".minecraft");
 			if (Directory.Exists(Path.Combine(inner, "versions")) || Directory.Exists(Path.Combine(inner, "version")))
 			{
@@ -206,12 +165,11 @@ public static class PclClientLauncher
 		}
 		catch (Exception ex)
 		{
-			LogHelper.DebugError(ex, "[PCL客户端] 检测客户端目录失败：" + (dir ?? ""));
+			LogHelper.DebugError(ex, "[PCL客户端] 检测客户端目录失败：" + dir);
 			return null;
 		}
 	}
 
-	/// <summary>从 versions 下选一个最合适的版本：优先 1.12.2（元素之诗/AdventureWorld 目标版本），其次 Forge，最后取最近修改的。</summary>
 	private static PclClientInfo PickVersion(string mcRoot, string? forcedVersionDir)
 	{
 		try
@@ -225,7 +183,7 @@ public static class PclClientLauncher
 					versionsDir = singular;
 				}
 			}
-			string? forcedJson = null;
+			string forcedJson = null;
 			if (forcedVersionDir != null && Directory.Exists(forcedVersionDir))
 			{
 				string dirName = Path.GetFileName(forcedVersionDir) ?? "";
@@ -236,47 +194,39 @@ public static class PclClientLauncher
 				}
 				else
 				{
-					// PCL 允许「版本目录名 ≠ json 名」：在版本目录里选「有同名 jar」的最新 json
-					// （如 元素芝士？启动！ 目录内的 元素芝士？启动！(10.24PCL).json）
 					string[] jsons = Directory.GetFiles(forcedVersionDir, "*.json");
-					forcedJson = jsons
-						.Where((string j) => File.Exists(Path.Combine(forcedVersionDir, Path.GetFileNameWithoutExtension(j) + ".jar")))
-						.OrderByDescending(File.GetLastWriteTimeUtc)
-						.FirstOrDefault()
-						?? jsons.OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+					forcedJson = jsons.Where((string j) => File.Exists(Path.Combine(forcedVersionDir, Path.GetFileNameWithoutExtension(j) + ".jar"))).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() ?? jsons.OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
 				}
 			}
 			string best;
 			if (forcedJson != null)
 			{
-				best = Path.GetDirectoryName(forcedJson)!;
+				best = Path.GetDirectoryName(forcedJson);
 			}
 			else
 			{
-				List<string> candidates = Directory.GetDirectories(versionsDir)
-					.Where((string d) => File.Exists(Path.Combine(d, Path.GetFileName(d) + ".json")))
-					.ToList();
+				List<string> candidates = (from d in Directory.GetDirectories(versionsDir)
+					where File.Exists(Path.Combine(d, Path.GetFileName(d) + ".json"))
+					select d).ToList();
 				if (candidates.Count == 0)
 				{
-					// PCL 允许版本目录名与 json 名不同：按 json 兜底扫一遍
-					candidates = Directory.GetDirectories(versionsDir)
-						.Where((string d) => Directory.GetFiles(d, "*.json").Length > 0 && Directory.GetFiles(d, "*.jar").Length > 0)
-						.ToList();
+					candidates = (from d in Directory.GetDirectories(versionsDir)
+						where Directory.GetFiles(d, "*.json").Length != 0 && Directory.GetFiles(d, "*.jar").Length != 0
+						select d).ToList();
 					if (candidates.Count == 0)
 					{
-						return null!;
+						return null;
 					}
 				}
-				best = candidates
-					.OrderByDescending((string d) =>
+				best = candidates.OrderByDescending((string d) =>
+				{
+					string fileName = Path.GetFileName(d);
+					if (fileName.Contains("1.12.2", StringComparison.OrdinalIgnoreCase))
 					{
-						string n = Path.GetFileName(d);
-						if (n.Contains("1.12.2", StringComparison.OrdinalIgnoreCase)) return 3;   // 元素之诗目标版本
-						if (n.Contains("forge", StringComparison.OrdinalIgnoreCase)) return 2;
-						return 0;
-					})
-					.ThenByDescending((string d) => Directory.GetLastWriteTimeUtc(d))
-					.First();
+						return 3;
+					}
+					return fileName.Contains("forge", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+				}).ThenByDescending((string d) => Directory.GetLastWriteTimeUtc(d)).First();
 				string name0 = Path.GetFileName(best);
 				forcedJson = Path.Combine(best, name0 + ".json");
 				if (!File.Exists(forcedJson))
@@ -285,44 +235,49 @@ public static class PclClientLauncher
 				}
 			}
 			string json = forcedJson;
-			string name = Path.GetFileNameWithoutExtension(json);
-			// 版本隔离：版本目录里已有 mods/config 就把工作目录设为版本目录（对齐 PCL 隔离行为）
-			string work = (Directory.Exists(Path.Combine(best, "mods")) || Directory.Exists(Path.Combine(best, "config"))) ? best : mcRoot;
-			return new PclClientInfo { McRoot = mcRoot, VersionName = name, VersionJson = json, WorkingDir = work };
+			string name1 = Path.GetFileNameWithoutExtension(json);
+			string work = ((Directory.Exists(Path.Combine(best, "mods")) || Directory.Exists(Path.Combine(best, "config"))) ? best : mcRoot);
+			return new PclClientInfo
+			{
+				McRoot = mcRoot,
+				VersionName = name1,
+				VersionJson = json,
+				WorkingDir = work
+			};
 		}
 		catch
 		{
-			return null!;
+			return null;
 		}
 	}
 
-	/// <summary>用 PCL 客户端启动并连服。</summary>
-	public static OfficialClientLaunchResult Launch(PclClientInfo info, string targetHost, int targetPort, string loginName, string uuid, long uid, string? javaHome = null, bool consoleJava = false, string? memoryArg = null, string? extraJvmArgs = null)
+	public static OfficialClientLaunchResult Launch(PclClientInfo info, string targetHost, int targetPort, string loginName, string uuid, long uid, string? javaHome = null, bool consoleJava = false, string? memoryArg = null, string? extraJvmArgs = null, int launcherPort = 0, string? token = null)
 	{
-		OfficialClientLaunchResult result = new OfficialClientLaunchResult { Root = info.McRoot };
+		bool bjdMode = launcherPort > 0;
+		OfficialClientLaunchResult result = new OfficialClientLaunchResult
+		{
+			Root = info.McRoot
+		};
 		try
 		{
-			string nativesDir = Path.Combine(Path.GetDirectoryName(info.VersionJson)!, "natives");
-			// 1) 合并继承链（child → base），收集 libraries / mainClass / 游戏参数
+			string nativesDir = Path.Combine(Path.GetDirectoryName(info.VersionJson), "natives");
 			List<JsonElement> chain = new List<JsonElement>();
 			List<string> libNames = new List<string>();
-			string versionDir = Path.GetDirectoryName(info.VersionJson)!;
+			string versionDir = Path.GetDirectoryName(info.VersionJson);
 			string cursor = info.VersionJson;
 			HashSet<string> visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			while (true)
+			while (!visited.Contains(cursor) && File.Exists(cursor))
 			{
-				if (visited.Contains(cursor) || !File.Exists(cursor))
-				{
-					break;
-				}
 				visited.Add(cursor);
-				using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(cursor));
-				JsonElement clone = doc.RootElement.Clone();
-				chain.Add(clone);
-				if (clone.TryGetProperty("inheritsFrom", out JsonElement inh))
+				using (JsonDocument doc = JsonDocument.Parse(File.ReadAllText(cursor)))
 				{
-					cursor = Path.Combine(versionDir, inh.GetString() + ".json");
-					continue;
+					JsonElement clone = doc.RootElement.Clone();
+					chain.Add(clone);
+					if (clone.TryGetProperty("inheritsFrom", out var inh))
+					{
+						cursor = Path.Combine(versionDir, inh.GetString() + ".json");
+						continue;
+					}
 				}
 				break;
 			}
@@ -332,45 +287,43 @@ public static class PclClientLauncher
 				return result;
 			}
 			JsonElement child = chain[0];
-			string mainClass = child.TryGetProperty("mainClass", out JsonElement mcEl) ? (mcEl.GetString() ?? "") : "";
+			string mainClass = (child.TryGetProperty("mainClass", out var mcEl) ? (mcEl.GetString() ?? "") : "");
 			if (mainClass.Length == 0)
 			{
 				result.Message = "版本 JSON 缺少 mainClass";
 				return result;
 			}
-			// 游戏参数：优先子版本 minecraftArguments（1.12.2），否则父链 arguments.game
-			string gameArgs = child.TryGetProperty("minecraftArguments", out JsonElement maEl) ? (maEl.GetString() ?? "") : "";
+			string gameArgs = (child.TryGetProperty("minecraftArguments", out var maEl) ? (maEl.GetString() ?? "") : "");
 			if (gameArgs.Length == 0)
 			{
-				// 1.13+ arguments 结构
-				foreach (JsonElement el in chain)
+				foreach (JsonElement item in chain)
 				{
-					if (el.TryGetProperty("arguments", out JsonElement argsEl) && argsEl.TryGetProperty("game", out JsonElement gameEl) && gameEl.ValueKind == JsonValueKind.Array)
+					if (!item.TryGetProperty("arguments", out var argsEl) || !argsEl.TryGetProperty("game", out var gameEl) || gameEl.ValueKind != JsonValueKind.Array)
 					{
-						StringBuilder sb = new StringBuilder();
-						foreach (JsonElement g in gameEl.EnumerateArray())
-						{
-							if (g.ValueKind == JsonValueKind.String)
-							{
-								sb.Append(g.GetString()).Append(' ');
-							}
-						}
-						gameArgs = sb.ToString().TrimEnd();
-						break;
+						continue;
 					}
+					StringBuilder sb = new StringBuilder();
+					foreach (JsonElement g in gameEl.EnumerateArray())
+					{
+						if (g.ValueKind == JsonValueKind.String)
+						{
+							sb.Append(g.GetString()).Append(' ');
+						}
+					}
+					gameArgs = sb.ToString().TrimEnd();
+					break;
 				}
 			}
 			if (gameArgs.Length == 0)
 			{
 				gameArgs = "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type}";
 			}
-			// jar：子版本自身同名 jar 优先，否则继承链里第一个存在的
 			string clientJar = Path.Combine(versionDir, Path.GetFileNameWithoutExtension(info.VersionJson) + ".jar");
 			if (!File.Exists(clientJar))
 			{
-				foreach (JsonElement el in chain)
+				foreach (JsonElement item2 in chain)
 				{
-					string id = el.TryGetProperty("id", out JsonElement idEl) ? (idEl.GetString() ?? "") : "";
+					string id = (item2.TryGetProperty("id", out var idEl) ? (idEl.GetString() ?? "") : "");
 					if (id.Length > 0)
 					{
 						string cand = Path.Combine(Path.Combine(info.McRoot, "versions", id), id + ".jar");
@@ -387,13 +340,11 @@ public static class PclClientLauncher
 				result.Message = "未找到版本 jar（" + versionDir + "）";
 				return result;
 			}
-
-			// 2) libraries（windows 规则过滤）+ natives 解包
 			Directory.CreateDirectory(nativesDir);
 			List<string> classpath = new List<string> { clientJar };
-			foreach (JsonElement el in chain)
+			foreach (JsonElement item3 in chain)
 			{
-				if (!el.TryGetProperty("libraries", out JsonElement libsEl) || libsEl.ValueKind != JsonValueKind.Array)
+				if (!item3.TryGetProperty("libraries", out var libsEl) || libsEl.ValueKind != JsonValueKind.Array)
 				{
 					continue;
 				}
@@ -405,18 +356,17 @@ public static class PclClientLauncher
 						{
 							continue;
 						}
-						string path = ResolveLibPath(info.McRoot, lib, out bool isNative);
-						if (path.Length == 0 || !File.Exists(path))
+						string path = ResolveLibPath(info.McRoot, lib, out var isNative);
+						if (path.Length != 0 && File.Exists(path))
 						{
-							continue;
-						}
-						if (isNative)
-						{
-							ExtractNatives(path, nativesDir);
-						}
-						else if (!classpath.Contains(path, StringComparer.OrdinalIgnoreCase))
-						{
-							classpath.Add(path);
+							if (isNative)
+							{
+								ExtractNatives(path, nativesDir);
+							}
+							else if (!classpath.Contains(path, StringComparer.OrdinalIgnoreCase))
+							{
+								classpath.Add(path);
+							}
 						}
 					}
 					catch
@@ -424,14 +374,13 @@ public static class PclClientLauncher
 					}
 				}
 			}
-
-			// 3) Java：显式指定 → 客户端自带 jre → 本机自动搜索（按 PCL 原则：版本必须满足游戏需求，
-			//    1.12.2 / Forge 1.12.2 → 恰好 Java 8；1.17 → 16+；1.18~1.20.4 → 17+；1.20.5+ → 21+）
-			(int javaMin, int javaMax) = JavaRangeFor(chain, info.VersionName);
-			string? javaExe = ResolveJava(info.McRoot, versionDir, javaHome, javaMin, javaMax);
+			(int Min, int Max) tuple = JavaRangeFor(chain, info.VersionName);
+			int javaMin = tuple.Min;
+			int javaMax = tuple.Max;
+			string javaExe = ResolveJava(info.McRoot, versionDir, javaHome, javaMin, javaMax);
 			if (javaExe == null)
 			{
-				result.Message = $"未找到满足需求（Java {javaMin}~{(javaMax == int.MaxValue ? "+" : javaMax.ToString())}）的 Java；可在启动卡 JRE 目录里指定";
+				result.Message = $"未找到满足需求（Java {javaMin}~{((javaMax == int.MaxValue) ? "+" : javaMax.ToString())}）的 Java；可在启动卡 JRE 目录里指定";
 				return result;
 			}
 			if (!consoleJava)
@@ -442,17 +391,10 @@ public static class PclClientLauncher
 					javaExe = javaw;
 				}
 			}
-
-			// 4) 参数组装
 			string assetsRoot = Path.Combine(info.McRoot, "assets");
-			string assetsIndex = child.TryGetProperty("assets", out JsonElement assetsEl) ? (assetsEl.GetString() ?? "legacy") : "legacy";
-			string gameAssets = assetsIndex.Equals("legacy", StringComparison.OrdinalIgnoreCase)
-				? Path.Combine(assetsRoot, "virtual", "legacy")
-				: assetsRoot;
-			// 路径里带空格（如「司马龙猫开的失落世界 - 挂号版」）时必须加引号：
-			// 游戏参数是按空格切分的，不引用会把 --gameDir 截断成普通版目录，
-			// 实际加载普通版的 mods（没有 MythosNexus），机器人就会「挂不进游戏」。
-			var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+			string assetsIndex = (child.TryGetProperty("assets", out var assetsEl) ? (assetsEl.GetString() ?? "legacy") : "legacy");
+			string gameAssets = (assetsIndex.Equals("legacy", StringComparison.OrdinalIgnoreCase) ? Path.Combine(assetsRoot, "virtual", "legacy") : assetsRoot);
+			Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 			{
 				["auth_player_name"] = QuoteArg(loginName),
 				["auth_uuid"] = uuid,
@@ -461,7 +403,10 @@ public static class PclClientLauncher
 				["auth_xuid"] = "",
 				["clientid"] = "",
 				["user_type"] = "legacy",
-				["user_properties"] = "{}",
+				// 2026-12-13：布吉岛时 user_properties 带 uid/gameid/launcherport（对齐官方启动器）。
+				["user_properties"] = bjdMode
+					? "{\"uid\":[" + uid + ",0],\"gameid\":[1,0],\"launcherport\":[" + launcherPort + ",0]}"
+					: "{}",
 				["version_name"] = QuoteArg(info.VersionName),
 				["version_type"] = "MhyunBox",
 				["assets_index_name"] = assetsIndex,
@@ -469,22 +414,45 @@ public static class PclClientLauncher
 				["game_assets"] = QuoteArg(gameAssets),
 				["game_directory"] = QuoteArg(info.WorkingDir),
 				["launcher_name"] = "MhyunBox",
-				["launcher_version"] = AppVersion.Display.TrimStart('v'),
+				["launcher_version"] = "v11.0.7".TrimStart('v'),
 				["native_directory"] = QuoteArg(nativesDir),
 				["classpath"] = string.Join(";", classpath),
 				["classpath_separator"] = ";"
 			};
-			string game = Regex.Replace(gameArgs, @"\$\{([a-zA-Z0-9_]+)\}", (Match m) => map.TryGetValue(m.Groups[1].Value, out string? v) ? v : "");
+			string game = Regex.Replace(gameArgs, "\\$\\{([a-zA-Z0-9_]+)\\}", (Match m) => map.TryGetValue(m.Groups[1].Value, out var value) ? value : "");
 			bool hasTarget = targetPort > 0 && targetHost.Length > 0;
 			if (hasTarget)
 			{
-				game += " --server " + targetHost + " --port " + targetPort;
+				game = game + " --server " + targetHost + " --port " + targetPort;
 			}
-
 			string cp = string.Join(";", classpath);
-			// 2026-11-20 帧率优化（对齐 PCL 快速启动 GC 参数）：G1 分代调优降低 GC 停顿与卡顿，
-			// 减少 1.12.2 / Forge 环境下掉帧；内存大小仍由 memoryArg（内存优化选项）控制。
-			var jvmParts = new List<string>
+			// 2026-12-13：从版本 JSON 链提取 --add-opens / --add-exports（NeoForge 1.21.11 +
+			// JDK22 必需，如 --add-opens java.base/java.lang.invoke=ALL-UNNAMED）。
+			// 之前自己拼 JVM 参数时漏掉这些，导致 mod 加载期 InaccessibleObjectException:
+			// module java.base does not "opens java.lang.invoke" to unnamed module。
+			string jsonJvmFlags = "";
+			foreach (JsonElement je in chain)
+			{
+				if (je.TryGetProperty("jvm_arguments", out var jvmEl))
+				{
+					string ja = jvmEl.GetString() ?? "";
+					string[] toks = ja.Split(new char[1] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+					for (int t = 0; t < toks.Length; t++)
+					{
+						if (toks[t].StartsWith("--add-opens", StringComparison.Ordinal)
+							|| toks[t].StartsWith("--add-exports", StringComparison.Ordinal))
+						{
+							// 成对提取：标志本身 + 紧跟的 module/package=target 参数
+							jsonJvmFlags += " " + toks[t];
+							if (t + 1 < toks.Length)
+							{
+								jsonJvmFlags += " " + toks[++t];
+							}
+						}
+					}
+				}
+			}
+			List<string> jvmParts = new List<string>
 			{
 				memoryArg ?? "-Xmx2000M",
 				"-XX:+UseG1GC",
@@ -496,30 +464,55 @@ public static class PclClientLauncher
 				"-XX:MaxGCPauseMillis=40",
 				"-XX:G1HeapRegionSize=16M",
 				"-Djava.library.path=\"" + nativesDir + "\"",
+				// 2026-12-13 恢复 12/8 布吉岛修复：launcherPort>0（布吉岛 1.21.11）时注入
+				// 假启动器控制端口/网易身份/native SDK runtime/主 jar 校验等必需参数——
+				// 缺失即 mod 连不上假启动器、reviewName 断连、preInit C++ 异常。
+				(bjdMode
+					? "-DlauncherControlPort=\"" + launcherPort + "\""
+						+ " -DlauncherGameId=4661334467366178884"
+						+ " -DuserId=\"" + uid + "\""
+						+ " -DToken=\"" + (string.IsNullOrWhiteSpace(token) ? new string('0', 64) : token) + "\""
+						+ " -DServer=RELEASE"
+						+ " -Druntime_path=\"" + Path.Combine(nativesDir, "runtime") + "\""
+					: ""),
+				// 2026-12-13：NeoForge 生产模式必需属性，所有 PCL 启动都注入（不只 bjdMode）。
+				// 日志实证：缺失时 GameLocator 报 "libraryDirectory must point to the libraries
+				// directory"，全部 mod 被判 "minecraft/neoforge not installed"、安装损坏退出码 1。
+				"-Dminecraft.client.jar=\"" + clientJar + "\"",
+				"-DlibraryDirectory=\"" + Path.Combine(info.McRoot, "libraries") + "\"",
 				"-Dfml.ignoreInvalidMinecraftCertificates=true",
 				"-Dfml.ignorePatchDiscrepancies=true",
 				"-Dlog4j2.formatMsgNoLookups=true",
 				"-cp \"" + cp + "\"",
 				mainClass
 			};
-			// 用户附加 Java 参数必须插在主类之前（放在 mainClass 之后会被当成游戏参数）。
 			if (!string.IsNullOrWhiteSpace(extraJvmArgs))
 			{
 				jvmParts.Insert(jvmParts.Count - 1, extraJvmArgs.Trim());
 			}
+			if (!string.IsNullOrWhiteSpace(jsonJvmFlags))
+			{
+				jvmParts.Insert(jvmParts.Count - 1, jsonJvmFlags.Trim());
+				LogHelper.Log("[PCL客户端] 已从版本 JSON 继承 JVM 开放参数：" + jsonJvmFlags.Trim());
+			}
 			string jvm = string.Join(" ", jvmParts);
-			string fullArgs = jvm + " " + game;
-			result.CommandLine = fullArgs;
+			string fullArgs = (result.CommandLine = jvm + " " + game);
 			LogHelper.Log($"[PCL客户端] 启动 root={info.McRoot} 版本={info.VersionName} java={javaExe} 工作目录={info.WorkingDir} 目标={(hasTarget ? (targetHost + ":" + targetPort) : "主菜单")} 登录名={loginName}");
 			ProcessStartInfo psi = new ProcessStartInfo
 			{
 				FileName = javaExe,
 				Arguments = fullArgs,
-				WorkingDirectory = info.WorkingDir,
+				// 2026-12-13 恢复 12/8 修复：布吉岛时 cwd 对齐官方客户端（.minecraft 根），
+				// SDK native 按 cwd 读资源；--gameDir 已是绝对路径不受影响。
+				WorkingDirectory = bjdMode ? info.McRoot : info.WorkingDir,
 				UseShellExecute = false,
 				CreateNoWindow = false
 			};
-			Process p = new Process { StartInfo = psi, EnableRaisingEvents = true };
+			Process p = new Process
+			{
+				StartInfo = psi,
+				EnableRaisingEvents = true
+			};
 			p.Exited += delegate
 			{
 				try
@@ -549,139 +542,125 @@ public static class PclClientLauncher
 		}
 	}
 
-	/// <summary>
-	/// Java 选择（参考 PCL ModJava/JavaUtils 原理）：显式指定 → 客户端自带 JRE → 常见目录自动搜索；
-	/// 候选按「版本落在游戏需求区间内 → 距离目标主版本最近 → 优先级」挑选，并拒绝明显不满足区间的 Java。
-	/// </summary>
 	private static string? ResolveJava(string mcRoot, string versionDir, string? javaHome, int minMajor, int maxMajor)
 	{
 		int recommended = Math.Max(8, Math.Min(minMajor, maxMajor));
-		List<(int Priority, string Exe, int Major)> candidates = CollectCandidates(mcRoot, versionDir, javaHome);
-		var best = candidates
-			.Where((Func<(int Priority, string Exe, int Major), bool>)(c => c.Major >= 5))
-			.OrderBy((Func<(int Priority, string Exe, int Major), (int, int, int)>)(c =>
-			{
-				bool inRange = c.Major >= minMajor && c.Major <= maxMajor;
-				return (inRange ? 0 : 1, Math.Abs(c.Major - recommended), c.Priority);
-			}))
-			.FirstOrDefault();
-		if (best.Exe != null)
+		List<(int, string, int)> candidates = CollectCandidates(mcRoot, versionDir, javaHome);
+		(int, string, int) best = candidates.Where(((int Priority, string Exe, int Major) c) => c.Major >= 5).OrderBy(((int Priority, string Exe, int Major) c) => ((c.Major < minMajor || c.Major > maxMajor) ? 1 : 0, Math.Abs(c.Major - recommended), c.Priority)).FirstOrDefault();
+		if (best.Item2 != null)
 		{
-			LogHelper.Log($"[PCL客户端] Java 选择：{best.Exe}（主版本 {best.Major}，需求 {minMajor}~{maxMajor}）");
-			return best.Exe;
+			LogHelper.Log($"[PCL客户端] Java 选择：{best.Item2}（主版本 {best.Item3}，需求 {minMajor}~{maxMajor}）");
+			return best.Item2;
 		}
 		return OfficialClientLauncher.FindSystemJava();
 	}
 
-	/// <summary>
-	/// 收集全部可用 Java 候选（对齐 PCL CandidateFolders 的搜索面）：
-	/// 显式指定 → 客户端自带 JRE → 常见安装目录 / 运行时目录 / 环境变量；
-	/// 名字看不出版本的候选会实际运行 java -version 探测主版本。
-	/// </summary>
 	private static List<(int Priority, string Exe, int Major)> CollectCandidates(string? mcRoot, string? versionDir, string? javaHome)
 	{
-		// (优先级, javaw 全路径, 探测到的主版本) ；major == -1 表示未知
 		List<(int Priority, string Exe, int Major)> candidates = new List<(int, string, int)>();
-		void AddHome(string? home, int priority)
-		{
-			if (string.IsNullOrWhiteSpace(home)) return;
-			string dir = home.Trim().TrimEnd('\\');
-			if (dir.Length == 0 || !Directory.Exists(dir)) return;
-			string[] names = { "javaw.exe", "java.exe" };
-			string? found = null;
-			foreach (string name in names)
-			{
-				string cand = Path.Combine(dir, "bin", name);
-				if (File.Exists(cand)) { found = cand; break; }
-			}
-			// PCL / 官方包有时把 exe 直接放在 jre 根
-			found ??= names.Select((string n) => Path.Combine(dir, n)).FirstOrDefault(File.Exists);
-			if (found == null) return;
-			int major = JavaMajorFromName(dir);
-			candidates.Add((priority, found, major));
-		}
 		try
 		{
-			// 0) 显式指定（启动卡 JRE 目录 / 设置里的 JRE 目录）
 			string explicitHome = (javaHome ?? "").Trim();
 			if (explicitHome.Length == 0)
 			{
-				explicitHome = (Settings.SettingsManager.Instance.OfficialClientJavaHome ?? "").Trim();
+				explicitHome = (SettingsManager.Instance.OfficialClientJavaHome ?? "").Trim();
 			}
 			if (explicitHome.Length > 0)
 			{
-				// 显式指定的可能是 jre 根或其下的 bin；目录名一般带版本号，必要时探测
 				string dir0 = explicitHome.TrimEnd('\\');
-				string? exe0 = new[] { "javaw.exe", "java.exe" }
-					.Select((string n) => Path.Combine(dir0, "bin", n))
-					.FirstOrDefault(File.Exists)
-					?? new[] { "javaw.exe", "java.exe" }.Select((string n) => Path.Combine(dir0, n)).FirstOrDefault(File.Exists)
-					?? (Directory.Exists(Path.Combine(dir0, "bin")) ? null : Directory.GetFiles(dir0, "java*.exe", SearchOption.AllDirectories).FirstOrDefault());
+				string exe0 = new string[2] { "javaw.exe", "java.exe" }.Select((string n) => Path.Combine(dir0, "bin", n)).FirstOrDefault(File.Exists) ?? new string[2] { "javaw.exe", "java.exe" }.Select((string n) => Path.Combine(dir0, n)).FirstOrDefault(File.Exists) ?? (Directory.Exists(Path.Combine(dir0, "bin")) ? null : Directory.GetFiles(dir0, "java*.exe", SearchOption.AllDirectories).FirstOrDefault());
 				if (exe0 != null && File.Exists(exe0))
 				{
 					int major0 = JavaMajorFromName(dir0);
-					if (major0 < 0) major0 = ProbeJavaMajor(exe0);
+					if (major0 < 0)
+					{
+						major0 = ProbeJavaMajor(exe0);
+					}
 					candidates.Add((0, exe0, major0));
 				}
 			}
-			// 1) 客户端自带 JRE（.minecraft\jre\*、versions\<版本>\jre\*）
 			if (mcRoot != null)
 			{
-				foreach (string bundledRoot in new[] { Path.Combine(mcRoot, "jre"), Path.Combine(mcRoot, "runtime"), Path.Combine(versionDir ?? "", "jre") })
+				string[] array = new string[3]
 				{
-					if (bundledRoot.Length == 0 || !Directory.Exists(bundledRoot)) continue;
-					foreach (string sub in Directory.GetDirectories(bundledRoot))
+					Path.Combine(mcRoot, "jre"),
+					Path.Combine(mcRoot, "runtime"),
+					Path.Combine(versionDir ?? "", "jre")
+				};
+				foreach (string bundledRoot in array)
+				{
+					if (bundledRoot.Length != 0 && Directory.Exists(bundledRoot))
 					{
-						AddHome(sub, 1);
+						string[] directories = Directory.GetDirectories(bundledRoot);
+						foreach (string sub in directories)
+						{
+							AddHome(sub, 1);
+						}
+						AddHome(bundledRoot, 1);
 					}
-					AddHome(bundledRoot, 1);
 				}
 			}
-			// 2) 本机常见安装位置（对齐 PCL CandidateFolders 的常用子集）
-			foreach (string baseDir in new[]
+			string[] array2 = new string[7]
 			{
-				"C:\\Program Files\\Java", "C:\\Program Files\\Eclipse Adoptium", "C:\\Program Files\\Amazon Corretto",
-				"C:\\Program Files\\Zulu", "C:\\Program Files (x86)\\Java",
+				"C:\\Program Files\\Java",
+				"C:\\Program Files\\Eclipse Adoptium",
+				"C:\\Program Files\\Amazon Corretto",
+				"C:\\Program Files\\Zulu",
+				"C:\\Program Files (x86)\\Java",
 				Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft", "runtime"),
 				Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".jdks")
-			})
+			};
+			foreach (string baseDir in array2)
 			{
 				try
 				{
-					if (!Directory.Exists(baseDir)) continue;
-					foreach (string sub in Directory.GetDirectories(baseDir))
+					if (Directory.Exists(baseDir))
 					{
-						AddHome(sub, 2);
+						string[] directories2 = Directory.GetDirectories(baseDir);
+						foreach (string sub2 in directories2)
+						{
+							AddHome(sub2, 2);
+						}
 					}
 				}
-				catch { }
+				catch
+				{
+				}
 			}
 			try
 			{
 				string msRoot = "C:\\Program Files\\Microsoft";
 				if (Directory.Exists(msRoot))
 				{
-					foreach (string sub in Directory.GetDirectories(msRoot, "jdk-*"))
+					string[] directories3 = Directory.GetDirectories(msRoot, "jdk-*");
+					foreach (string sub3 in directories3)
 					{
-						AddHome(sub, 2);
+						AddHome(sub3, 2);
 					}
 				}
 			}
-			catch { }
-			foreach (string envName in new[] { "JDK_HOME", "JAVA_HOME" })
+			catch
+			{
+			}
+			string[] array3 = new string[2] { "JDK_HOME", "JAVA_HOME" };
+			foreach (string envName in array3)
 			{
 				try
 				{
-					string? env = Environment.GetEnvironmentVariable(envName);
-					if (!string.IsNullOrWhiteSpace(env)) AddHome(env, 2);
+					string env = Environment.GetEnvironmentVariable(envName);
+					if (!string.IsNullOrWhiteSpace(env))
+					{
+						AddHome(env, 2);
+					}
 				}
-				catch { }
+				catch
+				{
+				}
 			}
 		}
 		catch
 		{
 		}
-		// 名字看不出版本的候选先探测一次真实版本（java -version），之后统一评分
 		for (int i = 0; i < candidates.Count; i++)
 		{
 			if (candidates[i].Major < 0)
@@ -691,55 +670,76 @@ public static class PclClientLauncher
 			}
 		}
 		return candidates;
+		void AddHome(string? home, int priority)
+		{
+			if (!string.IsNullOrWhiteSpace(home))
+			{
+				string dir1 = home.Trim().TrimEnd('\\');
+				if (dir1.Length != 0 && Directory.Exists(dir1))
+				{
+					string[] names = new string[2] { "javaw.exe", "java.exe" };
+					string found = null;
+					string[] array4 = names;
+					foreach (string name in array4)
+					{
+						string cand = Path.Combine(dir1, "bin", name);
+						if (File.Exists(cand))
+						{
+							found = cand;
+							break;
+						}
+					}
+					if (found == null)
+					{
+						found = names.Select((string n) => Path.Combine(dir1, n)).FirstOrDefault(File.Exists);
+					}
+					if (found != null)
+					{
+						int major1 = JavaMajorFromName(dir1);
+						candidates.Add((priority, found, major1));
+					}
+				}
+			}
+		}
 	}
 
-	/// <summary>
-	/// 列出本机所有找到的 JRE/JDK（2026-11-20 新增，对齐 PCL 的 Java 列表行为）。
-	/// 返回 (JRE 根目录, java 可执行文件, 主版本)，按主版本升序、同名去重；供「客户端配置与启动」下拉展示。
-	/// </summary>
 	public static List<(string Home, string Exe, int Major)> EnumerateJavas()
 	{
-		var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		List<(string Home, string Exe, int Major)> list = new List<(string, string, int)>();
-		foreach (var c in CollectCandidates(null, null, null)
-			.OrderBy((Func<(int Priority, string Exe, int Major), int>)(c => c.Priority))
-			.ThenBy((Func<(int Priority, string Exe, int Major), int>)(c => c.Major)))
+		HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		List<(string, string, int)> list = new List<(string, string, int)>();
+		foreach (var c in from tuple in CollectCandidates(null, null, null)
+			orderby tuple.Priority, tuple.Major
+			select tuple)
 		{
 			try
 			{
-				if (string.IsNullOrEmpty(c.Exe) || c.Major < 5 || !seen.Add(c.Exe))
+				if (!string.IsNullOrEmpty(c.Exe) && c.Major >= 5 && seen.Add(c.Exe))
 				{
-					continue;
+					string dir = Path.GetDirectoryName(c.Exe) ?? "";
+					string home = (string.Equals(Path.GetFileName(dir), "bin", StringComparison.OrdinalIgnoreCase) ? (Path.GetDirectoryName(dir) ?? dir) : dir);
+					list.Add((home, c.Exe, c.Major));
 				}
-				string dir = Path.GetDirectoryName(c.Exe) ?? "";
-				// exe 在 <home>\bin\ 下时上一级才是 JRE 根
-				string home = string.Equals(Path.GetFileName(dir), "bin", StringComparison.OrdinalIgnoreCase)
-					? Path.GetDirectoryName(dir) ?? dir
-					: dir;
-				list.Add((home, c.Exe, c.Major));
 			}
 			catch
 			{
 			}
 		}
-		return list.OrderBy((Func<(string Home, string Exe, int Major), int>)(j => j.Major)).ToList();
+		return list.OrderBy(((string Home, string Exe, int Major) j) => j.Major).ToList();
 	}
 
-	/// <summary>由游戏版本 JSON 继承链 / 版本名推导 Java 主版本需求区间（对齐 PCL GetJavaRequirement 的常用分支）。</summary>
 	private static (int Min, int Max) JavaRangeFor(List<JsonElement> chain, string versionName)
 	{
 		try
 		{
-			// 版本 JSON 自带要求：javaVersion.majorVersion（1.12.2 vanilla = 8）或顶层 java_version（1.13+ 格式）
 			foreach (JsonElement el in chain)
 			{
-				if (el.TryGetProperty("javaVersion", out JsonElement jv) && jv.TryGetProperty("majorVersion", out JsonElement mv) && mv.TryGetInt32(out int code) && code >= 5)
+				if (el.TryGetProperty("javaVersion", out var jv) && jv.TryGetProperty("majorVersion", out var mv) && mv.TryGetInt32(out var code) && code >= 5)
 				{
-					return code <= 8 ? (8, 8) : (code, int.MaxValue);   // j8 恰好 8：Forge 1.12.2 在 Java 9+ 无法启动
+					return (code <= 8) ? (Min: 8, Max: 8) : (Min: code, Max: int.MaxValue);
 				}
-				if (el.TryGetProperty("java_version", out JsonElement jv2) && jv2.TryGetInt32(out int code2) && code2 >= 5)
+				if (el.TryGetProperty("java_version", out var jv2) && jv2.TryGetInt32(out var code2) && code2 >= 5)
 				{
-					return code2 <= 8 ? (8, 8) : (code2, int.MaxValue);
+					return (code2 <= 8) ? (Min: 8, Max: 8) : (Min: code2, Max: int.MaxValue);
 				}
 			}
 		}
@@ -747,28 +747,45 @@ public static class PclClientLauncher
 		{
 		}
 		string n = versionName ?? "";
-		bool Has(params string[] keys) => keys.Any((string k) => n.Contains(k, StringComparison.OrdinalIgnoreCase));
-		if (Has("1.21", "1.20.5", "1.20.6")) return (21, int.MaxValue);
-		if (Has("1.18", "1.19", "1.20")) return (17, int.MaxValue);
-		if (Has("1.17")) return (16, int.MaxValue);
-		if (Has("1.13", "1.14", "1.15", "1.16")) return (8, int.MaxValue);
-		if (Has("1.7", "1.8", "1.9", "1.10", "1.11", "1.12")) return (8, 8);
-		return (8, int.MaxValue);
+		if (Has(new string[3] { "1.21", "1.20.5", "1.20.6" }))
+		{
+			return (Min: 21, Max: int.MaxValue);
+		}
+		if (Has(new string[3] { "1.18", "1.19", "1.20" }))
+		{
+			return (Min: 17, Max: int.MaxValue);
+		}
+		if (Has(new string[1] { "1.17" }))
+		{
+			return (Min: 16, Max: int.MaxValue);
+		}
+		if (Has(new string[4] { "1.13", "1.14", "1.15", "1.16" }))
+		{
+			return (Min: 8, Max: int.MaxValue);
+		}
+		if (Has(new string[6] { "1.7", "1.8", "1.9", "1.10", "1.11", "1.12" }))
+		{
+			return (Min: 8, Max: 8);
+		}
+		return (Min: 8, Max: int.MaxValue);
+		bool Has(params string[] keys)
+		{
+			return keys.Any((string k) => n.Contains(k, StringComparison.OrdinalIgnoreCase));
+		}
 	}
 
-	/// <summary>从 JRE 目录名猜测主版本（jdk-17.0.9 → 17；jre1.8.0_401 → 8；看不出返回 -1）。</summary>
 	private static int JavaMajorFromName(string dir)
 	{
 		try
 		{
 			string n = Path.GetFileName(dir.TrimEnd('\\'));
-			Match m = Regex.Match(n, @"(?<![0-9.])1[._]([0-9]+)(?![0-9])");
-			if (m.Success && int.TryParse(m.Groups[1].Value, out int v1) && v1 >= 5 && v1 <= 30)
+			Match m = Regex.Match(n, "(?<![0-9.])1[._]([0-9]+)(?![0-9])");
+			if (m.Success && int.TryParse(m.Groups[1].Value, out var v1) && v1 >= 5 && v1 <= 30)
 			{
 				return v1;
 			}
 			m = Regex.Match(n, "[0-9]+");
-			if (m.Success && int.TryParse(m.Value, out int v2) && v2 >= 5 && v2 <= 30)
+			if (m.Success && int.TryParse(m.Value, out var v2) && v2 >= 5 && v2 <= 30)
 			{
 				return v2;
 			}
@@ -779,7 +796,6 @@ public static class PclClientLauncher
 		return -1;
 	}
 
-	/// <summary>实际运行 java -version 解析主版本（对齐 PCL Java.CheckAsync 的版本探测方式）。</summary>
 	private static int ProbeJavaMajor(string javaExe)
 	{
 		try
@@ -798,14 +814,20 @@ public static class PclClientLauncher
 			string err = p.StandardError.ReadToEnd();
 			if (!p.WaitForExit(8000))
 			{
-				try { p.Kill(); } catch { }
+				try
+				{
+					p.Kill();
+				}
+				catch
+				{
+				}
 				return -1;
 			}
 			Match m = Regex.Match(err, "version \"(\\d+)(?:\\.(\\d+))?(?:[^\"]*)\"");
 			if (m.Success)
 			{
 				int a = int.Parse(m.Groups[1].Value);
-				if (a == 1 && m.Groups[2].Success && int.TryParse(m.Groups[2].Value, out int b))
+				if (a == 1 && m.Groups[2].Success && int.TryParse(m.Groups[2].Value, out var b))
 				{
 					return b;
 				}
@@ -818,23 +840,22 @@ public static class PclClientLauncher
 		return -1;
 	}
 
-	/// <summary>评估版本 JSON 的 rules：Windows 可用返回 true。</summary>
 	private static bool RulesAllowWindows(JsonElement lib)
 	{
 		try
 		{
-			if (!lib.TryGetProperty("rules", out JsonElement rules) || rules.ValueKind != JsonValueKind.Array || rules.GetArrayLength() == 0)
+			if (!lib.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array || rules.GetArrayLength() == 0)
 			{
 				return true;
 			}
 			bool allowed = false;
 			foreach (JsonElement rule in rules.EnumerateArray())
 			{
-				string action = rule.TryGetProperty("action", out JsonElement actEl) ? (actEl.GetString() ?? "") : "";
+				string action = (rule.TryGetProperty("action", out var actEl) ? (actEl.GetString() ?? "") : "");
 				bool osMatch = true;
-				if (rule.TryGetProperty("os", out JsonElement osEl))
+				if (rule.TryGetProperty("os", out var osEl))
 				{
-					string osName = osEl.TryGetProperty("name", out JsonElement nameEl) ? (nameEl.GetString() ?? "") : "";
+					string osName = (osEl.TryGetProperty("name", out var nameEl) ? (nameEl.GetString() ?? "") : "");
 					osMatch = string.Equals(osName, "windows", StringComparison.OrdinalIgnoreCase);
 				}
 				if (osMatch)
@@ -850,19 +871,17 @@ public static class PclClientLauncher
 		}
 	}
 
-	/// <summary>解析库/原生 jar 的本地绝对路径（mcRoot = .minecraft）。isNative=true 表示 windows natives 分类包（解包用，不进 classpath）。</summary>
 	private static string ResolveLibPath(string mcRoot, JsonElement lib, out bool isNative)
 	{
 		isNative = false;
 		try
 		{
-			// 新格式：downloads.artifact.path 相对 libraries 根
-			if (lib.TryGetProperty("downloads", out JsonElement dl) && dl.TryGetProperty("artifact", out JsonElement art) && art.TryGetProperty("path", out JsonElement pathEl))
+			if (lib.TryGetProperty("downloads", out var dl) && dl.TryGetProperty("artifact", out var art) && art.TryGetProperty("path", out var pathEl))
 			{
 				string rel = (pathEl.GetString() ?? "").Replace('/', Path.DirectorySeparatorChar);
 				if (rel.Length > 0)
 				{
-					string abs = Path.IsPathRooted(rel) ? rel : Path.Combine(mcRoot, "libraries", rel);
+					string abs = (Path.IsPathRooted(rel) ? rel : Path.Combine(mcRoot, "libraries", rel));
 					if (File.Exists(abs))
 					{
 						return abs;
@@ -875,12 +894,11 @@ public static class PclClientLauncher
 		}
 		try
 		{
-			// 旧格式：name("group:artifact:ver") + natives.classifiers/natives.windows
 			bool hasNativeKey = false;
-			string? classifier = null;
-			if (lib.TryGetProperty("natives", out JsonElement nat))
+			string classifier = null;
+			if (lib.TryGetProperty("natives", out var nat))
 			{
-				if (nat.ValueKind == JsonValueKind.Object && nat.TryGetProperty("windows", out JsonElement winEl))
+				if (nat.ValueKind == JsonValueKind.Object && nat.TryGetProperty("windows", out var winEl))
 				{
 					hasNativeKey = true;
 					classifier = winEl.GetString() ?? "natives-windows";
@@ -894,10 +912,10 @@ public static class PclClientLauncher
 			if (hasNativeKey)
 			{
 				isNative = true;
-				string name = lib.TryGetProperty("name", out JsonElement nameEl) ? (nameEl.GetString() ?? "") : "";
+				string name = (lib.TryGetProperty("name", out var nameEl) ? (nameEl.GetString() ?? "") : "");
 				return AbsFromMaven(mcRoot, MavenRelative(name, classifier));
 			}
-			if (lib.TryGetProperty("name", out JsonElement n2))
+			if (lib.TryGetProperty("name", out var n2))
 			{
 				return AbsFromMaven(mcRoot, MavenRelative(n2.GetString() ?? "", null));
 			}
@@ -913,7 +931,6 @@ public static class PclClientLauncher
 		return (rel.Length == 0) ? "" : Path.Combine(mcRoot, "libraries", rel.Replace('/', Path.DirectorySeparatorChar));
 	}
 
-	/// <summary>由 maven 坐标转相对路径（需要版本根补全，调用方用 LibAbsPath 解析）。</summary>
 	private static string MavenRelative(string coord, string? classifier)
 	{
 		try
@@ -926,10 +943,8 @@ public static class PclClientLauncher
 			string group = parts[0].Replace('.', '/');
 			string artifact = parts[1];
 			string version = parts[2];
-			string ext = (parts.Length > 3 && parts[3].Length > 0) ? parts[3] : "jar";
-			string file = (classifier != null && classifier.Length > 0)
-				? artifact + "-" + version + "-" + classifier + "." + ext
-				: artifact + "-" + version + "." + ext;
+			string ext = ((parts.Length > 3 && parts[3].Length > 0) ? parts[3] : "jar");
+			string file = ((classifier != null && classifier.Length > 0) ? (artifact + "-" + version + "-" + classifier + "." + ext) : (artifact + "-" + version + "." + ext));
 			return group + "/" + artifact + "/" + version + "/" + file;
 		}
 		catch

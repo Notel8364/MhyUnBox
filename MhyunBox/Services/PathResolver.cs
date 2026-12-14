@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace MhyunBox.Services;
 
@@ -15,7 +13,8 @@ public static class PathResolver
 	{
 		string[] array = new string[4] { "G:\\PCL", "E:\\PCL", "D:\\PCL", "C:\\PCL" };
 		string[] array2 = array;
-		foreach (string path in array2)
+		string[] array3 = array2;
+		foreach (string path in array3)
 		{
 			string text = Path.Combine(path, "PCL2.exe");
 			if (File.Exists(text))
@@ -38,8 +37,9 @@ public static class PathResolver
 		{
 			string path2 = drives[j].Name.TrimEnd('\\');
 			array = KnownPclRoots;
-			string[] array3 = array;
-			foreach (string path3 in array3)
+			string[] array4 = array;
+			string[] array5 = array4;
+			foreach (string path3 in array5)
 			{
 				string path4 = Path.Combine(path2, path3);
 				if (!Directory.Exists(path4))
@@ -57,5 +57,4 @@ public static class PathResolver
 		}
 		return null;
 	}
-
 }

@@ -13,7 +13,7 @@ public static class GameProcessDetector
 		public List<Process> Processes = new List<Process>();
 	}
 
-	private static readonly (string Label, string[] Names)[] Targets = new(string, string[])[2]
+	private static readonly (string Label, string[] Names)[] Targets = new (string, string[])[2]
 	{
 		("网易发烧游戏平台", new string[3] { "FeverGamesInstaller", "FeverGamesService", "FeverGamesWeb" }),
 		("网易我的世界", new string[2] { "WPFLauncher", "MCLauncher" })
@@ -35,7 +35,8 @@ public static class GameProcessDetector
 			};
 			Process[] array = processes;
 			Process[] array2 = array;
-			foreach (Process process in array2)
+			Process[] array3 = array2;
+			foreach (Process process in array3)
 			{
 				bool flag = false;
 				try
@@ -81,11 +82,6 @@ public static class GameProcessDetector
 		return list;
 	}
 
-	/// <summary>
-	/// 官方网易启动器（WPFLauncher / MCLauncher / 其启动的游戏进程）是否正在运行。
-	/// 供所有「自动发起网易账号登录」的链路共用：程序在官方启动器运行时换新会话，
-	/// 会把同账号下官方启动器正在用的会话顶掉（表现为启动器掉线 / 要求重登 / 连不上）。
-	/// </summary>
 	public static bool IsOfficialLauncherRunning()
 	{
 		try

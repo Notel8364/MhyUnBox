@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -15,12 +15,13 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
 
 namespace MhyunBox.Pages;
 
-public sealed class GroupsQuickPage : Page
+public sealed partial class GroupsQuickPage : Page
 {
 	private sealed class UndoRepo
 	{
@@ -69,6 +70,30 @@ public sealed class GroupsQuickPage : Page
 
 	private bool _syncingAutoStartSwitch;
 
+	private RoleLauncherPanel? _launcherPanel;
+
+	private FrameworkElement? _proxySettingsCard;
+
+	private Grid? _proxySettingsPair;
+
+	private StackPanel? _clientCardsHost;
+
+	private TextBlock? _clientCardsEmptyHint;
+
+	private StackPanel? _cardsCol;
+
+	private FrameworkElement? _groupsCol;
+
+	private Grid? _sharedGrid;
+
+	private RadioButton? _layoutGroupsRadio;
+
+	private RadioButton? _layoutCardsRadio;
+
+	private RadioButton? _layoutBothRadio;
+
+	private bool _proxyButtonsWired;
+
 	public TextBlock GroupsHint
 	{
 		get
@@ -76,12 +101,15 @@ public sealed class GroupsQuickPage : Page
 			TextBlock textBlock = _groupsHint;
 			if ((object)textBlock == null)
 			{
-				textBlock = (_groupsHint = new TextBlock
+				TextBlock textBlock2 = new TextBlock
 				{
 					FontSize = 12.0,
 					Opacity = 0.7,
 					VerticalAlignment = VerticalAlignment.Center
-				});
+				};
+				TextBlock textBlock3 = textBlock2;
+				_groupsHint = textBlock2;
+				textBlock = textBlock3;
 			}
 			return textBlock;
 		}
@@ -94,7 +122,7 @@ public sealed class GroupsQuickPage : Page
 			Border border = _groupsPanel;
 			if ((object)border == null)
 			{
-				border = (_groupsPanel = new Border
+				Border border2 = new Border
 				{
 					Visibility = Visibility.Collapsed,
 					Background = ThemeBrush("CardBackgroundFillColorDefaultBrush"),
@@ -103,7 +131,10 @@ public sealed class GroupsQuickPage : Page
 					CornerRadius = new CornerRadius(12.0),
 					Padding = new Thickness(12.0, 10.0, 12.0, 10.0),
 					Child = GroupsListPanel
-				});
+				};
+				Border border3 = border2;
+				_groupsPanel = border2;
+				border = border3;
 			}
 			return border;
 		}
@@ -116,10 +147,13 @@ public sealed class GroupsQuickPage : Page
 			StackPanel stackPanel = _groupsListPanel;
 			if ((object)stackPanel == null)
 			{
-				stackPanel = (_groupsListPanel = new StackPanel
+				StackPanel stackPanel2 = new StackPanel
 				{
 					Spacing = 8.0
-				});
+				};
+				StackPanel stackPanel3 = stackPanel2;
+				_groupsListPanel = stackPanel2;
+				stackPanel = stackPanel3;
 			}
 			return stackPanel;
 		}
@@ -132,7 +166,7 @@ public sealed class GroupsQuickPage : Page
 			Button button = _serverIpPortButton;
 			if ((object)button == null)
 			{
-				button = (_serverIpPortButton = new Button
+				Button button2 = new Button
 				{
 					Content = "查看端口",
 					Width = 108.0,
@@ -140,7 +174,10 @@ public sealed class GroupsQuickPage : Page
 					FontSize = 13.0,
 					VerticalAlignment = VerticalAlignment.Center,
 					IsEnabled = ProxyCaptureService.IsRunning
-				});
+				};
+				Button button3 = button2;
+				_serverIpPortButton = button2;
+				button = button3;
 			}
 			return button;
 		}
@@ -153,14 +190,17 @@ public sealed class GroupsQuickPage : Page
 			Button button = _startGroupButton;
 			if ((object)button == null)
 			{
-				button = (_startGroupButton = new Button
+				Button button2 = new Button
 				{
 					Content = "启动分组",
 					Width = 108.0,
 					MinHeight = 32.0,
 					FontSize = 13.0,
 					VerticalAlignment = VerticalAlignment.Center
-				});
+				};
+				Button button3 = button2;
+				_startGroupButton = button2;
+				button = button3;
 			}
 			return button;
 		}
@@ -194,14 +234,17 @@ public sealed class GroupsQuickPage : Page
 			Button button = _newGroupButton;
 			if ((object)button == null)
 			{
-				button = (_newGroupButton = new Button
+				Button button2 = new Button
 				{
 					Content = "新建分组",
 					Width = 108.0,
 					MinHeight = 32.0,
 					FontSize = 13.0,
 					VerticalAlignment = VerticalAlignment.Center
-				});
+				};
+				Button button3 = button2;
+				_newGroupButton = button2;
+				button = button3;
 			}
 			return button;
 		}
@@ -209,28 +252,22 @@ public sealed class GroupsQuickPage : Page
 
 	public GroupsQuickPage()
 	{
-		_queue = base.DispatcherQueue;
-		base.Content = BuildPageUi();
+		_queue = DispatcherQueue;
+		Content = BuildPageUi();
 		TryAddClientLauncherSection();
-		base.Unloaded += OnUnloaded;
-		base.Loaded += OnLoaded;
-		// 2026-11-20：不再挂页面级 Ctrl+Z KeyboardAccelerator——WinUI 会把页面加速键
-		// 显示成悬停提示（快速启动页上一直飘着「Ctrl+Z」），已移到 MainWindow 全局按键
-		// 处理里（当前页是快速启动 = 撤销删除，其他页 = 返回上一页），功能不变、提示消失。
+		Unloaded += OnUnloaded;
+		Loaded += OnLoaded;
 	}
 
-	/// <summary>把「客户端启动与配置」区块插到快速启动页最上方。</summary>
 	private void TryAddClientLauncherSection()
 	{
 		try
 		{
-			// 快速启动页的 Content 是 ScrollViewer(内含 StackPanel)，之前只判断 StackPanel
-			// 导致区块一直被跳过、页面上看不到。这里把两种形态都取到 StackPanel。
-			if (base.Content is ScrollViewer scroll && scroll.Content is StackPanel inner)
+			if (Content is ScrollViewer { Content: StackPanel inner })
 			{
 				InsertClientLauncherCard(inner);
 			}
-			else if (base.Content is StackPanel panel)
+			else if (Content is StackPanel panel)
 			{
 				InsertClientLauncherCard(panel);
 			}
@@ -245,22 +282,10 @@ public sealed class GroupsQuickPage : Page
 		}
 	}
 
-	private RoleLauncherPanel? _launcherPanel;
-
-	/// <summary>右侧「代理设置」卡与并排 Grid（标题行的显示/隐藏开关控制它）。</summary>
-	private FrameworkElement? _proxySettingsCard;
-	private Grid? _proxySettingsPair;
-
-	private StackPanel? _clientCardsHost;
-
-	private TextBlock? _clientCardsEmptyHint;
-
 	private void InsertClientLauncherCard(StackPanel panel)
 	{
-		// 启动卡按钮（客户端卡里的「启动 / 载入」）需要这个面板做实际启动，
-		// 即便用户选择隐藏卡片也保留实例，只是不挂到页面上。
 		_launcherPanel = new RoleLauncherPanel();
-		bool launcherHidden = SettingsManager.Instance.ClientLauncherHiddenPages?.Contains("GroupsQuickPage") == true;
+		bool launcherHidden = SettingsManager.Instance.ClientLauncherHiddenPages?.Contains("GroupsQuickPage") ?? false;
 		if (!launcherHidden)
 		{
 			Border border = new Border
@@ -272,16 +297,21 @@ public sealed class GroupsQuickPage : Page
 				Padding = new Thickness(14.0, 12.0, 14.0, 12.0),
 				Child = _launcherPanel.Root
 			};
-			// 2026-11-20：代理设置卡移到「客户端配置与启动」卡**右边并排**（仅快速启动页有这张卡，
-			// 其他页面复用的 RoleLauncherPanel 不含代理设置），左卡自适应宽、右卡定宽。
 			FrameworkElement proxyCard = BuildProxySettingsCard();
 			Grid pair = new Grid
 			{
 				ColumnSpacing = 12.0,
 				VerticalAlignment = VerticalAlignment.Top
 			};
-			pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
-			pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star), MaxWidth = 420.0 });
+			pair.ColumnDefinitions.Add(new ColumnDefinition
+			{
+				Width = new GridLength(1.0, GridUnitType.Star)
+			});
+			pair.ColumnDefinitions.Add(new ColumnDefinition
+			{
+				Width = new GridLength(1.0, GridUnitType.Star),
+				MaxWidth = 420.0
+			});
 			Grid.SetColumn(border, 0);
 			Grid.SetColumn(proxyCard, 1);
 			proxyCard.VerticalAlignment = VerticalAlignment.Stretch;
@@ -300,15 +330,10 @@ public sealed class GroupsQuickPage : Page
 			_proxySettingsPair = null;
 			ApplyProxySettingsVisibility(SettingsManager.Instance.ShowProxySettingsCard, animate: false);
 		}
-		// 2026-11-20 三卡布局：1) 客户端配置与启动 + 代理设置（并排）  2) 角色组与客户端卡（共享栏目）
 		panel.Children.Insert(Math.Min(1, panel.Children.Count), BuildSharedSectionCard());
-		LogHelper.Log(launcherHidden
-			? "[启动客户端] 快速启动页已隐藏客户端配置卡，仅保留代理设置 + 角色组与客户端卡"
-			: "[启动客户端] 快速启动页已插入客户端配置与启动 + 代理设置（并排） + 角色组与客户端卡");
+		LogHelper.Log(launcherHidden ? "[启动客户端] 快速启动页已隐藏客户端配置卡，仅保留代理设置 + 角色组与客户端卡" : "[启动客户端] 快速启动页已插入客户端配置与启动 + 代理设置（并排） + 角色组与客户端卡");
 	}
 
-	/// <summary>「角色组 / 客户端卡」共享栏目（2026-11-20）：两块内容共占一个位置，
-	/// 用单选切换只显示其一，或并排显示；选择持久化到 QuickCardsLayout。</summary>
 	private FrameworkElement BuildSharedSectionCard()
 	{
 		_clientCardsHost = new StackPanel
@@ -324,7 +349,10 @@ public sealed class GroupsQuickPage : Page
 			TextWrapping = TextWrapping.Wrap,
 			VerticalAlignment = VerticalAlignment.Center
 		};
-		StackPanel cardsCol = new StackPanel { Spacing = 8.0 };
+		StackPanel cardsCol = new StackPanel
+		{
+			Spacing = 8.0
+		};
 		cardsCol.Children.Add(new TextBlock
 		{
 			Text = "客户端卡（服务器预设 + 启动卡，点击「启动」一键进服 /「载入」到上方面板）",
@@ -335,8 +363,6 @@ public sealed class GroupsQuickPage : Page
 		cardsCol.Children.Add(_clientCardsEmptyHint);
 		_cardsCol = cardsCol;
 		_groupsCol = GroupsPanel;
-
-		// 布局切换单选：角色组 / 客户端卡 / 并排显示
 		StackPanel radioRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -344,14 +370,40 @@ public sealed class GroupsQuickPage : Page
 			VerticalAlignment = VerticalAlignment.Center
 		};
 		string saved = (SettingsManager.Instance.QuickCardsLayout ?? "Both").Trim();
-		_layoutGroupsRadio = new RadioButton { Content = "角色组", GroupName = "gqp_shared", FontSize = 13.0 };
-		_layoutCardsRadio = new RadioButton { Content = "客户端卡", GroupName = "gqp_shared", FontSize = 13.0 };
-		_layoutBothRadio = new RadioButton { Content = "并排显示", GroupName = "gqp_shared", FontSize = 13.0 };
-		switch (saved)
+		_layoutGroupsRadio = new RadioButton
 		{
-			case "Groups": _layoutGroupsRadio.IsChecked = true; break;
-			case "Cards": _layoutCardsRadio.IsChecked = true; break;
-			default: _layoutBothRadio.IsChecked = true; break;
+			Content = "角色组",
+			GroupName = "gqp_shared",
+			FontSize = 13.0
+		};
+		_layoutCardsRadio = new RadioButton
+		{
+			Content = "客户端卡",
+			GroupName = "gqp_shared",
+			FontSize = 13.0
+		};
+		_layoutBothRadio = new RadioButton
+		{
+			Content = "并排显示",
+			GroupName = "gqp_shared",
+			FontSize = 13.0
+		};
+		string text = saved;
+		string text2 = text;
+		if (!(text2 == "Groups"))
+		{
+			if (text2 == "Cards")
+			{
+				_layoutCardsRadio.IsChecked = true;
+			}
+			else
+			{
+				_layoutBothRadio.IsChecked = true;
+			}
+		}
+		else
+		{
+			_layoutGroupsRadio.IsChecked = true;
 		}
 		_layoutGroupsRadio.Checked += LayoutRadio_Changed;
 		_layoutCardsRadio.Checked += LayoutRadio_Changed;
@@ -359,7 +411,6 @@ public sealed class GroupsQuickPage : Page
 		radioRow.Children.Add(_layoutGroupsRadio);
 		radioRow.Children.Add(_layoutCardsRadio);
 		radioRow.Children.Add(_layoutBothRadio);
-
 		StackPanel titleLeft = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -385,38 +436,55 @@ public sealed class GroupsQuickPage : Page
 		{
 			try
 			{
-				AppSettings settings = SettingsManager.Instance;
-				settings.ShowProxySettingsCard = proxyToggle.IsChecked == true;
-				SettingsManager.Save(settings);
-				ApplyProxySettingsVisibility(settings.ShowProxySettingsCard, animate: true);
+				AppSettings instance = SettingsManager.Instance;
+				instance.ShowProxySettingsCard = proxyToggle.IsChecked == true;
+				SettingsManager.Save(instance);
+				ApplyProxySettingsVisibility(instance.ShowProxySettingsCard, animate: true);
 			}
-			catch (Exception exToggle)
+			catch (Exception ex)
 			{
-				LogHelper.DebugError(exToggle, "[快速启动] 保存代理设置卡显示状态失败");
+				LogHelper.DebugError(ex, "[快速启动] 保存代理设置卡显示状态失败");
 			}
 		};
-		Grid titleRow = new Grid { ColumnSpacing = 12.0 };
-		titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
-		titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		Grid titleRow = new Grid
+		{
+			ColumnSpacing = 12.0
+		};
+		titleRow.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = new GridLength(1.0, GridUnitType.Star)
+		});
+		titleRow.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = GridLength.Auto
+		});
 		Grid.SetColumn(titleLeft, 0);
 		titleRow.Children.Add(titleLeft);
 		Grid.SetColumn(proxyToggle, 1);
 		proxyToggle.HorizontalAlignment = HorizontalAlignment.Right;
 		titleRow.Children.Add(proxyToggle);
-
-		// 并排 = 两列 Grid；只显示其一 = 另一列 Collapsed
-		_sharedGrid = new Grid { ColumnSpacing = 14.0 };
-		_sharedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
-		_sharedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+		_sharedGrid = new Grid
+		{
+			ColumnSpacing = 14.0
+		};
+		_sharedGrid.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = new GridLength(1.0, GridUnitType.Star)
+		});
+		_sharedGrid.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = new GridLength(1.0, GridUnitType.Star)
+		});
 		Grid.SetColumn(_groupsCol, 0);
 		Grid.SetColumn(_cardsCol, 1);
 		_sharedGrid.Children.Add(_groupsCol);
 		_sharedGrid.Children.Add(_cardsCol);
-
-		StackPanel content = new StackPanel { Spacing = 8.0 };
+		StackPanel content = new StackPanel
+		{
+			Spacing = 8.0
+		};
 		content.Children.Add(titleRow);
 		content.Children.Add(_sharedGrid);
-
 		Border card = new Border
 		{
 			Background = ThemeHelper.CardBackground(),
@@ -432,53 +500,31 @@ public sealed class GroupsQuickPage : Page
 		return card;
 	}
 
-	private StackPanel? _cardsCol;
-
-	private FrameworkElement? _groupsCol;
-
-	private Grid? _sharedGrid;
-
-	private RadioButton? _layoutGroupsRadio;
-
-	private RadioButton? _layoutCardsRadio;
-
-	private RadioButton? _layoutBothRadio;
-
-	/// <summary>显示/隐藏右侧「代理设置」卡：带 180ms 淡入淡出 + 轻微缩放过渡。</summary>
 	private void ApplyProxySettingsVisibility(bool show, bool animate)
 	{
-		FrameworkElement? card = _proxySettingsCard;
+		FrameworkElement card = _proxySettingsCard;
 		if (card == null)
 		{
 			return;
 		}
-		void SetPairColumnVisible(bool visible)
-		{
-			if (_proxySettingsPair != null && _proxySettingsPair.ColumnDefinitions.Count >= 2)
-			{
-				_proxySettingsPair.ColumnDefinitions[1].Width = visible
-					? new GridLength(1.0, GridUnitType.Star)
-					: new GridLength(0.0, GridUnitType.Pixel);
-			}
-		}
 		if (!animate)
 		{
-			card.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+			card.Visibility = ((!show) ? Visibility.Collapsed : Visibility.Visible);
 			card.Opacity = 1.0;
 			SetPairColumnVisible(show);
 			return;
 		}
-		ScaleTransform scale = card.RenderTransform as ScaleTransform ?? new ScaleTransform
+		ScaleTransform scale = (card.RenderTransform as ScaleTransform) ?? new ScaleTransform
 		{
 			ScaleX = 1.0,
 			ScaleY = 1.0
 		};
 		card.RenderTransform = scale;
-		card.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.0);
+		card.RenderTransformOrigin = new Point(0.5, 0.0);
 		Storyboard storyboard = new Storyboard();
 		DoubleAnimation fade = new DoubleAnimation
 		{
-			To = show ? 1.0 : 0.0,
+			To = (show ? 1.0 : 0.0),
 			Duration = TimeSpan.FromMilliseconds(180.0),
 			EnableDependentAnimation = true
 		};
@@ -487,7 +533,7 @@ public sealed class GroupsQuickPage : Page
 		storyboard.Children.Add(fade);
 		DoubleAnimation scaleAnim = new DoubleAnimation
 		{
-			To = show ? 1.0 : 0.92,
+			To = (show ? 1.0 : 0.92),
 			Duration = TimeSpan.FromMilliseconds(180.0),
 			EnableDependentAnimation = true
 		};
@@ -499,17 +545,24 @@ public sealed class GroupsQuickPage : Page
 			card.Visibility = Visibility.Visible;
 			card.Opacity = 0.0;
 			scale.ScaleY = 0.92;
-			SetPairColumnVisible(true);
+			SetPairColumnVisible(visible: true);
 		}
 		else
 		{
 			storyboard.Completed += delegate
 			{
 				card.Visibility = Visibility.Collapsed;
-				SetPairColumnVisible(false);
+				SetPairColumnVisible(visible: false);
 			};
 		}
 		storyboard.Begin();
+		void SetPairColumnVisible(bool visible)
+		{
+			if (_proxySettingsPair != null && _proxySettingsPair.ColumnDefinitions.Count >= 2)
+			{
+				_proxySettingsPair.ColumnDefinitions[1].Width = (visible ? new GridLength(1.0, GridUnitType.Star) : new GridLength(0.0, GridUnitType.Pixel));
+			}
+		}
 	}
 
 	private void LayoutRadio_Changed(object sender, RoutedEventArgs e)
@@ -517,22 +570,27 @@ public sealed class GroupsQuickPage : Page
 		try
 		{
 			AppSettings instance = SettingsManager.Instance;
-			instance.QuickCardsLayout =
-				(_layoutGroupsRadio?.IsChecked == true) ? "Groups" :
-				(_layoutCardsRadio?.IsChecked == true) ? "Cards" : "Both";
+			RadioButton? layoutGroupsRadio = _layoutGroupsRadio;
+			string quickCardsLayout;
+			if ((object)layoutGroupsRadio == null || layoutGroupsRadio.IsChecked != true)
+			{
+				RadioButton? layoutCardsRadio = _layoutCardsRadio;
+				quickCardsLayout = (((object)layoutCardsRadio != null && layoutCardsRadio.IsChecked == true) ? "Cards" : "Both");
+			}
+			else
+			{
+				quickCardsLayout = "Groups";
+			}
+			instance.QuickCardsLayout = quickCardsLayout;
 			SettingsManager.Save(instance);
 			ApplySharedLayout();
 		}
-		catch (Exception exLayout)
+		catch (Exception ex)
 		{
-			LogHelper.DebugError(exLayout, "[快速启动] 角色组/客户端卡布局切换失败");
+			LogHelper.DebugError(ex, "[快速启动] 角色组/客户端卡布局切换失败");
 		}
 	}
 
-	/// <summary>按 QuickCardsLayout 应用共享栏目可见性。
-	/// 2026-11-20 修复：只显示角色组/客户端卡时内容只占一半宽 —— 根因是
-	/// 两个 1* 列里隐藏另一列的**子元素**并不会让列本身收窄（星宽照样分走一半），
-	/// 这里同步把列宽改成 1*+0* / 0*+1*，并加淡入动画平滑过渡。</summary>
 	private void ApplySharedLayout()
 	{
 		if (_sharedGrid == null || _groupsCol == null || _cardsCol == null)
@@ -540,38 +598,40 @@ public sealed class GroupsQuickPage : Page
 			return;
 		}
 		string mode = (SettingsManager.Instance.QuickCardsLayout ?? "Both").Trim();
-		switch (mode)
+		string text = mode;
+		string text2 = text;
+		if (!(text2 == "Groups"))
 		{
-			case "Groups":
-				_groupsCol.Visibility = Visibility.Visible;
-				_cardsCol.Visibility = Visibility.Collapsed;
-				SetSharedColumns(oneStar: 0);
-				break;
-			case "Cards":
+			if (text2 == "Cards")
+			{
 				_groupsCol.Visibility = Visibility.Collapsed;
 				_cardsCol.Visibility = Visibility.Visible;
-				SetSharedColumns(oneStar: 1);
-				break;
-			default:
+				SetSharedColumns(1);
+			}
+			else
+			{
 				_groupsCol.Visibility = Visibility.Visible;
 				_cardsCol.Visibility = Visibility.Visible;
-				SetSharedColumns(oneStar: -1);
-				break;
+				SetSharedColumns(-1);
+			}
+		}
+		else
+		{
+			_groupsCol.Visibility = Visibility.Visible;
+			_cardsCol.Visibility = Visibility.Collapsed;
+			SetSharedColumns(0);
 		}
 		PlaySharedFadeIn();
 	}
 
-	/// <summary>共享栏目列宽随模式调整：oneStar=0 → 角色组占满；=1 → 客户端卡占满；-1 → 两列均分。</summary>
 	private void SetSharedColumns(int oneStar)
 	{
-		if (_sharedGrid == null || _sharedGrid.ColumnDefinitions.Count < 2)
+		if (!(_sharedGrid == null) && _sharedGrid.ColumnDefinitions.Count >= 2)
 		{
-			return;
-		}
-		ColumnDefinition c0 = _sharedGrid.ColumnDefinitions[0];
-		ColumnDefinition c1 = _sharedGrid.ColumnDefinitions[1];
-		switch (oneStar)
-		{
+			ColumnDefinition c0 = _sharedGrid.ColumnDefinitions[0];
+			ColumnDefinition c1 = _sharedGrid.ColumnDefinitions[1];
+			switch (oneStar)
+			{
 			case 0:
 				c0.Width = new GridLength(1.0, GridUnitType.Star);
 				c1.Width = new GridLength(0.0, GridUnitType.Pixel);
@@ -584,10 +644,10 @@ public sealed class GroupsQuickPage : Page
 				c0.Width = new GridLength(1.0, GridUnitType.Star);
 				c1.Width = new GridLength(1.0, GridUnitType.Star);
 				break;
+			}
 		}
 	}
 
-	/// <summary>切换布局时的平滑过渡：轻微上移 + 淡入（Storyboard 可靠，双动画同一时长缓出）。</summary>
 	private void PlaySharedFadeIn()
 	{
 		if (_sharedGrid == null)
@@ -596,15 +656,31 @@ public sealed class GroupsQuickPage : Page
 		}
 		try
 		{
-			TranslateTransform slide = new TranslateTransform { Y = 14.0 };
+			TranslateTransform slide = new TranslateTransform
+			{
+				Y = 14.0
+			};
 			_sharedGrid.RenderTransform = slide;
 			_sharedGrid.Opacity = 0.0;
-
 			Duration dur = new Duration(TimeSpan.FromMilliseconds(240.0));
-			CubicEase easing = new CubicEase { EasingMode = EasingMode.EaseOut };
-
-			DoubleAnimation fade = new DoubleAnimation { From = 0.0, To = 1.0, Duration = dur, EasingFunction = easing };
-			DoubleAnimation move = new DoubleAnimation { From = 14.0, To = 0.0, Duration = dur, EasingFunction = easing };
+			CubicEase easing = new CubicEase
+			{
+				EasingMode = EasingMode.EaseOut
+			};
+			DoubleAnimation fade = new DoubleAnimation
+			{
+				From = 0.0,
+				To = 1.0,
+				Duration = dur,
+				EasingFunction = easing
+			};
+			DoubleAnimation move = new DoubleAnimation
+			{
+				From = 14.0,
+				To = 0.0,
+				Duration = dur,
+				EasingFunction = easing
+			};
 			Storyboard sb = new Storyboard();
 			Storyboard.SetTarget(fade, _sharedGrid);
 			Storyboard.SetTargetProperty(fade, "Opacity");
@@ -614,15 +690,14 @@ public sealed class GroupsQuickPage : Page
 			sb.Children.Add(move);
 			sb.Begin();
 		}
-		catch (Exception exFade)
+		catch (Exception ex)
 		{
-			LogHelper.DebugError(exFade, "[快速启动] 共享栏目切换动画失败");
+			LogHelper.DebugError(ex, "[快速启动] 共享栏目切换动画失败");
 			_sharedGrid.Opacity = 1.0;
 			_sharedGrid.RenderTransform = null;
 		}
 	}
 
-	/// <summary>重建客户端卡栏目内容（服务器预设 + 已创建启动卡；设置保存 / 页面加载时触发）。</summary>
 	private void RebuildClientCards()
 	{
 		try
@@ -639,7 +714,7 @@ public sealed class GroupsQuickPage : Page
 			List<ClientLaunchCard> cards = SettingsManager.Instance.ClientLaunchCards ?? new List<ClientLaunchCard>();
 			if (_clientCardsEmptyHint != null)
 			{
-				_clientCardsEmptyHint.Visibility = ((presets.Count + cards.Count) == 0) ? Visibility.Visible : Visibility.Collapsed;
+				_clientCardsEmptyHint.Visibility = ((presets.Count + cards.Count != 0) ? Visibility.Collapsed : Visibility.Visible);
 			}
 			foreach (ServerPreset preset in presets)
 			{
@@ -647,12 +722,12 @@ public sealed class GroupsQuickPage : Page
 			}
 			foreach (ClientLaunchCard c in cards)
 			{
-				_clientCardsHost.Children.Add(BuildClientCardTile("启动卡 · " + c.Name, "目录：" + TailPath(c.ClientRoot), "直连：" + ((c.DirectAddress ?? "").Trim().Length == 0 ? "未保存" : (c.DirectAddress ?? "").Trim())));
+				_clientCardsHost.Children.Add(BuildClientCardTile("启动卡 · " + c.Name, "目录：" + TailPath(c.ClientRoot), "直连：" + (((c.DirectAddress ?? "").Trim().Length == 0) ? "未保存" : (c.DirectAddress ?? "").Trim())));
 			}
 		}
-		catch (Exception exCards)
+		catch (Exception ex)
 		{
-			LogHelper.DebugError(exCards, "[快速启动] 客户端卡栏目刷新失败");
+			LogHelper.DebugError(ex, "[快速启动] 客户端卡栏目刷新失败");
 		}
 	}
 
@@ -667,7 +742,7 @@ public sealed class GroupsQuickPage : Page
 		{
 			return p;
 		}
-		return "…" + p[^maxLen..];
+		return "…" + p.Substring(p.Length - maxLen);
 	}
 
 	private FrameworkElement BuildClientCardTile(string display, string line1, string line2)
@@ -741,6 +816,7 @@ public sealed class GroupsQuickPage : Page
 			Child = body
 		};
 	}
+
 	private FrameworkElement BuildPageUi()
 	{
 		StackPanel stackPanel = new StackPanel
@@ -752,9 +828,6 @@ public sealed class GroupsQuickPage : Page
 			VerticalAlignment = VerticalAlignment.Top
 		};
 		BuildControlCard();
-		// 2026-11-20 三卡布局（见 TryAddClientLauncherSection）：
-		// 1) 客户端配置与启动  2) 独立「代理设置」卡（代理流模式/分组管理/自启动代理）  3) 角色组与客户端卡（共享栏目）
-		// 页面本体不再铺「代理分组」标题行。
 		return new ScrollViewer
 		{
 			Content = stackPanel,
@@ -779,7 +852,7 @@ public sealed class GroupsQuickPage : Page
 		{
 			CommitListeningPort();
 		};
-		ListenPortBox.KeyDown += delegate(object _, KeyRoutedEventArgs e)
+		ListenPortBox.KeyDown += (object _, KeyRoutedEventArgs e) =>
 		{
 			if (e.Key == VirtualKey.Enter)
 			{
@@ -787,12 +860,11 @@ public sealed class GroupsQuickPage : Page
 				e.Handled = true;
 			}
 		};
-		StackPanel stackPanel = new StackPanel
+		StackPanel stackPanel = (_presetRadioPanel = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
 			Spacing = 8.0
-		};
-		_presetRadioPanel = stackPanel;
+		});
 		foreach (RadioButton presetRadio in _presetRadios)
 		{
 			stackPanel.Children.Add(presetRadio);
@@ -857,7 +929,6 @@ public sealed class GroupsQuickPage : Page
 		RestorePresetSelection();
 	}
 
-	/// <summary>重建「代理快速启动」的预设单选组（删除预设后调用）。</summary>
 	private void RebuildQuickPresetRadios()
 	{
 		if (_presetRadioPanel == null)
@@ -873,17 +944,16 @@ public sealed class GroupsQuickPage : Page
 		}
 	}
 
-	/// <summary>沿可视树向上查找所在 ContentDialog（用于在按钮回调中关闭宿主对话框）。</summary>
 	private static ContentDialog? FindAncestorDialog(DependencyObject? start)
 	{
-		DependencyObject? cur = start;
+		DependencyObject cur = start;
 		while (cur != null)
 		{
 			if (cur is ContentDialog dialog)
 			{
 				return dialog;
 			}
-			cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cur);
+			cur = VisualTreeHelper.GetParent(cur);
 		}
 		return null;
 	}
@@ -976,14 +1046,16 @@ public sealed class GroupsQuickPage : Page
 
 	private void UpdateLastLaunchText()
 	{
-		// 2026-11-20：提示文本改在「代理设置」弹窗内展示，这里懒创建（不再依赖 CreateGroupsSection 预建）
-		_lastLaunchText ??= new TextBlock
+		if ((object)_lastLaunchText == null)
 		{
-			FontSize = 12.0,
-			Opacity = 0.75,
-			TextWrapping = TextWrapping.Wrap,
-			Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
-		};
+			_lastLaunchText = new TextBlock
+			{
+				FontSize = 12.0,
+				Opacity = 0.75,
+				TextWrapping = TextWrapping.Wrap,
+				Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
+			};
+		}
 		try
 		{
 			AppSettings instance = SettingsManager.Instance;
@@ -992,7 +1064,6 @@ public sealed class GroupsQuickPage : Page
 			string text2 = instance.LastLaunchSummary ?? "";
 			if (instance.AutoStartProxyOnStartup && num > 0)
 			{
-				// 自启动代理已开启且有启动记录：不显示「已启动的角色端口」提示
 				_lastLaunchText.Visibility = Visibility.Collapsed;
 				return;
 			}
@@ -1010,10 +1081,8 @@ public sealed class GroupsQuickPage : Page
 		}
 	}
 
-	/// <summary>独立「代理设置」卡（2026-11-20，快速启动页）：代理流模式 + 分组管理（查看端口/启动分组/新建分组）+ 自启动代理 + 清除启动记忆 + 启动记忆提示。</summary>
 	private FrameworkElement BuildProxySettingsCard()
 	{
-		// 分组管理按钮事件只挂一次，防止重复触发
 		if (!_proxyButtonsWired)
 		{
 			_proxyButtonsWired = true;
@@ -1021,22 +1090,23 @@ public sealed class GroupsQuickPage : Page
 			StartGroupButton.Click += StartGroup_Click;
 			NewGroupButton.Click += NewGroup_Click;
 		}
-		StackPanel content = new StackPanel { Spacing = 8.0 };
+		StackPanel content = new StackPanel
+		{
+			Spacing = 8.0
+		};
 		content.Children.Add(new TextBlock
 		{
 			Text = "代理设置",
 			FontWeight = FontWeights.SemiBold
 		});
-		// 1) 代理流模式（与设置页 / 首页 / 代理启动 / 账号绑定共用同一份设置）
 		try
 		{
 			content.Children.Add(SettingsPage.CreateProxyModeSelector());
 		}
-		catch (Exception exMode)
+		catch (Exception ex)
 		{
-			LogHelper.LogError(exMode, "[快速启动] 代理模式切换构建失败");
+			LogHelper.LogError(ex, "[快速启动] 代理模式切换构建失败");
 		}
-		// 2) 分组管理按钮行
 		StackPanel buttonRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -1046,7 +1116,6 @@ public sealed class GroupsQuickPage : Page
 		buttonRow.Children.Add(StartGroupButton);
 		buttonRow.Children.Add(NewGroupButton);
 		content.Children.Add(buttonRow);
-		// 3) 自启动代理 + 清除启动记忆
 		StackPanel autoStartRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -1064,7 +1133,6 @@ public sealed class GroupsQuickPage : Page
 		clearMemory.Click += ClearLaunchMemory_Click;
 		autoStartRow.Children.Add(clearMemory);
 		content.Children.Add(autoStartRow);
-		// 4) 上次启动方式提示
 		UpdateLastLaunchText();
 		if (_lastLaunchText != null)
 		{
@@ -1081,8 +1149,6 @@ public sealed class GroupsQuickPage : Page
 			Child = content
 		};
 	}
-
-	private bool _proxyButtonsWired;
 
 	private void OnLoaded(object sender, RoutedEventArgs e)
 	{
@@ -1118,7 +1184,7 @@ public sealed class GroupsQuickPage : Page
 	{
 		try
 		{
-			_queue.TryEnqueue(delegate
+			_queue.TryEnqueue(() =>
 			{
 				SyncAutoStartProxySwitch();
 				UpdateLastLaunchText();
@@ -1150,11 +1216,9 @@ public sealed class GroupsQuickPage : Page
 
 	private void OnStateChanged(bool running)
 	{
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			SyncUiState();
-			// 代理状态变化（含从「代理启动」页启动/停止）：重建分组列表，
-			// 让对应角色的运行状态点（●）与「启动/停止」按钮即时联动。
 			try
 			{
 				RefreshGroups();
@@ -1185,8 +1249,6 @@ public sealed class GroupsQuickPage : Page
 		}
 	}
 
-	// 角色代理运行判定：优先按端口 + 角色名 + 账号精确匹配，
-	// 端口漂移时按角色名 + 账号 + 目标服务器兜底（与停止逻辑同一口径）。
 	private static bool IsRoleRunning(ProxyGroup? g, ProxyGroupRole? role)
 	{
 		if (role == null)
@@ -1196,8 +1258,6 @@ public sealed class GroupsQuickPage : Page
 		return BindingsForRoleStop(g, role).Count > 0;
 	}
 
-	/// <summary>活动绑定与分组角色是否同一实例：角色名必须一致；账号能对上即命中
-	/// （无论端口是否一致——代理启动页可能用记忆端口启动）；账号对不上或缺失时回退按端口匹配。</summary>
 	private static bool BindingMatchesRole(ProxyCaptureService.ActiveBindingInfo? b, ProxyGroupRole? role, List<AccountStore.LocalAccount> accounts)
 	{
 		if (b == null || role == null || string.IsNullOrWhiteSpace(role.RoleName))
@@ -1208,9 +1268,6 @@ public sealed class GroupsQuickPage : Page
 		{
 			return false;
 		}
-		// 同一个角色可以同时存在于多个分组（每组端口号段不同，20200/20400…）。
-		// 运行态必须按「这一组这一条」独立判定：端口不同就是另一个实例，
-		// 否则启动 A 组会把 B 组里的同名角色卡片一起点亮（用户看到的“跟着亮”）。
 		if (role.ListenPort > 0 && b.ListenPort > 0 && role.ListenPort != b.ListenPort)
 		{
 			return false;
@@ -1218,13 +1275,11 @@ public sealed class GroupsQuickPage : Page
 		if (!string.IsNullOrWhiteSpace(role.Account) && b.AuthAccountIndex >= 0 && accounts != null && b.AuthAccountIndex < accounts.Count)
 		{
 			AccountStore.LocalAccount acc = accounts[b.AuthAccountIndex];
-			return string.Equals(acc?.Channel ?? "", role.Channel ?? "", StringComparison.Ordinal)
-				&& string.Equals(acc?.Account ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase);
+			return string.Equals(acc?.Channel ?? "", role.Channel ?? "", StringComparison.Ordinal) && string.Equals(acc?.Account ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase);
 		}
 		return role.ListenPort > 0 && b.ListenPort == role.ListenPort;
 	}
 
-	/// <summary>查角色当前实际运行端口（代理启动页可能用不同端口启动同一角色）。</summary>
 	private static int RunningPortForRole(ProxyGroupRole? role)
 	{
 		if (role == null)
@@ -1263,7 +1318,6 @@ public sealed class GroupsQuickPage : Page
 		LogHelper.Log("[快速启动] 运行中：" + text);
 	}
 
-	/// <summary>从代理服务的活动绑定推导运行中的服务器预设（服务端真值，避免页内记忆与实际状态不符）。</summary>
 	private static List<string> RunningPresetNamesInOrder()
 	{
 		List<string> list = new List<string>();
@@ -1313,8 +1367,8 @@ public sealed class GroupsQuickPage : Page
 			Spacing = 10.0
 		};
 		foreach (IGrouping<string, ProxyCaptureService.ActiveBindingInfo> item in from b in list
-				group b by ((!string.IsNullOrWhiteSpace(b.TargetHost)) ? (ServerPresets.All.FirstOrDefault((ServerPreset p) => string.Equals(p.Host, b.TargetHost, StringComparison.OrdinalIgnoreCase))?.Name ?? b.TargetHost) : "未知服务器") into g
-				select g)
+			group b by string.IsNullOrWhiteSpace(b.TargetHost) ? "未知服务器" : (ServerPresets.All.FirstOrDefault((ServerPreset p) => string.Equals(p.Host, b.TargetHost, StringComparison.OrdinalIgnoreCase))?.Name ?? b.TargetHost) into g
+			select (g))
 		{
 			ServerPreset serverPreset = ServerPresets.Find(item.Key);
 			rowsRoot.Children.Add(new TextBlock
@@ -1325,7 +1379,7 @@ public sealed class GroupsQuickPage : Page
 				Opacity = 0.95
 			});
 			foreach (IGrouping<int, ProxyCaptureService.ActiveBindingInfo> item2 in from b in item
-					group b by b.AuthAccountIndex)
+				group b by b.AuthAccountIndex)
 			{
 				rowsRoot.Children.Add(new TextBlock
 				{
@@ -1355,7 +1409,7 @@ public sealed class GroupsQuickPage : Page
 		{
 			Title = "查看端口",
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-			XamlRoot = base.XamlRoot
+			XamlRoot = XamlRoot
 		};
 		Button closeBtn = new Button
 		{
@@ -1422,9 +1476,22 @@ public sealed class GroupsQuickPage : Page
 			MinHeight = 32.0,
 			Tag = address
 		};
-		button.Click += async delegate(object s, RoutedEventArgs e)
+		button.Click += async (object s, RoutedEventArgs e) =>
 		{
-			if (s is Button button2 && button2.Tag is string text)
+			Button button2 = s as Button;
+			string text = default;
+			int num;
+			if ((object)button2 != null)
+			{
+				object tag = button2.Tag;
+				text = tag as string;
+				num = ((text != null) ? 1 : 0);
+			}
+			else
+			{
+				num = 0;
+			}
+			if (num != 0)
 			{
 				try
 				{
@@ -1458,7 +1525,8 @@ public sealed class GroupsQuickPage : Page
 		{
 			IPAddress[] hostAddresses = Dns.GetHostAddresses(Dns.GetHostName());
 			IPAddress[] array = hostAddresses;
-			foreach (IPAddress iPAddress in array)
+			IPAddress[] array2 = array;
+			foreach (IPAddress iPAddress in array2)
 			{
 				if (iPAddress.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(iPAddress))
 				{
@@ -1487,7 +1555,6 @@ public sealed class GroupsQuickPage : Page
 		return localAccount.Account ?? "";
 	}
 
-	// 主题笔刷统一走 ThemeHelper（App.xaml 未定义 ThemeDictionaries，本地查表在深色主题下会拿到浅色画笔）
 	private static Brush? ThemeBrush(string key)
 	{
 		return ThemeHelper.Resolve(key);
@@ -1519,21 +1586,21 @@ public sealed class GroupsQuickPage : Page
 	private async void RoleCopy_Click(object sender, RoutedEventArgs e)
 	{
 		Button button = sender as Button;
-		string tag2 = default(string);
+		string tag2 = null;
 		int num;
 		if ((object)button != null)
 		{
-			object tag = button.Tag;
-			tag2 = tag as string;
+			object tag3 = button.Tag;
+			tag2 = tag3 as string;
 			if (tag2 != null)
 			{
 				num = ((!string.IsNullOrWhiteSpace(tag2)) ? 1 : 0);
-				goto IL_005c;
+				goto IL_0092;
 			}
 		}
 		num = 0;
-		goto IL_005c;
-		IL_005c:
+		goto IL_0092;
+		IL_0092:
 		if (num != 0)
 		{
 			DataPackage dataPackage = new DataPackage();
@@ -1557,9 +1624,10 @@ public sealed class GroupsQuickPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
+			Exception ex3 = ex2;
 			try
 			{
-				LogHelper.Log("[新建分组] 异常: " + ex2);
+				LogHelper.Log("[新建分组] 异常: " + ex3);
 			}
 			catch
 			{
@@ -1590,7 +1658,6 @@ public sealed class GroupsQuickPage : Page
 					RefreshGroups();
 					if (CurrentProxyGroups(null).Count == 0)
 					{
-						// 弹窗关闭后仍无可启动分组：直接退出，避免反复弹窗造成卡死
 						return;
 					}
 					continue;
@@ -1602,8 +1669,9 @@ public sealed class GroupsQuickPage : Page
 		catch (Exception ex)
 		{
 			Exception ex2 = ex;
-			LogHelper.Log("[启动分组] 异常: " + ex2);
-			MainWindow.Instance?.ShowToast("启动分组流程异常：" + ex2.Message, false);
+			Exception ex3 = ex2;
+			LogHelper.Log("[启动分组] 异常: " + ex3);
+			MainWindow.Instance?.ShowToast("启动分组流程异常：" + ex3.Message, false);
 		}
 		finally
 		{
@@ -1669,9 +1737,9 @@ public sealed class GroupsQuickPage : Page
 		toggleAllBtn.Click += delegate
 		{
 			bool flag2 = checks.Count > 0 && checks.All((CheckBox c) => c.IsChecked == true);
-			foreach (CheckBox item2 in checks)
+			foreach (CheckBox current in checks)
 			{
-				item2.IsChecked = !flag2;
+				current.IsChecked = !flag2;
 			}
 			toggleAllBtn.Content = ((checks.Count > 0 && checks.All((CheckBox c) => c.IsChecked == true)) ? "取消全选" : "全选");
 		};
@@ -1715,7 +1783,7 @@ public sealed class GroupsQuickPage : Page
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Primary,
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-			XamlRoot = base.XamlRoot
+			XamlRoot = XamlRoot
 		}) != ContentDialogResult.Primary)
 		{
 			return false;
@@ -1786,42 +1854,20 @@ public sealed class GroupsQuickPage : Page
 
 	private FrameworkElement BuildQuickStartCreateButton(bool centered)
 	{
-		// 统一走同一个视觉：强调色实心按钮（虚线卡片在深色/浅色主题下对比度不稳，
-		// 之前那版点上去没反馈，容易被当成「按了没反应」）。按钮点击立刻改文案给出反馈。
-		Button CreateButton(double fontSize, Thickness padding, double minHeight)
-		{
-			Button b = new Button
-			{
-				Content = "＋ 创建分组",
-				FontSize = fontSize,
-				FontWeight = FontWeights.SemiBold,
-				Padding = padding,
-				MinHeight = minHeight,
-				MinWidth = 0.0,
-				HorizontalAlignment = HorizontalAlignment.Stretch,
-				HorizontalContentAlignment = HorizontalAlignment.Center,
-				Style = AccentButtonStyle()
-			};
-			ToolTipService.SetToolTip(b, "选择服务器与角色编成组，之后可一键全部启动、固定端口");
-			b.Click += QuickCreate_Click;
-			return b;
-		}
-
 		if (!centered)
 		{
 			Button compact = CreateButton(14.0, new Thickness(16.0, 10.0, 16.0, 10.0), 40.0);
 			compact.Margin = new Thickness(0.0, 6.0, 0.0, 0.0);
 			return compact;
 		}
-
 		Border border = new Border
 		{
 			Margin = new Thickness(0.0, 24.0, 0.0, 0.0),
 			Padding = new Thickness(20.0, 26.0, 20.0, 26.0),
 			CornerRadius = new CornerRadius(14.0),
 			HorizontalAlignment = HorizontalAlignment.Stretch,
-			Background = ThemeHelper.Resolve("CardBackgroundFillColorSecondaryBrush") ?? new SolidColorBrush(Color.FromArgb(28, 128, 128, 128)),
-			BorderBrush = ThemeHelper.Resolve("CardStrokeColorDefaultBrush") ?? new SolidColorBrush(Color.FromArgb(40, 128, 128, 128)),
+			Background = (ThemeHelper.Resolve("CardBackgroundFillColorSecondaryBrush") ?? new SolidColorBrush(Color.FromArgb(28, 128, 128, 128))),
+			BorderBrush = (ThemeHelper.Resolve("CardStrokeColorDefaultBrush") ?? new SolidColorBrush(Color.FromArgb(40, 128, 128, 128))),
 			BorderThickness = new Thickness(1.0)
 		};
 		StackPanel stackPanel = new StackPanel
@@ -1848,16 +1894,31 @@ public sealed class GroupsQuickPage : Page
 		stackPanel.Children.Add(CreateButton(15.0, new Thickness(18.0, 12.0, 18.0, 12.0), 44.0));
 		border.Child = stackPanel;
 		return border;
+		Button CreateButton(double fontSize, Thickness padding, double minHeight)
+		{
+			Button b = new Button
+			{
+				Content = "＋ 创建分组",
+				FontSize = fontSize,
+				FontWeight = FontWeights.SemiBold,
+				Padding = padding,
+				MinHeight = minHeight,
+				MinWidth = 0.0,
+				HorizontalAlignment = HorizontalAlignment.Stretch,
+				HorizontalContentAlignment = HorizontalAlignment.Center,
+				Style = AccentButtonStyle()
+			};
+			ToolTipService.SetToolTip(b, "选择服务器与角色编成组，之后可一键全部启动、固定端口");
+			b.Click += QuickCreate_Click;
+			return b;
+		}
 	}
 
-	/// <summary>取强调色按钮样式；取不到就回退默认样式，绝不因样式缺失导致按钮不可用。</summary>
 	private static Style? AccentButtonStyle()
 	{
 		try
 		{
-			if (Application.Current?.Resources != null
-				&& Application.Current.Resources.TryGetValue("AccentButtonStyle", out object value)
-				&& value is Style style)
+			if (Application.Current?.Resources != null && Application.Current.Resources.TryGetValue("AccentButtonStyle", out var value) && value is Style style)
 			{
 				return style;
 			}
@@ -1870,9 +1931,8 @@ public sealed class GroupsQuickPage : Page
 
 	private async void QuickCreate_Click(object sender, RoutedEventArgs e)
 	{
-		// 点击立刻给出可见反馈：之前点了没有任何变化，用户会以为按钮失灵
-		Button? btn = sender as Button;
-		string? original = btn?.Content as string;
+		Button btn = sender as Button;
+		string original = btn?.Content as string;
 		if (btn != null)
 		{
 			btn.Content = "正在打开…";
@@ -1884,8 +1944,9 @@ public sealed class GroupsQuickPage : Page
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "[创建分组] 打开失败");
-			MainWindow.Instance?.ShowToast("创建分组窗口打开失败：" + ex.Message, false);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "[创建分组] 打开失败");
+			MainWindow.Instance?.ShowToast("创建分组窗口打开失败：" + ex2.Message, false);
 		}
 		finally
 		{
@@ -1996,17 +2057,16 @@ public sealed class GroupsQuickPage : Page
 			}
 			return false;
 		}
+		bool remapped2;
 		if (!list[index].HasCookie)
 		{
-			// 未登录也要触发一次重登：以前这里直接返回 false，卡片永远停在“未登录”，
-			// 只有「会话失效/进服失败」两条路径会自动重登，未登录这条是断的。
 			if (!silent)
 			{
-				AppendTail($"状态: 「{role.RoleName}」未保存登录凭证，正在用保存的账密重登…\n");
+				AppendTail("状态: 「" + role.RoleName + "」未保存登录凭证，正在用保存的账密重登…\n");
 			}
-			bool relogged = await AccountAutoLoginService.ReloginAsync(list[index]).ConfigureAwait(true);
+			bool relogged = await AccountAutoLoginService.ReloginAsync(list[index]).ConfigureAwait(continueOnCapturedContext: true);
 			list = AccountStore.All.ToList();
-			index = ProxyStarter.ResolveAccountIndex(role, list, out _);
+			index = ProxyStarter.ResolveAccountIndex(role, list, out remapped2);
 			if (!relogged || index < 0 || !list[index].HasCookie)
 			{
 				if (!silent)
@@ -2016,11 +2076,9 @@ public sealed class GroupsQuickPage : Page
 				return false;
 			}
 		}
-		// 与代理启动页对齐：有 Cookie 但保存的 Token 陈旧/角色缺失时，启动前刷新一次会话。
-		// 这是「代理启动能进、快速启动进不去」的主要差异点：代理页构造时会 TryRefreshRolesAsync 写回新会话。
-		await ProxyStarter.EnsureSessionFreshAsync(list[index], server).ConfigureAwait(true);
+		await ProxyStarter.EnsureSessionFreshAsync(list[index], server).ConfigureAwait(continueOnCapturedContext: true);
 		list = AccountStore.All.ToList();
-		int refreshed = ProxyStarter.ResolveAccountIndex(role, list, out _);
+		int refreshed = ProxyStarter.ResolveAccountIndex(role, list, out remapped2);
 		if (refreshed >= 0)
 		{
 			index = refreshed;
@@ -2050,18 +2108,10 @@ public sealed class GroupsQuickPage : Page
 			TargetHost = server.Host,
 			TargetPort = server.Port,
 			AuthAccountIndex = index,
-			// 与「启动分组」路径（ProxyStarter.BuildGroupBindings）对齐：固化账号键。
-			// 缺失时账号列表增删会让 index 漂移，会话认证按旧索引取到别人的登录态 → 进不去服。
 			AuthAccountKey = ProxyStarter.AuthKeyAt(index)
 		};
-		// 同一账号下的同名角色（例如同一个 Notel 同时存在于元素之诗与失落世界）
-		// 是两条独立会话；去重必须带上目标服务器，否则第二张卡永远起不来——
-		// 表现就是「启动」点了没反应（以前只按 账号+角色名 去重）。
 		List<ProxyCaptureService.ActiveBindingInfo> list2 = (from x in ProxyCaptureService.ActiveBindingsSnapshot()
-			where x.AuthAccountIndex == index
-				&& string.Equals(x.LoginName, role.RoleName, StringComparison.Ordinal)
-				&& string.Equals(x.TargetHost ?? "", server.Host, StringComparison.OrdinalIgnoreCase)
-				&& x.TargetPort == server.Port
+			where x.AuthAccountIndex == index && string.Equals(x.LoginName, role.RoleName, StringComparison.Ordinal) && string.Equals(x.TargetHost ?? "", server.Host, StringComparison.OrdinalIgnoreCase) && x.TargetPort == server.Port
 			select x).ToList();
 		if (list2.Any((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == role.ListenPort))
 		{
@@ -2072,11 +2122,8 @@ public sealed class GroupsQuickPage : Page
 		{
 			if (!silent)
 			{
-				MainWindow.Instance?.ShowToast(
-					"「" + role.RoleName + "」在 " + role.ServerName + " 已用端口 "
-					+ list2[0].ListenPort + " 在连，本组端口 " + role.ListenPort + " 已跳过", false);
-				AppendTail($"状态: {role.RoleName} 已用端口 {list2[0].ListenPort} 在本服务器在连，"
-					+ $"本组端口 {role.ListenPort} 去重跳过（同一服务器重复连接会持续连接中止）\n");
+				MainWindow.Instance?.ShowToast("「" + role.RoleName + "」在 " + role.ServerName + " 已用端口 " + list2[0].ListenPort + " 在连，本组端口 " + role.ListenPort + " 已跳过", false);
+				AppendTail($"状态: {role.RoleName} 已用端口 {list2[0].ListenPort} 在本服务器在连，本组端口 {role.ListenPort} 去重跳过（同一服务器重复连接会持续连接中止）\n");
 			}
 			return false;
 		}
@@ -2101,7 +2148,7 @@ public sealed class GroupsQuickPage : Page
 			}
 			return false;
 		}
-		ProxyStarter.RememberStarted(bindings: (from b in ProxyCaptureService.ActiveBindingsSnapshot()
+		IReadOnlyList<ProxyCaptureService.ProxyBinding> bindings = (from b in ProxyCaptureService.ActiveBindingsSnapshot()
 			where string.Equals(b.TargetHost, server.Host, StringComparison.OrdinalIgnoreCase)
 			select new ProxyCaptureService.ProxyBinding
 			{
@@ -2110,7 +2157,8 @@ public sealed class GroupsQuickPage : Page
 				TargetHost = b.TargetHost,
 				TargetPort = b.TargetPort,
 				AuthAccountIndex = b.AuthAccountIndex
-			}).ToList(), preset: server);
+			}).ToList();
+		ProxyStarter.RememberStarted(server, bindings);
 		long value = stopwatch.ElapsedMilliseconds - elapsedMilliseconds;
 		ProxyStarter.RememberLastLaunch("快速启动", "分组「" + g.Name + "」角色「" + role.RoleName + "」端口 " + role.ListenPort);
 		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] 已开启分组「{g.Name}」角色「{role.RoleName}」代理 127.0.0.1:{role.ListenPort}（{server.Name}）\n");
@@ -2122,38 +2170,28 @@ public sealed class GroupsQuickPage : Page
 		return true;
 	}
 
-	/// <summary>
-	/// 找出这个分组角色当前实际在跑的监听：优先按「端口 + 角色名 + 账号」精确匹配；
-	/// 端口不一致时（机器人卡片被端口冲突自愈 / 从会话多开页启动过）再按
-	/// 「角色名 + 账号 + 目标服务器」兜底，避免「运行中但停止按钮找不到端口」。
-	/// </summary>
 	private static List<ProxyCaptureService.ActiveBindingInfo> BindingsForRoleStop(ProxyGroup? g, ProxyGroupRole? role)
 	{
-		var result = new List<ProxyCaptureService.ActiveBindingInfo>();
+		List<ProxyCaptureService.ActiveBindingInfo> result = new List<ProxyCaptureService.ActiveBindingInfo>();
 		if (role == null)
 		{
 			return result;
 		}
 		List<AccountStore.LocalAccount> accounts = AccountStore.All.ToList();
 		IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> snapshot = ProxyCaptureService.ActiveBindingsSnapshot();
-		List<ProxyCaptureService.ActiveBindingInfo> exact = snapshot
-			.Where(b => BindingMatchesRole(b, role, accounts))
-			.ToList();
+		List<ProxyCaptureService.ActiveBindingInfo> exact = snapshot.Where((ProxyCaptureService.ActiveBindingInfo b) => BindingMatchesRole(b, role, accounts)).ToList();
 		if (exact.Count > 0)
 		{
 			return exact;
 		}
-		ServerPreset? preset = ServerPresets.Find(role.ServerName)
-			?? (g == null ? null : ServerPresets.Find(g.ServerName));
+		ServerPreset preset = ServerPresets.Find(role.ServerName) ?? ((g == null) ? null : ServerPresets.Find(g.ServerName));
 		string host = preset?.Host ?? "";
 		int targetPort = preset?.Port ?? 0;
-		int accountIndex = ProxyStarter.ResolveAccountIndex(role, accounts, out _);
-		// 其它分组占用的端口不能算到本组头上：同角色可以在多个组各跑一条（不同端口），
-		// 否则停止 A 组会把 B 组正在跑的同名角色一起停掉。
-		var otherGroupPorts = new HashSet<int>();
+		int accountIndex = ProxyStarter.ResolveAccountIndex(role, accounts, out var _);
+		HashSet<int> otherGroupPorts = new HashSet<int>();
 		foreach (ProxyGroup group in SettingsManager.Instance.ProxyGroups ?? new List<ProxyGroup>())
 		{
-			if (group == null || ReferenceEquals(group, g))
+			if (group == null || group == g)
 			{
 				continue;
 			}
@@ -2165,33 +2203,26 @@ public sealed class GroupsQuickPage : Page
 				}
 			}
 		}
-		return snapshot
-			.Where(b =>
+		return snapshot.Where((ProxyCaptureService.ActiveBindingInfo b) =>
+		{
+			if (!string.Equals((b.LoginName ?? "").Trim(), (role.RoleName ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
 			{
-				if (!string.Equals((b.LoginName ?? "").Trim(), (role.RoleName ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
-				{
-					return false;
-				}
-				if (!string.IsNullOrWhiteSpace(host) && !string.Equals(b.TargetHost ?? "", host, StringComparison.OrdinalIgnoreCase))
-				{
-					return false;
-				}
-				if (targetPort > 0 && b.TargetPort != targetPort)
-				{
-					return false;
-				}
-				if (otherGroupPorts.Contains(b.ListenPort))
-				{
-					return false;
-				}
-				// 账号能对上时才用账号过滤；账号已删除 / 索引用不上时只靠角色名 + 服务器。
-				if (accountIndex >= 0 && b.AuthAccountIndex >= 0 && b.AuthAccountIndex != accountIndex)
-				{
-					return false;
-				}
-				return true;
-			})
-			.ToList();
+				return false;
+			}
+			if (!string.IsNullOrWhiteSpace(host) && !string.Equals(b.TargetHost ?? "", host, StringComparison.OrdinalIgnoreCase))
+			{
+				return false;
+			}
+			if (targetPort > 0 && b.TargetPort != targetPort)
+			{
+				return false;
+			}
+			if (otherGroupPorts.Contains(b.ListenPort))
+			{
+				return false;
+			}
+			return (accountIndex < 0 || b.AuthAccountIndex < 0 || b.AuthAccountIndex == accountIndex) ? true : false;
+		}).ToList();
 	}
 
 	private async Task<bool> StopGroupRoleAsync(ProxyGroup g, ProxyGroupRole role, bool refreshUi = true)
@@ -2200,17 +2231,17 @@ public sealed class GroupsQuickPage : Page
 		{
 			return false;
 		}
-		// 只停该角色自己的代理：优先按角色名+账号匹配实际运行端口
-		//（兼容代理启动页用不同端口启动的同一角色、以及机器人自启用其它端口占位），
-		// 匹配不到再按分组记录端口。
 		List<ProxyCaptureService.ActiveBindingInfo> bindings = BindingsForRoleStop(g, role);
-		List<int> ports = bindings.Select(b => b.ListenPort).Where(p => p > 0).Distinct().ToList();
+		List<int> ports = (from b in bindings
+			select b.ListenPort into p
+			where p > 0
+			select p).Distinct().ToList();
 		if (ports.Count == 0 && role.ListenPort > 0)
 		{
 			ports.Add(role.ListenPort);
 		}
 		int stopped = 0;
-		var stoppedPorts = new List<int>();
+		List<int> stoppedPorts = new List<int>();
 		foreach (int port in ports)
 		{
 			if (ProxyCaptureService.StopPort(port))
@@ -2219,18 +2250,11 @@ public sealed class GroupsQuickPage : Page
 				stoppedPorts.Add(port);
 			}
 		}
-		// 机器人卡片还留着「已启用 + 自启动」的话，游戏下次进服 / 程序下次启动又会挂回来。
 		int cards = NexusEndpointService.DisableBotCardsForPorts(stoppedPorts);
-		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] "
-			+ (stopped > 0
-				? $"已停止分组「{g.Name}」角色「{role.RoleName}」代理（{stopped} 个端口"
-					+ (cards > 0 ? $"，含 {cards} 个机器人代理（卡片已停用）" : "") + "）"
-				: $"分组「{g.Name}」角色「{role.RoleName}」没有可停止的监听")
-			+ "\n");
+		AppendTail($"[{DateTime.Now:HH:mm:ss.fff}] " + ((stopped > 0) ? ($"已停止分组「{g.Name}」角色「{role.RoleName}」代理（{stopped} 个端口" + ((cards > 0) ? $"，含 {cards} 个机器人代理（卡片已停用）" : "") + "）") : $"分组「{g.Name}」角色「{role.RoleName}」没有可停止的监听") + "\n");
 		if (stopped == 0)
 		{
-			MainWindow.Instance?.ShowToast(
-				$"角色「{role.RoleName}」当前没有监听中的代理（可能已经停了）", false);
+			MainWindow.Instance?.ShowToast("角色「" + role.RoleName + "」当前没有监听中的代理（可能已经停了）", false);
 		}
 		if (refreshUi)
 		{
@@ -2329,11 +2353,11 @@ public sealed class GroupsQuickPage : Page
 			Padding = new Thickness(14.0, 0.0, 14.0, 0.0),
 			VerticalAlignment = VerticalAlignment.Center
 		};
-		Action updateSelectAll = delegate
+		Action updateSelectAll = () =>
 		{
 			bool flag2 = roleChecks.Count == 0 || roleChecks.All((CheckBox c) => c.IsChecked == true);
 			selectAllBtn.Content = (flag2 ? "取消" : "全选");
-			bool flag3 = (g.Roles ?? new List<ProxyGroupRole>()).Any(r => IsRoleRunning(g, r));
+			bool flag3 = (g.Roles ?? new List<ProxyGroupRole>()).Any((ProxyGroupRole role) => IsRoleRunning(g, role));
 			bool flag4 = roleChecks.Any((CheckBox c) => c.IsChecked == true);
 			if (flag3)
 			{
@@ -2346,66 +2370,15 @@ public sealed class GroupsQuickPage : Page
 			actionBtn.IsEnabled = count > 0;
 		};
 		_runningStateRefreshers.Add(updateSelectAll);
-		Action commitGroupPort = delegate
+		Action commitGroupPort = () =>
 		{
-			_ = CommitGroupPortAsync();
+			CommitGroupPortAsync();
 		};
-		async Task CommitGroupPortAsync()
-		{
-			if (_committingGroupPort || groupPortBox == null || captured == null)
-			{
-				return;
-			}
-			string text2 = groupPortBox.Text.Trim();
-			if (!(text2.Length != 0 && int.TryParse(text2, out var result) && result >= 1 && result <= 65535))
-			{
-				groupPortBox.Text = ((captured.BasePort > 0) ? captured.BasePort : DefaultBasePortFor(captured)).ToString();
-				return;
-			}
-			captured.BasePort = result;
-			ReallocateGroupRolePorts(captured, result);
-			SettingsManager.Save(SettingsManager.Instance);
-			// 快速启动的组端口优先级最高：同步到「会话多开」的机器人代理卡片与客户端账号
-			List<(string RoleName, int OldPort, int NewPort)> moved = NexusEndpointService.SyncGroupRolePorts(captured);
-			_committingGroupPort = true;
-			try
-			{
-				RefreshGroups();
-			}
-			finally
-			{
-				_committingGroupPort = false;
-			}
-			MainWindow.Instance?.ShowToast("分组「" + captured.Name + "」端口已设为 " + result
-				+ "，组内角色与机器人代理端口已按组基址重排", true);
-			if (moved.Count == 0)
-			{
-				return;
-			}
-			// 在跑的代理要跟着搬家：停旧端口 → 按新端口重建监听（后台执行，不冻结界面）
-			string gameDir = NexusEndpointService.ResolveGameDir();
-			await Task.Run(delegate
-			{
-				foreach ((string roleName, int oldPort, int newPort) in moved)
-				{
-					NexusEndpointService.MoveRoleProxy(gameDir, roleName, oldPort, newPort);
-				}
-			});
-			_committingGroupPort = true;
-			try
-			{
-				RefreshGroups();
-			}
-			finally
-			{
-				_committingGroupPort = false;
-			}
-		}
 		groupPortBox.LostFocus += delegate
 		{
 			commitGroupPort();
 		};
-		groupPortBox.KeyDown += delegate(object _, KeyRoutedEventArgs keyArgs)
+		groupPortBox.KeyDown += (object _, KeyRoutedEventArgs keyArgs) =>
 		{
 			if (keyArgs.Key == VirtualKey.Enter)
 			{
@@ -2437,12 +2410,9 @@ public sealed class GroupsQuickPage : Page
 					int stopped = 0;
 					foreach (ProxyGroupRole r2 in all)
 					{
-						if (IsRoleRunning(captured, r2))
+						if (IsRoleRunning(captured, r2) && await StopGroupRoleAsync(captured, r2, refreshUi: false))
 						{
-							if (await StopGroupRoleAsync(captured, r2, refreshUi: false))
-							{
-								stopped++;
-							}
+							stopped++;
 						}
 					}
 					QueueUiRefresh();
@@ -2516,26 +2486,24 @@ public sealed class GroupsQuickPage : Page
 				CloseButtonText = "取消",
 				DefaultButton = ContentDialogButton.Close,
 				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-				XamlRoot = base.XamlRoot
+				XamlRoot = XamlRoot
 			}) == ContentDialogResult.Primary)
 			{
 				AppSettings instance = SettingsManager.Instance;
-				// 删除分组前先把组内角色对应的代理停掉，并清理游戏内模组里的机器人代理卡片；
-				// 否则分组删了、端口还在监听，游戏里仍挂着一批没有归属的机器人。
 				List<int> groupPorts = new List<int>();
 				foreach (ProxyGroupRole gr in captured.Roles ?? new List<ProxyGroupRole>())
 				{
-					if (gr == null)
+					if (gr != null)
 					{
-						continue;
+						if (gr.ListenPort > 0)
+						{
+							groupPorts.Add(gr.ListenPort);
+						}
+						groupPorts.AddRange(from b in BindingsForRoleStop(captured, gr)
+							select b.ListenPort into p
+							where p > 0
+							select p);
 					}
-					if (gr.ListenPort > 0)
-					{
-						groupPorts.Add(gr.ListenPort);
-					}
-					groupPorts.AddRange(BindingsForRoleStop(captured, gr)
-						.Select(b => b.ListenPort)
-						.Where(p => p > 0));
 				}
 				groupPorts = groupPorts.Distinct().ToList();
 				foreach (int port in groupPorts)
@@ -2556,11 +2524,9 @@ public sealed class GroupsQuickPage : Page
 					_groupRoleChecked.Remove(item7);
 				}
 				RefreshGroups();
-				MainWindow.Instance?.ShowToast("已删除分组「" + captured.Name + "」"
-					+ (clearedCards > 0 ? "，已清理游戏内代理卡片 " + clearedCards + " 张" : ""), true);
+				MainWindow.Instance?.ShowToast("已删除分组「" + captured.Name + "」" + ((clearedCards > 0) ? ("，已清理游戏内代理卡片 " + clearedCards + " 张") : ""), true);
 			}
 		};
-		// 2026-11-20 修复：分组头一行放不下会溢出边缘——拆两行（名称/端口一行，操作按钮一行）
 		stackPanel2.Children.Add(item);
 		stackPanel2.Children.Add(item2);
 		stackPanel2.Children.Add(item3);
@@ -2582,11 +2548,10 @@ public sealed class GroupsQuickPage : Page
 			foreach (ProxyGroupRole r in (from proxyGroupRole in g.Roles
 				where proxyGroupRole != null && !string.IsNullOrWhiteSpace(proxyGroupRole.RoleName)
 				orderby (proxyGroupRole.ListenPort <= 0) ? int.MaxValue : proxyGroupRole.ListenPort
-				select proxyGroupRole).ThenBy<ProxyGroupRole, string>((ProxyGroupRole proxyGroupRole) => proxyGroupRole.RoleName ?? "", StringComparer.Ordinal))
+				select proxyGroupRole).ThenBy((ProxyGroupRole proxyGroupRole) => proxyGroupRole.RoleName ?? "", StringComparer.Ordinal))
 			{
 				ServerPreset serverPreset = ServerPresets.Find(r.ServerName) ?? ServerPresets.Find(g.ServerName);
 				string serverLabel = serverPreset?.Name ?? g.ServerName ?? "";
-				// 运行状态与停止逻辑同一口径：端口不一致时按角色名 + 账号 + 目标服务器兜底。
 				bool flag = IsRoleRunning(captured, r);
 				int runningPort = (flag ? RunningPortForRole(r) : 0);
 				string credWarn = GroupCredentialWarning(r);
@@ -2675,7 +2640,7 @@ public sealed class GroupsQuickPage : Page
 				{
 					CommitRolePortValue(portInput, capturedRolePort);
 				};
-				portInput.KeyDown += delegate(object _, KeyRoutedEventArgs keyArgs)
+				portInput.KeyDown += (object _, KeyRoutedEventArgs keyArgs) =>
 				{
 					if (keyArgs.Key == VirtualKey.Enter)
 					{
@@ -2713,7 +2678,6 @@ public sealed class GroupsQuickPage : Page
 						}
 					}
 				};
-				// 复制按钮优先给实际运行端口（代理启动页可能用不同端口启动了该角色）
 				Button button3 = new Button
 				{
 					Content = "复制",
@@ -2721,7 +2685,7 @@ public sealed class GroupsQuickPage : Page
 					MinHeight = 32.0,
 					Padding = new Thickness(14.0, 0.0, 14.0, 0.0),
 					VerticalAlignment = VerticalAlignment.Center,
-					Tag = (((runningPort > 0) ? runningPort : ((r.ListenPort > 0) ? r.ListenPort : 0)) > 0 ? (connectHost + ":" + ((runningPort > 0) ? runningPort : r.ListenPort)) : "")
+					Tag = ((((runningPort > 0) ? runningPort : ((r.ListenPort > 0 && r.ListenPort != 0) ? 1 : 0)) > 0) ? (connectHost + ":" + ((runningPort > 0) ? runningPort : r.ListenPort)) : "")
 				};
 				button3.Click += RoleCopy_Click;
 				Button button4 = new Button
@@ -2737,22 +2701,19 @@ public sealed class GroupsQuickPage : Page
 				{
 					if (capturedRoleDel.ListenPort > 0 || BindingsForRoleStop(captured, capturedRoleDel).Count > 0)
 					{
-						// 删除角色 = 这条角色不再由快速启动管理：服务器代理与机器人监听一起停，
-						// 并撤掉游戏内模组里对应的机器人代理卡片，避免「角色删了，游戏里还在挂」。
-						List<int> rolePorts = BindingsForRoleStop(captured, capturedRoleDel)
-							.Select(b => b.ListenPort)
-							.Where(p => p > 0)
-							.Distinct()
-							.ToList();
-						if (capturedRoleDel.ListenPort > 0 && !rolePorts.Contains(capturedRoleDel.ListenPort))
+						List<int> list = (from b in BindingsForRoleStop(captured, capturedRoleDel)
+							select b.ListenPort into p
+							where p > 0
+							select p).Distinct().ToList();
+						if (capturedRoleDel.ListenPort > 0 && !list.Contains(capturedRoleDel.ListenPort))
 						{
-							rolePorts.Add(capturedRoleDel.ListenPort);
+							list.Add(capturedRoleDel.ListenPort);
 						}
-						foreach (int port in rolePorts)
+						foreach (int current in list)
 						{
-							ProxyCaptureService.StopPort(port);
+							ProxyCaptureService.StopPort(current);
 						}
-						NexusEndpointService.DisableBotCardsForPorts(rolePorts);
+						NexusEndpointService.DisableBotCardsForPorts(list);
 					}
 					_undo.Push(new UndoRepo
 					{
@@ -2785,9 +2746,14 @@ public sealed class GroupsQuickPage : Page
 				{
 					Width = GridLength.Auto
 				});
-				// 2026-11-20 修复：按钮挤在一行会把角色名压扁——启动/复制/删除换到第二行
-				grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-				grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+				grid.RowDefinitions.Add(new RowDefinition
+				{
+					Height = GridLength.Auto
+				});
+				grid.RowDefinitions.Add(new RowDefinition
+				{
+					Height = GridLength.Auto
+				});
 				Grid.SetColumn(pick, 0);
 				Grid.SetRow(pick, 0);
 				Grid.SetRowSpan(pick, 2);
@@ -2820,7 +2786,7 @@ public sealed class GroupsQuickPage : Page
 				};
 				stackPanel.Children.Add(sessionBorder);
 				ProxyGroupRole syncRole = r;
-				_runningStateRefreshers.Add(delegate
+				_runningStateRefreshers.Add(() =>
 				{
 					bool flag2 = IsRoleRunning(captured, syncRole);
 					startRole.Content = (flag2 ? "停止" : "启动");
@@ -2832,6 +2798,54 @@ public sealed class GroupsQuickPage : Page
 		}
 		border.Child = stackPanel;
 		return border;
+		async Task CommitGroupPortAsync()
+		{
+			if (!_committingGroupPort && !(groupPortBox == null) && captured != null)
+			{
+				string text2 = groupPortBox.Text.Trim();
+				if (text2.Length == 0 || !int.TryParse(text2, out var result) || result < 1 || result > 65535)
+				{
+					groupPortBox.Text = ((captured.BasePort > 0) ? captured.BasePort : DefaultBasePortFor(captured)).ToString();
+				}
+				else
+				{
+					captured.BasePort = result;
+					ReallocateGroupRolePorts(captured, result);
+					SettingsManager.Save(SettingsManager.Instance);
+					List<(string RoleName, int OldPort, int NewPort)> moved = NexusEndpointService.SyncGroupRolePorts(captured);
+					_committingGroupPort = true;
+					try
+					{
+						RefreshGroups();
+					}
+					finally
+					{
+						_committingGroupPort = false;
+					}
+					MainWindow.Instance?.ShowToast("分组「" + captured.Name + "」端口已设为 " + result + "，组内角色与机器人代理端口已按组基址重排", true);
+					if (moved.Count != 0)
+					{
+						string gameDir = NexusEndpointService.ResolveGameDir();
+						await Task.Run(() =>
+						{
+							foreach (var (roleName, oldPort, newPort) in moved)
+							{
+								NexusEndpointService.MoveRoleProxy(gameDir, roleName, oldPort, newPort);
+							}
+						});
+						_committingGroupPort = true;
+						try
+						{
+							RefreshGroups();
+						}
+						finally
+						{
+							_committingGroupPort = false;
+						}
+					}
+				}
+			}
+		}
 	}
 
 	private bool EnsureActivated()
@@ -3028,17 +3042,11 @@ public sealed class GroupsQuickPage : Page
 		return SettingsManager.Instance.GroupPortBase;
 	}
 
-	/// <summary>
-	/// 分组默认起始端口：基础端口（默认 20000）起，每组占 200 号段 ——
-	/// 第 1 组 20000、第 2 组 20200、第 3 组 20400 ……，组内角色再从组基址
-	/// 依次 +1（20000/20001/…）。这样两组可以放同一批角色而端口天然不冲突。
-	/// 分组对象已存过 BasePort 时以它为准（用户手动改过就尊重用户）。
-	/// </summary>
 	private int DefaultBasePortFor(ProxyGroup? g)
 	{
 		int globalBase = CurrentGroupBasePort();
 		List<ProxyGroup> groups = SettingsManager.Instance.ProxyGroups ?? new List<ProxyGroup>();
-		int index = (g == null) ? groups.Count : groups.IndexOf(g);
+		int index = ((g == null) ? groups.Count : groups.IndexOf(g));
 		if (index < 0)
 		{
 			index = groups.Count;
@@ -3052,18 +3060,13 @@ public sealed class GroupsQuickPage : Page
 		{
 			return;
 		}
-		// 旧实现的致命问题：只要该端口上有「同角色」的监听就 continue，等于
-		// 「跑着的角色永远不参与重排」。结果就是组端口写着 20000、角色却停在
-		// 20213/20225/20226，改多少次都「更新不了」。
-		// 现在快速启动的组端口优先级最高：无条件从 basePort+1 起顺序重排。
 		HashSet<int> used = new HashSet<int>();
-		HashSet<string> ownRoles = new HashSet<string>(
-			g.Roles.Where(r => !string.IsNullOrWhiteSpace(r.RoleName)).Select(r => r.RoleName),
-			StringComparer.OrdinalIgnoreCase);
-		// 1) 其它分组的静态端口
+		HashSet<string> ownRoles = new HashSet<string>(from proxyGroupRole in g.Roles
+			where !string.IsNullOrWhiteSpace(proxyGroupRole.RoleName)
+			select proxyGroupRole.RoleName, StringComparer.OrdinalIgnoreCase);
 		foreach (ProxyGroup other in SettingsManager.Instance.ProxyGroups ?? new List<ProxyGroup>())
 		{
-			if (other == null || ReferenceEquals(other, g) || other.Roles == null)
+			if (other == null || other == g || other.Roles == null)
 			{
 				continue;
 			}
@@ -3075,7 +3078,6 @@ public sealed class GroupsQuickPage : Page
 				}
 			}
 		}
-		// 2) 当前在跑的监听里，不属于本组角色的端口
 		foreach (ProxyCaptureService.ActiveBindingInfo b in ProxyCaptureService.ActiveBindingsSnapshot())
 		{
 			if (!ownRoles.Contains((b.LoginName ?? "").Trim()))
@@ -3083,13 +3085,11 @@ public sealed class GroupsQuickPage : Page
 				used.Add(b.ListenPort);
 			}
 		}
-		// 组基址本身留给真人/行情角色，角色从 +1 开始
 		int next = basePort + 1;
 		for (int i = 0; i < g.Roles.Count; i++)
 		{
-			while (next <= 65535 && used.Contains(next))
+			for (; next <= 65535 && used.Contains(next); next++)
 			{
-				next++;
 			}
 			if (next > 65535)
 			{
@@ -3101,8 +3101,7 @@ public sealed class GroupsQuickPage : Page
 		}
 		if (g.Roles.Count > 0)
 		{
-			LogHelper.Log("[快速启动] 分组「" + g.Name + "」端口重排：基址 " + basePort + " → "
-				+ string.Join(" / ", g.Roles.Select(r => (string.IsNullOrWhiteSpace(r.RoleName) ? r.Account : r.RoleName) + ":" + r.ListenPort)));
+			LogHelper.Log("[快速启动] 分组「" + g.Name + "」端口重排：基址 " + basePort + " → " + string.Join(" / ", g.Roles.Select((ProxyGroupRole proxyGroupRole) => (string.IsNullOrWhiteSpace(proxyGroupRole.RoleName) ? proxyGroupRole.Account : proxyGroupRole.RoleName) + ":" + proxyGroupRole.ListenPort)));
 		}
 	}
 
@@ -3158,8 +3157,7 @@ public sealed class GroupsQuickPage : Page
 		}
 		foreach (ProxyGroup item10 in settings.ProxyGroups ?? new List<ProxyGroup>())
 		{
-			// 不同分组允许端口重复：其他分组的角色端口不再算作“被占用”。
-			if (!ReferenceEquals(item10, existing))
+			if (item10 != existing)
 			{
 				continue;
 			}
@@ -3234,32 +3232,32 @@ public sealed class GroupsQuickPage : Page
 			};
 			button.Click += delegate
 			{
-				foreach (var item28 in rows)
+				foreach (var current in rows)
 				{
-					if (item28.Server == serverForBar)
+					if (current.Server == serverForBar)
 					{
-						item28.Check.IsChecked = true;
+						current.Check.IsChecked = true;
 					}
 				}
-				foreach (CheckBox item29 in serverHeads)
+				foreach (CheckBox current2 in serverHeads)
 				{
-					item29.IsChecked = true;
+					current2.IsChecked = true;
 				}
 				UpdatePortWarnings();
 				SyncAllAccountHeads();
 			};
 			button2.Click += delegate
 			{
-				foreach (var item30 in rows)
+				foreach (var current in rows)
 				{
-					if (item30.Server == serverForBar)
+					if (current.Server == serverForBar)
 					{
-						item30.Check.IsChecked = false;
+						current.Check.IsChecked = false;
 					}
 				}
-				foreach (CheckBox item31 in serverHeads)
+				foreach (CheckBox current2 in serverHeads)
 				{
-					item31.IsChecked = false;
+					current2.IsChecked = false;
 				}
 				UpdatePortWarnings();
 				SyncAllAccountHeads();
@@ -3287,7 +3285,7 @@ public sealed class GroupsQuickPage : Page
 				{
 					list5.AddRange(value2);
 				}
-				list5 = list5.Distinct().OrderBy<string, string>((string result) => result, StringComparer.Ordinal).ToList();
+				list5 = list5.Distinct().OrderBy((string result) => result, StringComparer.Ordinal).ToList();
 				if (list5.Count == 0)
 				{
 					continue;
@@ -3321,8 +3319,7 @@ public sealed class GroupsQuickPage : Page
 				foreach (string item17 in list5)
 				{
 					int num = Math.Max(0, list2.IndexOf(item16));
-					// 不同分组允许端口相同：同角色优先沿用任意分组里已保存的端口。
-					ProxyGroupRole? proxyGroupRole = FindGroupRole(settings, sp, item16, item17, out string? sourceGroup);
+					ProxyGroupRole proxyGroupRole = FindGroupRole(settings, sp, item16, item17, out string sourceGroup);
 					int num2;
 					string source;
 					if (proxyGroupRole != null && proxyGroupRole.ListenPort > 0)
@@ -3391,6 +3388,8 @@ public sealed class GroupsQuickPage : Page
 					rows.Add((sp, num, item16, item17, checkBox, textBox, num2));
 					sourceGroup = null;
 					source = null;
+					sourceGroup = null;
+					source = null;
 				}
 				AccountStore.LocalAccount capturedAcc = item16;
 				accHead.Click += delegate
@@ -3398,11 +3397,11 @@ public sealed class GroupsQuickPage : Page
 					if (!updatingChecks)
 					{
 						bool? isChecked = accHead.IsChecked;
-						foreach (var item32 in rows)
+						foreach (var current in rows)
 						{
-							if (item32.Server == sp && item32.Acc == capturedAcc)
+							if (current.Server == sp && current.Acc == capturedAcc)
 							{
-								item32.Check.IsChecked = isChecked;
+								current.Check.IsChecked = isChecked;
 							}
 						}
 						UpdatePortWarnings();
@@ -3418,6 +3417,8 @@ public sealed class GroupsQuickPage : Page
 				stackPanel2.Children.Add(stackPanel5);
 				value = null;
 				value2 = null;
+				value = null;
+				value2 = null;
 			}
 			if (!flag)
 			{
@@ -3431,8 +3432,6 @@ public sealed class GroupsQuickPage : Page
 			stackPanel2.Visibility = ((sp != fallbackPreset) ? Visibility.Collapsed : Visibility.Visible);
 			serverViews.Add((sp, stackPanel2));
 		}
-		// 服务器预设选择改为下拉列表（与「更新客户端」页一致）：内置预设 + 服务器列表页新添加的预设都在选项里，
-		// 额外预设带删除按钮，避免原竖排单选又长又难找。
 		ComboBox presetCombo = new ComboBox
 		{
 			MinWidth = 260.0,
@@ -3442,7 +3441,7 @@ public sealed class GroupsQuickPage : Page
 		ThemeHelper.SolidComboPopup(presetCombo);
 		Button delPresetBtn = new Button
 		{
-			Content = "🗑 删除该预设",
+			Content = "\ud83d\uddd1 删除该预设",
 			FontSize = 12.0,
 			MinHeight = 32.0
 		};
@@ -3458,7 +3457,7 @@ public sealed class GroupsQuickPage : Page
 		{
 			ComboBoxItem comboItem = new ComboBoxItem
 			{
-				Content = sp2.Name + "（" + sp2.Host + ":" + sp2.Port + "）" + (ServerPresets.IsBuiltin(sp2) ? "" : "　· 额外预设"),
+				Content = sp2.Name + "（" + sp2.Host + ":" + sp2.Port + "）" + (ServerPresets.IsBuiltin(sp2) ? "" : "\u3000· 额外预设"),
 				Tag = sp2.Name
 			};
 			presetCombo.Items.Add(comboItem);
@@ -3473,44 +3472,44 @@ public sealed class GroupsQuickPage : Page
 		}
 		presetCombo.SelectionChanged += delegate
 		{
-			string selName = (presetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-			foreach (var viewItem in serverViews)
+			string text = ((presetCombo.SelectedItem as ComboBoxItem)?.Tag as string) ?? "";
+			foreach (var current in serverViews)
 			{
-				viewItem.Panel.Visibility = ((!string.Equals(viewItem.Server.Name, selName, StringComparison.Ordinal)) ? Visibility.Collapsed : Visibility.Visible);
+				current.Panel.Visibility = ((!string.Equals(current.Server.Name, text, StringComparison.Ordinal)) ? Visibility.Collapsed : Visibility.Visible);
 			}
-			ServerPreset? selPreset = ServerPresets.Find(selName);
-			delPresetBtn.IsEnabled = selPreset != null && !ServerPresets.IsBuiltin(selPreset);
+			ServerPreset serverPreset2 = ServerPresets.Find(text);
+			delPresetBtn.IsEnabled = serverPreset2 != null && !ServerPresets.IsBuiltin(serverPreset2);
 		};
 		delPresetBtn.Click += async delegate
 		{
-			string delName = (presetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-			ServerPreset? delTarget = ServerPresets.Find(delName);
-			if (delTarget == null || ServerPresets.IsBuiltin(delTarget))
+			string delName = ((presetCombo.SelectedItem as ComboBoxItem)?.Tag as string) ?? "";
+			ServerPreset delTarget = ServerPresets.Find(delName);
+			if (delTarget != null && !ServerPresets.IsBuiltin(delTarget))
 			{
-				return;
+				ContentDialog confirm = new ContentDialog
+				{
+					Title = "删除服务器预设",
+					Content = "确定删除「" + delTarget.Name + "」（" + delTarget.Host + ":" + delTarget.Port + "）的预设吗？",
+					PrimaryButtonText = "删除",
+					CloseButtonText = "取消",
+					DefaultButton = ContentDialogButton.Close,
+					RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
+				};
+				if (await DialogGate.ShowAsync(confirm) == ContentDialogResult.Primary)
+				{
+					if (!ServerPresets.Remove(delTarget))
+					{
+						MainWindow.Instance?.ShowToast("删除失败：该预设不可移除", false);
+					}
+					else
+					{
+						MainWindow.Instance?.ShowToast("已删除预设「" + delTarget.Name + "」", true);
+						FindAncestorDialog(delPresetBtn)?.Hide();
+						RebuildQuickPresetRadios();
+						ShowGroupDialogAsync(existing, accountFilter, presetOverride);
+					}
+				}
 			}
-			ContentDialog confirm = new ContentDialog
-			{
-				Title = "删除服务器预设",
-				Content = "确定删除「" + delTarget.Name + "」（" + delTarget.Host + ":" + delTarget.Port + "）的预设吗？",
-				PrimaryButtonText = "删除",
-				CloseButtonText = "取消",
-				DefaultButton = ContentDialogButton.Close,
-				RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default)
-			};
-			if (await DialogGate.ShowAsync(confirm) != ContentDialogResult.Primary)
-			{
-				return;
-			}
-			if (!ServerPresets.Remove(delTarget))
-			{
-				MainWindow.Instance?.ShowToast("删除失败：该预设不可移除", false);
-				return;
-			}
-			MainWindow.Instance?.ShowToast("已删除预设「" + delTarget.Name + "」", true);
-			FindAncestorDialog(delPresetBtn)?.Hide();
-			RebuildQuickPresetRadios();
-			_ = ShowGroupDialogAsync(existing, accountFilter, presetOverride);
 		};
 		delPresetBtn.IsEnabled = !ServerPresets.IsBuiltin(fallbackPreset);
 		stackPanel.Children.Add(presetRow2);
@@ -3579,11 +3578,11 @@ public sealed class GroupsQuickPage : Page
 			CloseButtonText = "取消",
 			DefaultButton = ContentDialogButton.Primary,
 			RequestedTheme = (MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default),
-			XamlRoot = (hostRoot ?? base.XamlRoot)
+			XamlRoot = (hostRoot ?? XamlRoot)
 		};
 		bool nameInvalid = false;
 		bool didSave = false;
-		contentDialog.PrimaryButtonClick += async delegate(ContentDialog _, ContentDialogButtonClickEventArgs args)
+		contentDialog.PrimaryButtonClick += async (ContentDialog _, ContentDialogButtonClickEventArgs args) =>
 		{
 			string text = nameBox.Text.Trim();
 			if (string.IsNullOrWhiteSpace(text))
@@ -3615,9 +3614,10 @@ public sealed class GroupsQuickPage : Page
 			}
 			else
 			{
-				proxyGroup = new ProxyGroup();
-				// 新分组的起始端口按「每组 200 号段」顺延：第 2 组 20200、第 3 组 20400…
-				proxyGroup.BasePort = DefaultBasePortFor(null);
+				proxyGroup = new ProxyGroup
+				{
+					BasePort = DefaultBasePortFor(null)
+				};
 				flag2 = true;
 			}
 			List<ProxyGroupRole> list6 = new List<ProxyGroupRole>();
@@ -3714,21 +3714,19 @@ public sealed class GroupsQuickPage : Page
 					settings.ProxyGroups.Add(proxyGroup);
 				}
 				SettingsManager.Save(settings);
-				// 重新加回分组的角色要取消「删除卡片」留下的隐藏，让实例多开立刻重新出现卡片。
-				// 隐藏条目既可能是裸 Key（旧数据），也可能是卡片键（Key#角色名），两种都要能匹配。
 				if (settings.NexusHiddenCards != null && settings.NexusHiddenCards.Count > 0)
 				{
 					HashSet<string> visibleKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-					foreach (ProxyGroupRole r in list9.Where(r => !string.IsNullOrWhiteSpace(r.Account)))
+					foreach (ProxyGroupRole r2 in list9.Where((ProxyGroupRole proxyGroupRole2) => !string.IsNullOrWhiteSpace(proxyGroupRole2.Account)))
 					{
-						string baseKey = NexusEndpointService.KeyOf(r, proxyGroup);
+						string baseKey = NexusEndpointService.KeyOf(r2, proxyGroup);
 						visibleKeys.Add(baseKey);
-						if (!string.IsNullOrWhiteSpace(r.RoleName))
+						if (!string.IsNullOrWhiteSpace(r2.RoleName))
 						{
-							visibleKeys.Add(baseKey + "#" + r.RoleName);
+							visibleKeys.Add(baseKey + "#" + r2.RoleName);
 						}
 					}
-					int restored = settings.NexusHiddenCards.RemoveAll(k => visibleKeys.Contains(k));
+					int restored = settings.NexusHiddenCards.RemoveAll((string k) => visibleKeys.Contains(k));
 					if (restored > 0)
 					{
 						SettingsManager.Save(settings);
@@ -3846,9 +3844,17 @@ public sealed class GroupsQuickPage : Page
 				}
 				else
 				{
-					int num3 = list6.Count<(ServerPreset, int, AccountStore.LocalAccount, string, CheckBox, TextBox, int)>(((ServerPreset Server, int AccIdx, AccountStore.LocalAccount Acc, string Role, CheckBox Check, TextBox Port, int DefPort) tuple) => tuple.Check.IsChecked == true);
+					int num3 = list6.Count(((ServerPreset Server, int AccIdx, AccountStore.LocalAccount Acc, string Role, CheckBox Check, TextBox Port, int DefPort) tuple) => tuple.Check.IsChecked == true);
 					CheckBox checkBox2 = value3;
-					bool? isChecked = ((num3 == 0) ? new bool?(false) : ((num3 == list6.Count) ? new bool?(true) : ((bool?)null)));
+					bool? isChecked;
+					if (num3 != 0)
+					{
+						isChecked = ((num3 == list6.Count) ? new bool?(true) : ((bool?)null));
+					}
+					else
+					{
+						isChecked = false;
+					}
 					checkBox2.IsChecked = isChecked;
 				}
 			}
@@ -3872,12 +3878,13 @@ public sealed class GroupsQuickPage : Page
 						if (!dictionary.TryGetValue(result, out var value3))
 						{
 							List<int> list6 = (dictionary[result] = new List<int>());
-							value3 = list6;
+							List<int> list8 = list6;
+							value3 = list8;
 						}
 						value3.Add(i);
 					}
 				}
-				List<string> list8 = new List<string>();
+				List<string> list9 = new List<string>();
 				Brush brush = ThemeBrush("ControlStrokeColorDefaultBrush");
 				Brush brush2 = new SolidColorBrush(Color.FromArgb(byte.MaxValue, byte.MaxValue, 69, 0));
 				int num3 = 0;
@@ -3918,15 +3925,15 @@ public sealed class GroupsQuickPage : Page
 						}
 						rows[j].Port.BorderBrush = (flag2 ? brush2 : brush);
 						rows[j].Port.BorderThickness = (flag2 ? new Thickness(1.5) : new Thickness(1.0));
-						if (flag2 && !list8.Contains(text2 + " " + ((num4 > 0) ? num4.ToString() : text)))
+						if (flag2 && !list9.Contains(text2 + " " + ((num4 > 0) ? num4.ToString() : text)))
 						{
-							list8.Add(text2 + "：" + ((num4 > 0) ? num4.ToString() : text) + "（" + rows[j].Role + "）");
+							list9.Add(text2 + "：" + ((num4 > 0) ? num4.ToString() : text) + "（" + rows[j].Role + "）");
 						}
 					}
 				}
-				if (list8.Count > 0)
+				if (list9.Count > 0)
 				{
-					portWarning.Text = "⚠ " + string.Join("；", list8.Take(4));
+					portWarning.Text = "⚠ " + string.Join("；", list9.Take(4));
 					portWarning.Visibility = Visibility.Visible;
 				}
 				else
@@ -3934,15 +3941,15 @@ public sealed class GroupsQuickPage : Page
 					portWarning.Text = "";
 					portWarning.Visibility = Visibility.Collapsed;
 				}
-				List<string> list9 = new List<string>();
+				List<string> list10 = new List<string>();
 				if (num3 > 0)
 				{
-					list9.Add(num3 + " 个角色端口冲突（仅同一分组内重复会阻止保存）");
+					list10.Add(num3 + " 个角色端口冲突（仅同一分组内重复会阻止保存）");
 				}
-				if (list9.Count > 0)
+				if (list10.Count > 0)
 				{
 					portWarning.Visibility = Visibility.Visible;
-					portWarning.Text = "⚠ " + string.Join("；", list9);
+					portWarning.Text = "⚠ " + string.Join("；", list10);
 				}
 			}
 		}
@@ -3978,7 +3985,8 @@ public sealed class GroupsQuickPage : Page
 		try
 		{
 			Transform transform = (target.RenderTransform = new TranslateTransform());
-			TranslateTransform target2 = (TranslateTransform)transform;
+			Transform transform3 = transform;
+			TranslateTransform target2 = (TranslateTransform)transform3;
 			DoubleAnimation doubleAnimation = new DoubleAnimation
 			{
 				From = 0.0,
@@ -4004,6 +4012,7 @@ public sealed class GroupsQuickPage : Page
 	private static string AccountUidLabel(AccountStore.LocalAccount acc)
 	{
 		string channel = acc.Channel;
+		bool flag = false;
 		if (1 == 0)
 		{
 		}
@@ -4018,16 +4027,18 @@ public sealed class GroupsQuickPage : Page
 		if (1 == 0)
 		{
 		}
-		string text2 = text + (acc.Account ?? "(空账号)");
+		string text2 = text;
+		bool flag2 = false;
+		string text3 = text2 + (acc.Account ?? "(空账号)");
 		if (!string.IsNullOrWhiteSpace(acc.Nickname) && !string.Equals(acc.Nickname, acc.Account, StringComparison.Ordinal))
 		{
-			text2 = text2 + "（" + acc.Nickname + "）";
+			text3 = text3 + "（" + acc.Nickname + "）";
 		}
 		if (!string.IsNullOrWhiteSpace(acc.EntityId))
 		{
-			text2 = text2 + "  uid:" + acc.EntityId;
+			text3 = text3 + "  uid:" + acc.EntityId;
 		}
-		return text2;
+		return text3;
 	}
 
 	private void ServerIpPort_Click(object sender, RoutedEventArgs e)
@@ -4084,6 +4095,7 @@ public sealed class GroupsQuickPage : Page
 			{
 				List<ProxyGroupRole> list = (proxyGroup2.Roles = new List<ProxyGroupRole>());
 				List<ProxyGroupRole> list3 = list;
+				List<ProxyGroupRole> list4 = list3;
 			}
 			if (!proxyGroup.Roles.Any((ProxyGroupRole x) => x == item.Role))
 			{
@@ -4102,7 +4114,7 @@ public sealed class GroupsQuickPage : Page
 			return;
 		}
 		_uiRefreshQueued = true;
-		_queue.TryEnqueue(delegate
+		_queue.TryEnqueue(() =>
 		{
 			_uiRefreshQueued = false;
 			Stopwatch stopwatch = Stopwatch.StartNew();
@@ -4120,7 +4132,7 @@ public sealed class GroupsQuickPage : Page
 		{
 			return;
 		}
-		_queue?.TryEnqueue(delegate
+		_queue?.TryEnqueue(() =>
 		{
 			try
 			{

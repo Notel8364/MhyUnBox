@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -8,7 +8,7 @@ namespace MhyunBox.Services;
 
 public static class AppVersion
 {
-	public const string Display = "v10.7.4";
+	public const string Display = "v11.0.7";
 
 	private static readonly Regex VersionPattern = new Regex("^[vV]?\\d+\\.\\d+(\\.\\d+)?(\\.\\d+)?$", RegexOptions.Compiled);
 
@@ -26,7 +26,7 @@ public static class AppVersion
 				string text2 = text?.Trim() ?? "";
 				if (text2.Length > 0 && VersionPattern.IsMatch(text2))
 				{
-					textBlock.Text = Display;
+					textBlock.Text = "v11.0.7";
 					num++;
 				}
 			}

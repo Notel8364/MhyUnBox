@@ -65,7 +65,7 @@ public static class SingleInstance
 	{
 		while (_showEvent != null && _showEvent.WaitOne())
 		{
-			MainWindow.UIQueue?.TryEnqueue(delegate
+			MainWindow.UIQueue?.TryEnqueue(() =>
 			{
 				MainWindow.Instance?.WakeToFront();
 			});

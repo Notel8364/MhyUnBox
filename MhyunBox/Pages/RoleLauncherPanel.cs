@@ -1,30 +1,22 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using MhyunBox.Services;
+using MhyunBox.Services.BjdProxy;
+using MhyunBox.Settings;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
-using MhyunBox.Services;
-using MhyunBox.Services.BjdProxy;
-using MhyunBox.Settings;
 
 namespace MhyunBox.Pages;
 
-/// <summary>
-/// 首页 / 代理启动 / 快速启动 共用的「客户端配置与启动」区块：
-///
-/// - 下拉里列出服务器预设 + 额外启动卡，末尾有「＋ 新建启动卡…」；
-/// - 切换预设时同步切换该预设保存的客户端目录 / 直连地址；
-/// - 布吉岛预设：启动假启动器 + 认证代理进服（每个多开的客户端各自独立）；
-/// - 其它预设 / 启动卡：只按配置里的客户端直连地址启动对应客户端；
-/// - 允许多开，不再限制同一时刻只能有一个客户端。
-/// </summary>
-public sealed class RoleLauncherPanel
+public sealed partial class RoleLauncherPanel
 {
 	private const string AddCardItem = "＋ 新建启动卡…";
 
@@ -41,14 +33,10 @@ public sealed class RoleLauncherPanel
 		Spacing = 6.0
 	};
 
-	/// <summary>内存 / Java 参数配置区：默认不挂在客户端配置卡里，
-	/// 由「启动客户端」页单独放到下方卡片（构造参数 includeTuningInRoot=true 时也可内嵌）。</summary>
 	private readonly StackPanel _tuningRoot = new StackPanel
 	{
 		Spacing = 6.0
 	};
-
-	public FrameworkElement TuningRoot => _tuningRoot;
 
 	private readonly ComboBox _entryBox = new ComboBox
 	{
@@ -62,7 +50,6 @@ public sealed class RoleLauncherPanel
 		PlaceholderText = "客户端目录：.minecraft / versions / version / 任一版本目录（留空自动查找）"
 	};
 
-	/// <summary>版本目录（versions\&lt;name&gt;）；自动 = 由启动器挑最合适的版本。</summary>
 	private readonly ComboBox _versionBox = new ComboBox
 	{
 		MinWidth = 280.0,
@@ -75,32 +62,63 @@ public sealed class RoleLauncherPanel
 		PlaceholderText = "例如 19198"
 	};
 
-	/// <summary>JRE 下拉（2026-11-20 新增，对齐 PCL：列出本机找到的全部 JRE/JDK，自动 = 按版本需求自动选）。</summary>
 	private readonly ComboBox _jreBox = new ComboBox
 	{
 		MinWidth = 280.0,
 		HorizontalAlignment = HorizontalAlignment.Left
 	};
 
-	/// <summary>自选 JRE 解释器路径（兜底；留空则用下拉选择/自动）。</summary>
 	private readonly TextBox _jreCustomBox = new TextBox
 	{
 		Width = 300.0,
 		PlaceholderText = "自选 JRE 解释器路径（留空则用上方选择/自动）"
 	};
 
-	/// <summary>
-	/// 内存配置（对齐 PCL）：全局配置 / 自动配置 / 自定义，右侧总内存拖动条。
-	/// </summary>
-	private readonly RadioButton _memGlobal = new RadioButton { Content = "全局配置", GroupName = "mhy_mem_mode", FontSize = 12.5 };
-	private readonly RadioButton _memAuto = new RadioButton { Content = "自动配置", GroupName = "mhy_mem_mode", FontSize = 12.5 };
-	private readonly RadioButton _memCustom = new RadioButton { Content = "自定义", GroupName = "mhy_mem_mode", FontSize = 12.5 };
-	private readonly Slider _memSlider = new Slider { Minimum = 1.0, Maximum = 32.0, StepFrequency = 0.5, Width = 240.0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-	private readonly TextBlock _memLabel = new TextBlock { FontSize = 12.0, Opacity = 0.85, MinWidth = 330.0, HorizontalAlignment = HorizontalAlignment.Left, FontFamily = new FontFamily("Consolas"), VerticalAlignment = VerticalAlignment.Center };
+	private readonly RadioButton _memGlobal = new RadioButton
+	{
+		Content = "全局配置",
+		GroupName = "mhy_mem_mode",
+		FontSize = 12.5
+	};
+
+	private readonly RadioButton _memAuto = new RadioButton
+	{
+		Content = "自动配置",
+		GroupName = "mhy_mem_mode",
+		FontSize = 12.5
+	};
+
+	private readonly RadioButton _memCustom = new RadioButton
+	{
+		Content = "自定义",
+		GroupName = "mhy_mem_mode",
+		FontSize = 12.5
+	};
+
+	private readonly Slider _memSlider = new Slider
+	{
+		Minimum = 1.0,
+		Maximum = 32.0,
+		StepFrequency = 0.5,
+		Width = 240.0,
+		HorizontalAlignment = HorizontalAlignment.Left,
+		VerticalAlignment = VerticalAlignment.Center
+	};
+
+	private readonly TextBlock _memLabel = new TextBlock
+	{
+		FontSize = 12.0,
+		Opacity = 0.85,
+		MinWidth = 330.0,
+		HorizontalAlignment = HorizontalAlignment.Left,
+		FontFamily = new FontFamily("Consolas"),
+		VerticalAlignment = VerticalAlignment.Center
+	};
+
 	private DispatcherQueueTimer? _memSaveTimer;
+
 	private bool _syncingMem;
 
-	/// <summary>附加 Java 参数（追加到 -Xmx 之后、主类之前）。</summary>
 	private readonly TextBox _jvmArgsBox = new TextBox
 	{
 		Width = 420.0,
@@ -116,17 +134,9 @@ public sealed class RoleLauncherPanel
 		TextWrapping = TextWrapping.Wrap
 	};
 
-	/// <summary>启动结果提示保留期：2 秒一次的 Refresh 不能把失败原因立刻刷掉（否则用户以为点了没反应）。</summary>
 	private string _noticeText = "";
 
 	private DateTime _noticeUntil = DateTime.MinValue;
-
-	private void SetNotice(string text, int seconds = 12)
-	{
-		_noticeText = text ?? "";
-		_noticeUntil = DateTime.Now.AddSeconds(_noticeText.Length == 0 ? 0 : seconds);
-		_status.Text = _noticeText;
-	}
 
 	private readonly Button _launch = new Button
 	{
@@ -147,7 +157,6 @@ public sealed class RoleLauncherPanel
 		Visibility = Visibility.Collapsed
 	};
 
-	/// <summary>启动卡「自启动客户端」：程序启动时按这张卡的配置自动拉起客户端。</summary>
 	private readonly CheckBox _autoStartCardCheck = new CheckBox
 	{
 		Content = "自启动客户端",
@@ -158,17 +167,28 @@ public sealed class RoleLauncherPanel
 
 	private readonly DispatcherQueueTimer? _timer;
 
-	/// <summary>与下拉项一一对应的显示文本。</summary>
 	private List<string> _items = new List<string>();
 
-	/// <summary>当前选中的显示文本（下拉重建后用它恢复选择）。</summary>
 	private string _selected = "";
 
 	private int _lastValidIndex;
 
 	private bool _syncing;
 
+	private const string VersionAutoItem = "自动（按客户端目录选择）";
+
+	private const string JreAutoItem = "自动（按版本需求选择）";
+
+	public FrameworkElement TuningRoot => _tuningRoot;
+
 	public FrameworkElement Root => _root;
+
+	private void SetNotice(string text, int seconds = 12)
+	{
+		_noticeText = text ?? "";
+		_noticeUntil = DateTime.Now.AddSeconds((_noticeText.Length != 0) ? seconds : 0);
+		_status.Text = _noticeText;
+	}
 
 	public RoleLauncherPanel(bool includeTuningInRoot = false)
 	{
@@ -178,7 +198,6 @@ public sealed class RoleLauncherPanel
 			FontWeight = FontWeights.SemiBold,
 			FontSize = 14.0
 		});
-
 		StackPanel entryRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -191,7 +210,6 @@ public sealed class RoleLauncherPanel
 		ToolTipService.SetToolTip(_autoStartCardCheck, "程序启动后自动按这张启动卡的配置拉起客户端（每张卡独立）。");
 		entryRow.Children.Add(_autoStartCardCheck);
 		_root.Children.Add(entryRow);
-
 		StackPanel clientRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -212,8 +230,6 @@ public sealed class RoleLauncherPanel
 		pickClient.Click += PickClient_Click;
 		clientRow.Children.Add(pickClient);
 		_root.Children.Add(clientRow);
-
-		// —— 版本目录：自动 = 启动器自选；机器人宿主必须选带 MythosNexus 的挂号版 ——
 		StackPanel versionRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -233,10 +249,12 @@ public sealed class RoleLauncherPanel
 			Content = "刷新"
 		};
 		ToolTipService.SetToolTip(refreshVersion, "重新扫描客户端目录下的 versions。机器人只能挂在带 MythosNexus 的挂号版里，选普通版会挂不进游戏。");
-		refreshVersion.Click += (object s, RoutedEventArgs e) => ReloadVersionOptions(SelectedVersionName());
+		refreshVersion.Click += (object s, RoutedEventArgs e) =>
+		{
+			ReloadVersionOptions(SelectedVersionName());
+		};
 		versionRow.Children.Add(refreshVersion);
 		_root.Children.Add(versionRow);
-
 		StackPanel directRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -251,8 +269,6 @@ public sealed class RoleLauncherPanel
 		});
 		directRow.Children.Add(_directBox);
 		_root.Children.Add(directRow);
-
-		// —— Java 运行时（2026-11-20）：下拉列出本机全部 JRE（自动 = 默认自动选），自选路径兜底 ——
 		StackPanel jreRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -272,10 +288,12 @@ public sealed class RoleLauncherPanel
 			Content = "重新扫描"
 		};
 		ToolTipService.SetToolTip(refreshJre, "重新扫描本机的 JRE/JDK 列表（与 PCL 相同的搜索面）。");
-		refreshJre.Click += (object s, RoutedEventArgs e) => _ = LoadJreListAsync();
+		refreshJre.Click += (object s, RoutedEventArgs e) =>
+		{
+			LoadJreListAsync();
+		};
 		jreRow.Children.Add(refreshJre);
 		_root.Children.Add(jreRow);
-
 		StackPanel jreCustomRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -298,16 +316,23 @@ public sealed class RoleLauncherPanel
 		pickJre.Click += PickJre_Click;
 		jreCustomRow.Children.Add(pickJre);
 		_root.Children.Add(jreCustomRow);
-
-		// —— 内存配置（对齐 PCL）：左侧三种模式从上到下，右侧总内存拖动条 ——
 		Grid memGrid = new Grid
 		{
 			ColumnSpacing = 14.0,
 			Margin = new Thickness(0.0, 2.0, 0.0, 2.0)
 		};
-		memGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		memGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
-		StackPanel memModes = new StackPanel { Spacing = 2.0 };
+		memGrid.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = GridLength.Auto
+		});
+		memGrid.ColumnDefinitions.Add(new ColumnDefinition
+		{
+			Width = new GridLength(1.0, GridUnitType.Star)
+		});
+		StackPanel memModes = new StackPanel
+		{
+			Spacing = 2.0
+		};
 		memModes.Children.Add(new TextBlock
 		{
 			Text = "内存大小",
@@ -329,8 +354,6 @@ public sealed class RoleLauncherPanel
 		Grid.SetColumn(memSliderPanel, 1);
 		memGrid.Children.Add(memSliderPanel);
 		_tuningRoot.Children.Add(memGrid);
-
-		// —— 启动参数（附加 Java 参数，追加在 -Xmx 之后、主类之前）——
 		StackPanel jvmArgsRow = new StackPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -357,13 +380,11 @@ public sealed class RoleLauncherPanel
 		};
 		jvmArgsRow.Children.Add(resetJvm);
 		_tuningRoot.Children.Add(jvmArgsRow);
-
 		if (includeTuningInRoot)
 		{
 			_root.Children.Add(_tuningRoot);
 		}
 		_root.Children.Add(_status);
-
 		_launch.Click += Launch_Click;
 		_stop.Click += Stop_Click;
 		_entryBox.SelectionChanged += EntryBox_SelectionChanged;
@@ -372,7 +393,10 @@ public sealed class RoleLauncherPanel
 		_versionBox.SelectionChanged += VersionBox_SelectionChanged;
 		_jreCustomBox.LostFocus += JreCustomBox_LostFocus;
 		_jreBox.SelectionChanged += JreBox_SelectionChanged;
-		_jvmArgsBox.LostFocus += (object s, RoutedEventArgs e) => SaveJvmArgs();
+		_jvmArgsBox.LostFocus += (object s, RoutedEventArgs e) =>
+		{
+			SaveJvmArgs();
+		};
 		_memGlobal.Checked += MemMode_Checked;
 		_memAuto.Checked += MemMode_Checked;
 		_memCustom.Checked += MemMode_Checked;
@@ -382,12 +406,11 @@ public sealed class RoleLauncherPanel
 		ThemeHelper.SolidComboPopup(_entryBox);
 		ThemeHelper.SolidComboPopup(_jreBox);
 		ThemeHelper.SolidComboPopup(_versionBox);
-		_ = LoadJreListAsync();
+		LoadJreListAsync();
 		InitMemoryUi();
 		_jreCustomBox.Text = SettingsManager.Instance.OfficialClientJavaHome ?? "";
 		_jvmArgsBox.Text = SettingsManager.Instance.OfficialClientJvmArgs ?? "";
-
-		DispatcherQueue? queue = MainWindow.UIQueue;
+		DispatcherQueue queue = MainWindow.UIQueue;
 		if (queue != null)
 		{
 			_timer = queue.CreateTimer();
@@ -433,7 +456,6 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>该预设当前在跑的代理端口（0=没有）。布吉岛额外接管本程序的 A/B 会话共享代理端口。</summary>
 	public static int ResolveProxyPort(string host, bool includeBjdPort = false)
 	{
 		try
@@ -449,8 +471,6 @@ public sealed class RoleLauncherPanel
 		catch
 		{
 		}
-		// 布吉岛 A/B 会话共享代理由 BjdProxyService 单独维护，不写入 ProxyCaptureService.ActiveBindings；
-		// 之前只查通用绑定，导致代理明明已就绪却判定为“没有代理”，点击启动看似毫无反应。
 		if (includeBjdPort && BjdProxyService.IsActive && BjdProxyService.ActivePort > 0)
 		{
 			return BjdProxyService.ActivePort;
@@ -458,11 +478,10 @@ public sealed class RoleLauncherPanel
 		return 0;
 	}
 
-	/// <summary>直连输入只填端口（纯数字）时，自动用预设的内网地址补全 host；否则原样返回。</summary>
 	private static string ExpandDirect(ServerPreset? preset, string text)
 	{
 		string s = (text ?? "").Trim();
-		if (s.Length == 0 || !int.TryParse(s, out int port) || port <= 0 || port > 65535)
+		if (s.Length == 0 || !int.TryParse(s, out var port) || port <= 0 || port > 65535)
 		{
 			return s;
 		}
@@ -470,7 +489,6 @@ public sealed class RoleLauncherPanel
 		return (host.Length > 0) ? (host + ":" + port) : (":" + port);
 	}
 
-	/// <summary>直连地址如果是本机回环地址（127.0.0.1:端口），返回该端口；否则 0。</summary>
 	public static int ResolveLoopbackPort(string directAddress)
 	{
 		try
@@ -482,11 +500,11 @@ public sealed class RoleLauncherPanel
 				return 0;
 			}
 			string host = s.Substring(0, idx).Trim();
-			if (!(string.Equals(host, "127.0.0.1", StringComparison.Ordinal) || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)))
+			if (!string.Equals(host, "127.0.0.1", StringComparison.Ordinal) && !string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
 			{
 				return 0;
 			}
-			if (!int.TryParse(s.Substring(idx + 1).Trim(), out int port))
+			if (!int.TryParse(s.Substring(idx + 1).Trim(), out var port))
 			{
 				return 0;
 			}
@@ -510,16 +528,20 @@ public sealed class RoleLauncherPanel
 			List<ServerPreset> presets = Presets();
 			List<ClientLaunchCard> cards = Cards();
 			List<string> names = presets.Select((ServerPreset p) => p.Name).ToList();
-			names.AddRange(cards.Select((ClientLaunchCard c) => CardPrefix + c.Name));
-			names.Add(AddCardItem);
-
+			names.AddRange(cards.Select((ClientLaunchCard c) => "启动卡 · " + c.Name));
+			names.Add("＋ 新建启动卡…");
 			string want = _selected;
 			if (want.Length == 0)
 			{
 				AppSettings settings = SettingsManager.Instance;
-				want = (!string.IsNullOrWhiteSpace(settings.OfficialClientPreset) && names.Contains(settings.OfficialClientPreset))
-					? settings.OfficialClientPreset
-					: ((names.Count > 1) ? names[0] : "");
+				if (!string.IsNullOrWhiteSpace(settings.OfficialClientPreset) && names.Contains(settings.OfficialClientPreset))
+				{
+					want = settings.OfficialClientPreset;
+				}
+				else
+				{
+					want = ((names.Count > 1) ? names[0] : "");
+				}
 			}
 			bool same = names.Count == _items.Count;
 			if (same)
@@ -543,7 +565,10 @@ public sealed class RoleLauncherPanel
 				}
 				_items = names;
 				int idx = names.IndexOf(want);
-				if (idx < 0 || idx >= names.Count - 1) idx = (names.Count > 1) ? 0 : -1;
+				if (idx < 0 || idx >= names.Count - 1)
+				{
+					idx = ((names.Count <= 1) ? (-1) : 0);
+				}
 				if (idx >= 0)
 				{
 					_entryBox.SelectedIndex = idx;
@@ -556,17 +581,14 @@ public sealed class RoleLauncherPanel
 					LoadCurrentToUi();
 				}
 			}
-
-			bool hasEntry = TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card);
-			_deleteCard.Visibility = (hasEntry && card != null) ? Visibility.Visible : Visibility.Collapsed;
-			_autoStartCardCheck.Visibility = hasEntry ? Visibility.Visible : Visibility.Collapsed;
+			bool hasEntry = TryGetEntry(out ServerPreset preset, out ClientLaunchCard card);
+			_deleteCard.Visibility = ((!hasEntry || card == null) ? Visibility.Collapsed : Visibility.Visible);
+			_autoStartCardCheck.Visibility = ((!hasEntry) ? Visibility.Collapsed : Visibility.Visible);
 			if (hasEntry)
 			{
-				_autoStartCardCheck.IsChecked = (card != null)
-					? card.AutoStart
-					: IsPresetAutoStart(preset?.Name ?? "");
+				_autoStartCardCheck.IsChecked = card?.AutoStart ?? IsPresetAutoStart(preset?.Name ?? "");
 			}
-			_launch.IsEnabled = !_busy && TryGetEntry(out _, out _);
+			_launch.IsEnabled = !_busy && TryGetEntry(out ServerPreset _, out ClientLaunchCard _);
 			_stop.IsEnabled = !_busy && OfficialClientLauncher.RunningCount > 0;
 			UpdateStatus(preset, card);
 		}
@@ -576,10 +598,12 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>名称/目录里带「布吉岛」或 bjd 时，容错定位到按 GameId 注册的布吉岛预设。</summary>
 	private static ServerPreset? FindBjdPresetFromHint(string hint)
 	{
-		if (string.IsNullOrWhiteSpace(hint)) return null;
+		if (string.IsNullOrWhiteSpace(hint))
+		{
+			return null;
+		}
 		if (hint.IndexOf("布吉岛", StringComparison.Ordinal) < 0 && hint.IndexOf("bjd", StringComparison.OrdinalIgnoreCase) < 0)
 		{
 			return null;
@@ -587,32 +611,27 @@ public sealed class RoleLauncherPanel
 		return ServerPresets.All.FirstOrDefault((ServerPreset p) => BjdGate.IsBjd(p));
 	}
 
-	/// <summary>解析当前下拉项：预设项返回 preset；启动卡项返回 card（card.PresetName 可能为空）。</summary>
 	private bool TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card)
 	{
 		preset = null;
 		card = null;
 		string display = SelectedDisplay();
-		if (display.Length == 0 || display == AddCardItem)
+		if (display.Length == 0 || display == "＋ 新建启动卡…")
 		{
 			return false;
 		}
-		if (display.StartsWith(CardPrefix, StringComparison.Ordinal))
+		if (display.StartsWith("启动卡 · ", StringComparison.Ordinal))
 		{
-			string name = display.Substring(CardPrefix.Length);
+			string name = display.Substring("启动卡 · ".Length);
 			card = Cards().FirstOrDefault((ClientLaunchCard c) => string.Equals(c.Name, name, StringComparison.Ordinal));
 			if (card == null)
 			{
 				return false;
 			}
-			preset = ServerPresets.Find(card.PresetName ?? "")
-				?? FindBjdPresetFromHint(card.PresetName ?? "")
-				?? FindBjdPresetFromHint(card.Name)
-				?? FindBjdPresetFromHint(card.ClientRoot ?? "");
+			preset = ServerPresets.Find(card.PresetName ?? "") ?? FindBjdPresetFromHint(card.PresetName ?? "") ?? FindBjdPresetFromHint(card.Name) ?? FindBjdPresetFromHint(card.ClientRoot ?? "");
 			return true;
 		}
-		preset = ServerPresets.Find(display)
-			?? FindBjdPresetFromHint(display);
+		preset = ServerPresets.Find(display) ?? FindBjdPresetFromHint(display);
 		return preset != null;
 	}
 
@@ -641,37 +660,33 @@ public sealed class RoleLauncherPanel
 		{
 			IReadOnlyList<int> pids = OfficialClientLauncher.RunningPids;
 			_status.Text = "客户端运行中：" + running + " 个" + ((pids.Count > 0) ? ("（pid " + string.Join(" / ", pids) + "）") : "");
-			return;
 		}
-		if (preset == null && card == null)
+		else if (preset == null && card == null)
 		{
 			_status.Text = "请选择服务器预设或启动卡";
-			return;
 		}
-		if (IsBjd(preset))
+		else if (IsBjd(preset))
 		{
 			int port = ResolveLoopbackPort((_directBox.Text ?? "").Trim());
-			bool bjdShared = false;
+
 			if (port == 0)
 			{
-				port = ResolveProxyPort(preset!.Host);
-				bjdShared = port > 0 && (BjdProxyService.IsActive && BjdProxyService.ActivePort == port)
-					&& ResolveProxyPort(preset!.Host, includeBjdPort: false) == 0;
+				port = ResolveProxyPort(preset.Host);
+
 			}
-			_status.Text = (port > 0)
-				? ("「" + preset!.Name + "」代理 127.0.0.1:" + port + (bjdShared ? "（布吉岛 A/B 会话共享）" : "") + "，点「启动客户端」脱盒进服")
-				: ("「" + preset!.Name + "」暂无运行中的代理：请先在「代理启动」页启动角色代理，或启动布吉岛 A/B 会话共享代理；也可在直连端口填 127.0.0.1:端口");
-			return;
+			_status.Text = ((port > 0) ? ("「" + preset.Name + "」代理 127.0.0.1:" + port + "，点「启动客户端」脱盒进服") : ("「" + preset.Name + "」暂无运行中的代理：请先在「代理启动」页启动角色代理，也可在直连端口填 127.0.0.1:端口"));
 		}
-		string label = (card != null) ? ("启动卡「" + card.Name + "」") : ("「" + preset!.Name + "」");
-		string direct = ExpandDirect(preset, (_directBox.Text ?? "").Trim());
-		// 没有保存具体直连地址时不显示代理信息，只说明会停在主菜单。
-		_status.Text = (direct.Length > 0) ? (label + "直连 " + direct) : (label + "未保存直连地址（启动后停在主菜单）");
+		else
+		{
+			string label = ((card != null) ? ("启动卡「" + card.Name + "」") : ("「" + preset.Name + "」"));
+			string direct = ExpandDirect(preset, (_directBox.Text ?? "").Trim());
+			_status.Text = ((direct.Length > 0) ? (label + "直连 " + direct) : (label + "未保存直连地址（启动后停在主菜单）"));
+		}
 	}
 
 	private void LoadCurrentToUi()
 	{
-		if (!TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card))
+		if (!TryGetEntry(out ServerPreset preset, out ClientLaunchCard card))
 		{
 			return;
 		}
@@ -687,7 +702,7 @@ public sealed class RoleLauncherPanel
 			}
 			AppSettings settings = SettingsManager.Instance;
 			string root = "";
-			if (settings.OfficialClientRootByPreset != null && settings.OfficialClientRootByPreset.TryGetValue(preset!.Name, out string? saved))
+			if (settings.OfficialClientRootByPreset != null && settings.OfficialClientRootByPreset.TryGetValue(preset.Name, out var saved))
 			{
 				root = saved ?? "";
 			}
@@ -696,8 +711,8 @@ public sealed class RoleLauncherPanel
 				root = settings.OfficialClientRoot ?? "";
 			}
 			_clientBox.Text = root;
-			_directBox.Text = (settings.OfficialClientDirectByPreset != null && settings.OfficialClientDirectByPreset.TryGetValue(preset.Name, out string? direct)) ? (direct ?? "") : "";
-			string version = (settings.OfficialClientVersionByPreset != null && settings.OfficialClientVersionByPreset.TryGetValue(preset.Name, out string? savedVersion)) ? (savedVersion ?? "") : "";
+			_directBox.Text = ((settings.OfficialClientDirectByPreset != null && settings.OfficialClientDirectByPreset.TryGetValue(preset.Name, out var direct)) ? (direct ?? "") : "");
+			string version = ((settings.OfficialClientVersionByPreset != null && settings.OfficialClientVersionByPreset.TryGetValue(preset.Name, out var savedVersion)) ? (savedVersion ?? "") : "");
 			ReloadVersionOptions(version);
 		}
 		finally
@@ -708,7 +723,7 @@ public sealed class RoleLauncherPanel
 
 	private void SaveCurrentConfig()
 	{
-		if (_syncing || !TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card))
+		if (_syncing || !TryGetEntry(out ServerPreset preset, out ClientLaunchCard card))
 		{
 			return;
 		}
@@ -720,25 +735,29 @@ public sealed class RoleLauncherPanel
 			AppSettings settings = SettingsManager.Instance;
 			if (card != null)
 			{
-				if (string.Equals(card.ClientRoot ?? "", root, StringComparison.Ordinal)
-					&& string.Equals(card.DirectAddress ?? "", direct, StringComparison.Ordinal)
-					&& string.Equals(card.VersionDir ?? "", version, StringComparison.Ordinal))
+				if (!string.Equals(card.ClientRoot ?? "", root, StringComparison.Ordinal) || !string.Equals(card.DirectAddress ?? "", direct, StringComparison.Ordinal) || !string.Equals(card.VersionDir ?? "", version, StringComparison.Ordinal))
 				{
-					return;
+					card.ClientRoot = root;
+					card.DirectAddress = direct;
+					card.VersionDir = version;
+					SettingsManager.Save(settings);
+					LogHelper.Log("[启动客户端] 启动卡「" + card.Name + "」配置已保存（客户端目录=" + ((root.Length == 0) ? "(自动)" : root) + "，版本=" + ((version.Length == 0) ? "(自动)" : version) + "，直连=" + ((direct.Length == 0) ? "(无)" : direct) + "）");
 				}
-				card.ClientRoot = root;
-				card.DirectAddress = direct;
-				card.VersionDir = version;
-				SettingsManager.Save(settings);
-				LogHelper.Log("[启动客户端] 启动卡「" + card.Name + "」配置已保存（客户端目录=" + (root.Length == 0 ? "(自动)" : root)
-					+ "，版本=" + (version.Length == 0 ? "(自动)" : version) + "，直连=" + (direct.Length == 0 ? "(无)" : direct) + "）");
 				return;
 			}
-			settings.OfficialClientRootByPreset ??= new Dictionary<string, string>();
-			settings.OfficialClientDirectByPreset ??= new Dictionary<string, string>();
-			string name = preset!.Name;
+			AppSettings appSettings = settings;
+			if (appSettings.OfficialClientRootByPreset == null)
+			{
+				Dictionary<string, string> dictionary = (appSettings.OfficialClientRootByPreset = new Dictionary<string, string>());
+			}
+			appSettings = settings;
+			if (appSettings.OfficialClientDirectByPreset == null)
+			{
+				Dictionary<string, string> dictionary = (appSettings.OfficialClientDirectByPreset = new Dictionary<string, string>());
+			}
+			string name = preset.Name;
 			bool changed = false;
-			string oldRoot = settings.OfficialClientRootByPreset.TryGetValue(name, out string? r0) ? (r0 ?? "") : "";
+			string oldRoot = (settings.OfficialClientRootByPreset.TryGetValue(name, out var r0) ? (r0 ?? "") : "");
 			if (!string.Equals(oldRoot, root, StringComparison.Ordinal))
 			{
 				if (root.Length == 0)
@@ -755,7 +774,7 @@ public sealed class RoleLauncherPanel
 				}
 				changed = true;
 			}
-			string oldDirect = settings.OfficialClientDirectByPreset.TryGetValue(name, out string? d0) ? (d0 ?? "") : "";
+			string oldDirect = (settings.OfficialClientDirectByPreset.TryGetValue(name, out var d0) ? (d0 ?? "") : "");
 			if (!string.Equals(oldDirect, direct, StringComparison.Ordinal))
 			{
 				if (direct.Length == 0)
@@ -768,8 +787,12 @@ public sealed class RoleLauncherPanel
 				}
 				changed = true;
 			}
-			settings.OfficialClientVersionByPreset ??= new Dictionary<string, string>();
-			string oldVersion = settings.OfficialClientVersionByPreset.TryGetValue(name, out string? v0) ? (v0 ?? "") : "";
+			appSettings = settings;
+			if (appSettings.OfficialClientVersionByPreset == null)
+			{
+				Dictionary<string, string> dictionary = (appSettings.OfficialClientVersionByPreset = new Dictionary<string, string>());
+			}
+			string oldVersion = (settings.OfficialClientVersionByPreset.TryGetValue(name, out var v0) ? (v0 ?? "") : "");
 			if (!string.Equals(oldVersion, version, StringComparison.Ordinal))
 			{
 				if (version.Length == 0)
@@ -785,7 +808,7 @@ public sealed class RoleLauncherPanel
 			if (changed)
 			{
 				SettingsManager.Save(settings);
-				LogHelper.Log("[启动客户端] 预设「" + name + "」配置已保存（客户端目录=" + (root.Length == 0 ? "(自动)" : root) + "，直连=" + (direct.Length == 0 ? "(无)" : direct) + "）");
+				LogHelper.Log("[启动客户端] 预设「" + name + "」配置已保存（客户端目录=" + ((root.Length == 0) ? "(自动)" : root) + "，直连=" + ((direct.Length == 0) ? "(无)" : direct) + "）");
 			}
 		}
 		catch (Exception ex)
@@ -801,14 +824,11 @@ public sealed class RoleLauncherPanel
 		ReloadVersionOptions(keep);
 	}
 
-	private const string VersionAutoItem = "自动（按客户端目录选择）";
-
 	private string SelectedVersionName()
 	{
 		return (_versionBox.SelectedIndex > 0) ? ((_versionBox.SelectedItem as string) ?? "").Trim() : "";
 	}
 
-	/// <summary>按当前客户端目录重扫 versions；selectName 为空 = 自动。</summary>
 	private void ReloadVersionOptions(string selectName)
 	{
 		bool prev = _syncing;
@@ -817,7 +837,7 @@ public sealed class RoleLauncherPanel
 		{
 			string keep = (selectName ?? "").Trim();
 			_versionBox.Items.Clear();
-			_versionBox.Items.Add(VersionAutoItem);
+			_versionBox.Items.Add("自动（按客户端目录选择）");
 			foreach (string dir in EnumerateVersionDirs())
 			{
 				_versionBox.Items.Add(Path.GetFileName(dir));
@@ -846,13 +866,11 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>列出当前客户端目录下可启动的版本目录（客户端目录可填 .minecraft / versions / version / 任意版本目录）。</summary>
 	private List<string> EnumerateVersionDirs()
 	{
 		return PclClientLauncher.EnumerateVersionDirectories((_clientBox.Text ?? "").Trim());
 	}
 
-	/// <summary>把「版本目录」换算成启动器要的 clientRoot（版本目录本身）。</summary>
 	private static string ResolveLaunchRoot(string clientRoot, string versionName)
 	{
 		if (versionName.Length == 0)
@@ -865,7 +883,8 @@ public sealed class RoleLauncherPanel
 			string mcRoot = PclClientLauncher.ResolveMcRoot(root) ?? "";
 			if (mcRoot.Length > 0)
 			{
-				foreach (string container in new[] { "versions", "version" })
+				string[] array = new string[2] { "versions", "version" };
+				foreach (string container in array)
 				{
 					string dir = Path.Combine(mcRoot, container, versionName);
 					if (Directory.Exists(dir))
@@ -874,7 +893,6 @@ public sealed class RoleLauncherPanel
 					}
 				}
 			}
-			// 目录已经被填成该版本本身时，直接沿用
 			if (string.Equals(Path.GetFileName(root), versionName, StringComparison.OrdinalIgnoreCase) && Directory.Exists(root))
 			{
 				return root;
@@ -889,18 +907,17 @@ public sealed class RoleLauncherPanel
 
 	private void VersionBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
 	{
-		if (_syncing)
+		if (!_syncing)
 		{
-			return;
+			SaveCurrentConfig();
 		}
-		SaveCurrentConfig();
 	}
 
 	private async void PickClient_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
-			string? dir = await DragonCoreTrimDialogs.PickFolderAsync();
+			string dir = await DragonCoreTrimDialogs.PickFolderAsync();
 			if (!string.IsNullOrWhiteSpace(dir))
 			{
 				_clientBox.Text = dir;
@@ -910,21 +927,17 @@ public sealed class RoleLauncherPanel
 		}
 		catch (Exception ex)
 		{
-			LogHelper.DebugError(ex, "[启动客户端] 选择客户端目录失败");
+			Exception ex2 = ex;
+			LogHelper.DebugError(ex2, "[启动客户端] 选择客户端目录失败");
 		}
 	}
 
-	// ---- Java 运行时（JRE 下拉 + 自选路径兜底，对齐 PCL）----
-
-	private const string JreAutoItem = "自动（按版本需求选择）";
-
-	/// <summary>后台扫描本机 JRE 并填充下拉；保留当前选择。</summary>
 	private async Task LoadJreListAsync()
 	{
 		try
 		{
 			List<(string Home, string Exe, int Major)> javas = await Task.Run(() => PclClientLauncher.EnumerateJavas());
-			DispatcherQueue? queue = MainWindow.UIQueue;
+			DispatcherQueue queue = MainWindow.UIQueue;
 			if (queue == null)
 			{
 				return;
@@ -934,31 +947,27 @@ public sealed class RoleLauncherPanel
 				try
 				{
 					_syncingJava = true;
-					string want = (_jreBox.SelectedItem is string cur && cur != JreAutoItem) ? cur : (SettingsManager.Instance.OfficialClientJreSelected ?? "");
+					string text = ((_jreBox.SelectedItem is string text2 && text2 != "自动（按版本需求选择）") ? text2 : (SettingsManager.Instance.OfficialClientJreSelected ?? ""));
 					_jreBox.Items.Clear();
-					_jreBox.Items.Add(JreAutoItem);
-					foreach ((string Home, string Exe, int Major) j in javas)
+					_jreBox.Items.Add("自动（按版本需求选择）");
+					foreach (var current in javas)
 					{
-						string label = "Java " + j.Major + "  ·  " + j.Home;
-						_jreBox.Items.Add(label);
+						string item = "Java " + current.Major + "  ·  " + current.Home;
+						_jreBox.Items.Add(item);
 					}
-					int idx = 0;
+					int num = 0;
 					for (int i = 1; i < javas.Count + 1; i++)
 					{
-						if (javas[i - 1].Home.TrimEnd('\\').Equals((want ?? "").Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+						if (javas[i - 1].Home.TrimEnd('\\').Equals((text ?? "").Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
 						{
-							idx = i;
+							num = i;
 							break;
 						}
 					}
-					_jreBox.SelectedIndex = idx;
-					if (idx <= 0)
+					_jreBox.SelectedIndex = num;
+					if (num <= 0 && (SettingsManager.Instance.OfficialClientJreSelected ?? "").Trim().Length > 0)
 					{
-						// 下拉未命中（设置里的目录不在列表里也视为自动）
-						if ((SettingsManager.Instance.OfficialClientJreSelected ?? "").Trim().Length > 0)
-						{
-							_jreBox.SelectedIndex = 0;
-						}
+						_jreBox.SelectedIndex = 0;
 					}
 				}
 				finally
@@ -967,8 +976,9 @@ public sealed class RoleLauncherPanel
 				}
 			});
 		}
-		catch (Exception exJre)
+		catch (Exception ex)
 		{
+			Exception exJre = ex;
 			LogHelper.DebugError(exJre, "[启动客户端] JRE 列表扫描失败");
 		}
 	}
@@ -983,16 +993,13 @@ public sealed class RoleLauncherPanel
 		{
 			AppSettings settings = SettingsManager.Instance;
 			string label = (_jreBox.SelectedItem as string) ?? "";
-			// 自动 / 空 = 清空下拉选择；否则把该 JRE 目录写回（自选路径优先级更高，互不覆盖）
-			settings.OfficialClientJreSelected = (label.Length > 0 && label != JreAutoItem)
-				? label.Substring(label.IndexOf("  ·  ", StringComparison.Ordinal) + 5).Trim()
-				: "";
+			settings.OfficialClientJreSelected = ((label.Length > 0 && label != "自动（按版本需求选择）") ? label.Substring(label.IndexOf("  ·  ", StringComparison.Ordinal) + 5).Trim() : "");
 			SettingsManager.Save(settings);
-			LogHelper.Log("[启动客户端] JRE 选择 => " + (settings.OfficialClientJreSelected.Length == 0 ? "自动" : settings.OfficialClientJreSelected));
+			LogHelper.Log("[启动客户端] JRE 选择 => " + ((settings.OfficialClientJreSelected.Length == 0) ? "自动" : settings.OfficialClientJreSelected));
 		}
-		catch (Exception exSel)
+		catch (Exception ex)
 		{
-			LogHelper.DebugError(exSel, "[启动客户端] 保存 JRE 选择失败");
+			LogHelper.DebugError(ex, "[启动客户端] 保存 JRE 选择失败");
 		}
 	}
 
@@ -1002,17 +1009,16 @@ public sealed class RoleLauncherPanel
 		{
 			AppSettings settings = SettingsManager.Instance;
 			string val = (_jreCustomBox.Text ?? "").Trim();
-			if (string.Equals(settings.OfficialClientJavaHome, val, StringComparison.Ordinal))
+			if (!string.Equals(settings.OfficialClientJavaHome, val, StringComparison.Ordinal))
 			{
-				return;
+				settings.OfficialClientJavaHome = val;
+				SettingsManager.Save(settings);
+				LogHelper.Log("[启动客户端] 自选 JRE 路径 => " + ((val.Length == 0) ? "(空，走下拉/自动)" : val));
 			}
-			settings.OfficialClientJavaHome = val;
-			SettingsManager.Save(settings);
-			LogHelper.Log("[启动客户端] 自选 JRE 路径 => " + (val.Length == 0 ? "(空，走下拉/自动)" : val));
 		}
-		catch (Exception exCustom)
+		catch (Exception ex)
 		{
-			LogHelper.DebugError(exCustom, "[启动客户端] 保存自选 JRE 路径失败");
+			LogHelper.DebugError(ex, "[启动客户端] 保存自选 JRE 路径失败");
 		}
 	}
 
@@ -1020,7 +1026,7 @@ public sealed class RoleLauncherPanel
 	{
 		try
 		{
-			string? dir = await DragonCoreTrimDialogs.PickFolderAsync();
+			string dir = await DragonCoreTrimDialogs.PickFolderAsync();
 			if (!string.IsNullOrWhiteSpace(dir))
 			{
 				_jreCustomBox.Text = dir;
@@ -1029,18 +1035,16 @@ public sealed class RoleLauncherPanel
 		}
 		catch (Exception ex)
 		{
-			LogHelper.DebugError(ex, "[启动客户端] 选择 JRE 目录失败");
+			Exception ex2 = ex;
+			LogHelper.DebugError(ex2, "[启动客户端] 选择 JRE 目录失败");
 		}
 	}
 
-	// ---- 内存配置 / Java 参数 ----
-
-	/// <summary>本机物理内存（GB，供 UI 显示；取 GC 可见总内存）。</summary>
 	private static double PhysicalMemoryGb()
 	{
 		try
 		{
-			return Math.Round(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1024.0 / 1024.0 / 1024.0, 1);
+			return Math.Round((double)GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1024.0 / 1024.0 / 1024.0, 1);
 		}
 		catch
 		{
@@ -1048,7 +1052,6 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>自动配置：按本机总内存给一个 PCL 风格的推荐值。</summary>
 	public static int AutoMemoryMb()
 	{
 		double totalGb = PhysicalMemoryGb();
@@ -1075,7 +1078,6 @@ public sealed class RoleLauncherPanel
 		return 8192;
 	}
 
-	/// <summary>解析本次启动使用的内存（MB）：全局配置 / 自动配置 / 自定义。</summary>
 	public static int ResolveMemoryMb()
 	{
 		AppSettings settings = SettingsManager.Instance;
@@ -1104,7 +1106,6 @@ public sealed class RoleLauncherPanel
 		return Math.Clamp(mb, 512, 65536);
 	}
 
-	/// <summary>解析附加 Java 参数（追加在 -Xmx 之后、主类之前）。</summary>
 	public static string ResolveJvmArgs()
 	{
 		return (SettingsManager.Instance.OfficialClientJvmArgs ?? "").Trim();
@@ -1127,23 +1128,24 @@ public sealed class RoleLauncherPanel
 			}
 			_syncingMem = false;
 			RefreshMemoryUi();
-			if (_memSaveTimer == null && MainWindow.UIQueue != null)
+			if (!(_memSaveTimer == null) || !(MainWindow.UIQueue != null))
 			{
-				_memSaveTimer = MainWindow.UIQueue.CreateTimer();
-				_memSaveTimer.Interval = TimeSpan.FromMilliseconds(400.0);
-				_memSaveTimer.IsRepeating = false;
-				_memSaveTimer.Tick += delegate
-				{
-					try
-					{
-						_memSaveTimer?.Stop();
-					}
-					catch
-					{
-					}
-					SaveMemoryValue();
-				};
+				return;
 			}
+			_memSaveTimer = MainWindow.UIQueue.CreateTimer();
+			_memSaveTimer.Interval = TimeSpan.FromMilliseconds(400.0);
+			_memSaveTimer.IsRepeating = false;
+			_memSaveTimer.Tick += delegate
+			{
+				try
+				{
+					_memSaveTimer?.Stop();
+				}
+				catch
+				{
+				}
+				SaveMemoryValue();
+			};
 		}
 		catch (Exception ex)
 		{
@@ -1170,15 +1172,22 @@ public sealed class RoleLauncherPanel
 		{
 			AppSettings settings = SettingsManager.Instance;
 			string mode = CurrentMemoryMode();
-			int mb = (mode == "auto") ? AutoMemoryMb()
-				: (mode == "custom" ? settings.OfficialClientMemoryMb : settings.OfficialClientGlobalMemoryMb);
+			int mb;
+			if (mode == "auto")
+			{
+				mb = AutoMemoryMb();
+			}
+			else
+			{
+				mb = ((mode == "custom") ? settings.OfficialClientMemoryMb : settings.OfficialClientGlobalMemoryMb);
+			}
 			if (mb <= 0)
 			{
 				mb = 4096;
 			}
 			_syncingMem = true;
 			_memSlider.IsEnabled = mode != "auto";
-			_memSlider.Value = Math.Clamp(mb / 1024.0, _memSlider.Minimum, _memSlider.Maximum);
+			_memSlider.Value = Math.Clamp((double)mb / 1024.0, _memSlider.Minimum, _memSlider.Maximum);
 			_syncingMem = false;
 			UpdateMemoryLabel(mb);
 		}
@@ -1192,12 +1201,17 @@ public sealed class RoleLauncherPanel
 		try
 		{
 			string mode = CurrentMemoryMode();
-			string modeLabel = mode == "auto" ? "自动配置" : (mode == "custom" ? "自定义" : "全局配置");
+			string modeLabel;
+			if (mode == "auto")
+			{
+				modeLabel = "自动配置";
+			}
+			else
+			{
+				modeLabel = ((mode == "custom") ? "自定义" : "全局配置");
+			}
 			double total = PhysicalMemoryGb();
-			_memLabel.Text = modeLabel + "：" + (mb / 1024.0).ToString("0.0") + " GB（-Xmx" + mb + "M）"
-				+ (total > 0 ? "｜本机 " + total.ToString("0.0") + " GB" : "");
-			// 数值变化用短暂淡入过渡，避免拖动时文字“跳/漂”；
-			// 固定宽度 + 等宽字体让括号里的 MB 位数变化不推动整行。
+			_memLabel.Text = modeLabel + "：" + ((double)mb / 1024.0).ToString("0.0") + " GB（-Xmx" + mb + "M）" + ((total > 0.0) ? ("｜本机 " + total.ToString("0.0") + " GB") : "");
 			try
 			{
 				DoubleAnimation fade = new DoubleAnimation
@@ -1246,7 +1260,7 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	private void MemSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+	private void MemSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
 	{
 		if (_syncingMem)
 		{
@@ -1268,23 +1282,22 @@ public sealed class RoleLauncherPanel
 		try
 		{
 			string mode = CurrentMemoryMode();
-			if (mode == "auto")
+			if (!(mode == "auto"))
 			{
-				return;
+				int mb = (int)Math.Round(_memSlider.Value * 1024.0);
+				AppSettings settings = SettingsManager.Instance;
+				if (mode == "custom")
+				{
+					settings.OfficialClientMemoryMb = mb;
+				}
+				else
+				{
+					settings.OfficialClientGlobalMemoryMb = mb;
+				}
+				SettingsManager.Save(settings);
+				UpdateMemoryLabel(mb);
+				LogHelper.Log("[启动客户端] 内存配置 => " + mode + " / -Xmx" + mb + "M");
 			}
-			int mb = (int)Math.Round(_memSlider.Value * 1024.0);
-			AppSettings settings = SettingsManager.Instance;
-			if (mode == "custom")
-			{
-				settings.OfficialClientMemoryMb = mb;
-			}
-			else
-			{
-				settings.OfficialClientGlobalMemoryMb = mb;
-			}
-			SettingsManager.Save(settings);
-			UpdateMemoryLabel(mb);
-			LogHelper.Log("[启动客户端] 内存配置 => " + mode + " / -Xmx" + mb + "M");
 		}
 		catch (Exception ex)
 		{
@@ -1298,13 +1311,12 @@ public sealed class RoleLauncherPanel
 		{
 			AppSettings settings = SettingsManager.Instance;
 			string text = (_jvmArgsBox.Text ?? "").Trim();
-			if (string.Equals(settings.OfficialClientJvmArgs ?? "", text, StringComparison.Ordinal))
+			if (!string.Equals(settings.OfficialClientJvmArgs ?? "", text, StringComparison.Ordinal))
 			{
-				return;
+				settings.OfficialClientJvmArgs = text;
+				SettingsManager.Save(settings);
+				LogHelper.Log("[启动客户端] Java 参数 => " + ((text.Length == 0) ? "(推荐默认)" : text));
 			}
-			settings.OfficialClientJvmArgs = text;
-			SettingsManager.Save(settings);
-			LogHelper.Log("[启动客户端] Java 参数 => " + (text.Length == 0 ? "(推荐默认)" : text));
 		}
 		catch (Exception ex)
 		{
@@ -1319,19 +1331,22 @@ public sealed class RoleLauncherPanel
 			return;
 		}
 		string display = SelectedDisplay();
-		if (display == AddCardItem)
+		if (display == "＋ 新建启动卡…")
 		{
-			_ = CreateCardAsync(_lastValidIndex);
-			return;
+			CreateCardAsync(_lastValidIndex);
 		}
-		if (display.Length == 0)
+		else
 		{
-			return;
-		}
-		_selected = display;
-		_lastValidIndex = _entryBox.SelectedIndex;
-		if (TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card))
-		{
+			if (display.Length == 0)
+			{
+				return;
+			}
+			_selected = display;
+			_lastValidIndex = _entryBox.SelectedIndex;
+			if (!TryGetEntry(out ServerPreset preset, out ClientLaunchCard card))
+			{
+				return;
+			}
 			if (card == null && preset != null)
 			{
 				AppSettings settings = SettingsManager.Instance;
@@ -1387,14 +1402,12 @@ public sealed class RoleLauncherPanel
 		{
 			AppSettings settings = SettingsManager.Instance;
 			List<ServerPreset> presets = Presets();
-
 			StackPanel body = new StackPanel
 			{
 				Spacing = 8.0,
 				MinWidth = 440.0,
 				MaxWidth = 470.0
 			};
-
 			TextBox nameBox = new TextBox
 			{
 				Width = 400.0,
@@ -1402,7 +1415,6 @@ public sealed class RoleLauncherPanel
 				Text = RandomCardName(settings)
 			};
 			body.Children.Add(nameBox);
-
 			StackPanel presetRow = new StackPanel
 			{
 				Orientation = Orientation.Horizontal,
@@ -1420,7 +1432,7 @@ public sealed class RoleLauncherPanel
 				MinWidth = 240.0,
 				HorizontalAlignment = HorizontalAlignment.Left
 			};
-			presetBox.Items.Add(NoPresetItem);
+			presetBox.Items.Add("（不指定）");
 			foreach (ServerPreset p in presets)
 			{
 				presetBox.Items.Add(p.Name);
@@ -1429,7 +1441,6 @@ public sealed class RoleLauncherPanel
 			ThemeHelper.SolidComboPopup(presetBox);
 			presetRow.Children.Add(presetBox);
 			body.Children.Add(presetRow);
-
 			StackPanel clientRow = new StackPanel
 			{
 				Orientation = Orientation.Horizontal,
@@ -1439,7 +1450,7 @@ public sealed class RoleLauncherPanel
 			{
 				Width = 340.0,
 				PlaceholderText = "客户端目录：.minecraft / versions / version / 任一版本目录（留空自动查找）",
-				Text = settings.OfficialClientRoot ?? ""
+				Text = (settings.OfficialClientRoot ?? "")
 			};
 			clientRow.Children.Add(rootBox);
 			Button pickRoot = new Button
@@ -1450,7 +1461,7 @@ public sealed class RoleLauncherPanel
 			{
 				try
 				{
-					string? dir = await DragonCoreTrimDialogs.PickFolderAsync();
+					string dir = await DragonCoreTrimDialogs.PickFolderAsync();
 					if (!string.IsNullOrWhiteSpace(dir))
 					{
 						rootBox.Text = dir;
@@ -1462,14 +1473,12 @@ public sealed class RoleLauncherPanel
 			};
 			clientRow.Children.Add(pickRoot);
 			body.Children.Add(clientRow);
-
 			TextBox directBox = new TextBox
 			{
 				Width = 400.0,
 				PlaceholderText = "直连端口（留空则不自动进服，例如 19198）"
 			};
 			body.Children.Add(directBox);
-
 			ContentDialog dialog = new ContentDialog
 			{
 				Title = "新建启动卡",
@@ -1485,13 +1494,16 @@ public sealed class RoleLauncherPanel
 				RestoreSelection(restoreIndex);
 				return;
 			}
-
 			string name = (nameBox.Text ?? "").Trim();
 			if (name.Length == 0)
 			{
 				name = RandomCardName(settings);
 			}
-			settings.ClientLaunchCards ??= new List<ClientLaunchCard>();
+			AppSettings appSettings = settings;
+			if (appSettings.ClientLaunchCards == null)
+			{
+				appSettings.ClientLaunchCards = new List<ClientLaunchCard>();
+			}
 			string unique = name;
 			int suffix = 2;
 			while (settings.ClientLaunchCards.Any((ClientLaunchCard c) => string.Equals(c.Name, unique, StringComparison.Ordinal)))
@@ -1503,39 +1515,37 @@ public sealed class RoleLauncherPanel
 			ClientLaunchCard card = new ClientLaunchCard
 			{
 				Name = unique,
-				PresetName = (presetIndex > 0 && presetIndex <= presets.Count) ? presets[presetIndex - 1].Name : "",
+				PresetName = ((presetIndex > 0 && presetIndex <= presets.Count) ? presets[presetIndex - 1].Name : ""),
 				ClientRoot = (rootBox.Text ?? "").Trim(),
 				DirectAddress = (directBox.Text ?? "").Trim()
 			};
 			settings.ClientLaunchCards.Add(card);
 			SettingsManager.Save(settings);
-			_selected = CardPrefix + card.Name;
-			LogHelper.Log("[启动客户端] 已新建启动卡「" + card.Name + "」（预设=" + (card.PresetName.Length == 0 ? "(不指定)" : card.PresetName) + "）");
+			_selected = "启动卡 · " + card.Name;
+			LogHelper.Log("[启动客户端] 已新建启动卡「" + card.Name + "」（预设=" + ((card.PresetName.Length == 0) ? "(不指定)" : card.PresetName) + "）");
 			Refresh();
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "[启动客户端] 新建启动卡失败");
-			MainWindow.Instance?.ShowToast("新建启动卡失败：" + ex.Message, false);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "[启动客户端] 新建启动卡失败");
+			MainWindow.Instance?.ShowToast("新建启动卡失败：" + ex2.Message, false);
 			RestoreSelection(restoreIndex);
 		}
 	}
 
-	/// <summary>新建启动卡的随机默认名（2026-11-20）：从趣味名单里随机取一个，尽量避开已用过的名字。</summary>
 	private static string RandomCardName(AppSettings settings)
 	{
-		string[] pool = new string[]
+		string[] pool = new string[15]
 		{
-			"洛琪希是我老婆", "希露菲是我老婆", "艾莉丝是我老婆",
-			"五条悟", "宿傩", "宿傩之战", "一拳超人", "埼玉",
-			"唐三", "小舞", "刚门视频", "大肥鱼", "克劳德", "龙宝", "GLM"
+			"洛琪希是我老婆", "希露菲是我老婆", "艾莉丝是我老婆", "五条悟", "宿傩", "宿傩之战", "一拳超人", "埼玉", "唐三", "小舞",
+			"刚门视频", "大肥鱼", "克劳德", "龙宝", "GLM"
 		};
 		try
 		{
-			List<string> used = (settings.ClientLaunchCards ?? new List<ClientLaunchCard>())
-				.Select((ClientLaunchCard c) => c.Name ?? "").ToList();
+			List<string> used = (settings.ClientLaunchCards ?? new List<ClientLaunchCard>()).Select((ClientLaunchCard c) => c.Name ?? "").ToList();
 			List<string> free = pool.Where((string n) => !used.Contains(n, StringComparer.Ordinal)).ToList();
-			List<string> source = (free.Count > 0) ? free : pool.ToList();
+			List<string> source = ((free.Count > 0) ? free : pool.ToList());
 			return source[Random.Shared.Next(source.Count)];
 		}
 		catch
@@ -1544,48 +1554,52 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>启动卡 / 内置预设的「自启动客户端」开关。</summary>
 	private void AutoStartCardCheck_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
-			if (!TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card))
+			if (!TryGetEntry(out ServerPreset preset, out ClientLaunchCard card))
 			{
 				return;
 			}
 			bool on = _autoStartCardCheck.IsChecked == true;
 			if (card != null)
 			{
-				if (card.AutoStart == on)
+				if (card.AutoStart != on)
 				{
-					return;
+					card.AutoStart = on;
+					SettingsManager.Save(SettingsManager.Instance);
+					LogHelper.Log("[启动客户端] 启动卡「" + card.Name + "」自启动客户端 = " + (on ? "开" : "关"));
 				}
-				card.AutoStart = on;
-				SettingsManager.Save(SettingsManager.Instance);
-				LogHelper.Log("[启动客户端] 启动卡「" + card.Name + "」自启动客户端 = " + (on ? "开" : "关"));
-				return;
-			}
-			if (preset == null)
-			{
-				return;
-			}
-			AppSettings settings = SettingsManager.Instance;
-			settings.AutoStartClientPresets ??= new List<string>();
-			bool exists = settings.AutoStartClientPresets.Contains(preset.Name, StringComparer.Ordinal);
-			if (exists == on)
-			{
-				return;
-			}
-			if (on)
-			{
-				settings.AutoStartClientPresets.Add(preset.Name);
 			}
 			else
 			{
-				settings.AutoStartClientPresets.RemoveAll(n => string.Equals(n, preset.Name, StringComparison.Ordinal));
+				if (preset == null)
+				{
+					return;
+				}
+				AppSettings settings = SettingsManager.Instance;
+				AppSettings appSettings = settings;
+				if (appSettings.AutoStartClientPresets == null)
+				{
+					List<string> list = (appSettings.AutoStartClientPresets = new List<string>());
+				}
+				bool exists = settings.AutoStartClientPresets.Contains(preset.Name, StringComparer.Ordinal);
+				if (exists == on)
+				{
+					return;
+				}
+				if (on)
+				{
+					settings.AutoStartClientPresets.Add(preset.Name);
+				}
+				else
+				{
+					settings.AutoStartClientPresets.RemoveAll((string n) => string.Equals(n, preset.Name, StringComparison.Ordinal));
+				}
+				SettingsManager.Save(settings);
+				LogHelper.Log("[启动客户端] 预设「" + preset.Name + "」自启动客户端 = " + (on ? "开" : "关"));
 			}
-			SettingsManager.Save(settings);
-			LogHelper.Log("[启动客户端] 预设「" + preset.Name + "」自启动客户端 = " + (on ? "开" : "关"));
 		}
 		catch (Exception ex)
 		{
@@ -1593,34 +1607,31 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>该内置预设是否勾了「自启动客户端」。</summary>
 	private static bool IsPresetAutoStart(string presetName)
 	{
 		if (string.IsNullOrWhiteSpace(presetName))
 		{
 			return false;
 		}
-		List<string>? list = SettingsManager.Instance.AutoStartClientPresets;
-		return list != null && list.Contains(presetName, StringComparer.Ordinal);
+		return SettingsManager.Instance.AutoStartClientPresets?.Contains(presetName, StringComparer.Ordinal) ?? false;
 	}
 
 	private void DeleteCard_Click(object sender, RoutedEventArgs e)
 	{
 		try
 		{
-			if (!TryGetEntry(out _, out ClientLaunchCard? card) || card == null)
+			if (TryGetEntry(out ServerPreset _, out ClientLaunchCard card) && card != null)
 			{
-				return;
+				AppSettings settings = SettingsManager.Instance;
+				int removed = settings.ClientLaunchCards?.RemoveAll((ClientLaunchCard c) => string.Equals(c.Name, card.Name, StringComparison.Ordinal)) ?? 0;
+				if (removed > 0)
+				{
+					SettingsManager.Save(settings);
+					LogHelper.Log("[启动客户端] 已删除启动卡「" + card.Name + "」");
+				}
+				_selected = "";
+				Refresh();
 			}
-			AppSettings settings = SettingsManager.Instance;
-			int removed = settings.ClientLaunchCards?.RemoveAll((ClientLaunchCard c) => string.Equals(c.Name, card.Name, StringComparison.Ordinal)) ?? 0;
-			if (removed > 0)
-			{
-				SettingsManager.Save(settings);
-				LogHelper.Log("[启动客户端] 已删除启动卡「" + card.Name + "」");
-			}
-			_selected = "";
-			Refresh();
 		}
 		catch (Exception ex)
 		{
@@ -1628,7 +1639,6 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>从代理绑定里取该端口的角色名 / uid / 账号索引。</summary>
 	private static void ResolveBindingRole(int proxyPort, out string roleName, out long uid, out int accountIndex)
 	{
 		roleName = "";
@@ -1636,8 +1646,7 @@ public sealed class RoleLauncherPanel
 		accountIndex = -1;
 		try
 		{
-			ProxyCaptureService.ActiveBindingInfo? binding = ProxyCaptureService.ActiveBindingsSnapshot()
-				.FirstOrDefault((ProxyCaptureService.ActiveBindingInfo b) => b.ListenPort == proxyPort);
+			ProxyCaptureService.ActiveBindingInfo binding = ProxyCaptureService.ActiveBindingsSnapshot().FirstOrDefault((ProxyCaptureService.ActiveBindingInfo b) => b.ListenPort == proxyPort);
 			if (binding != null)
 			{
 				roleName = binding.LoginName ?? "";
@@ -1660,10 +1669,8 @@ public sealed class RoleLauncherPanel
 			{
 				return;
 			}
-			AccountStore.LocalAccount? acc = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) =>
-				(a.Nickname ?? "") == target || (a.RoleNames != null && a.RoleNames.Contains(target))
-				|| (a.ServerRoles != null && a.ServerRoles.Values.Any((List<string> v) => v != null && v.Contains(target))));
-			if (acc != null && long.TryParse(acc.EntityId, out long parsed) && parsed > 0)
+			AccountStore.LocalAccount acc = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => (a.Nickname ?? "") == target || (a.RoleNames != null && a.RoleNames.Contains(target)) || (a.ServerRoles != null && a.ServerRoles.Values.Any((List<string> v) => v?.Contains(target) ?? false)));
+			if (acc != null && long.TryParse(acc.EntityId, out var parsed) && parsed > 0)
 			{
 				uid = parsed;
 			}
@@ -1678,36 +1685,33 @@ public sealed class RoleLauncherPanel
 		await LaunchCurrentAsync();
 	}
 
-	/// <summary>外部入口（快速启动页角色组/启动卡栏目）：按显示名载入条目（服务器预设名或「启动卡 · 名称」），不启动。</summary>
 	public void SelectEntryFromOutside(string display)
 	{
 		try
 		{
 			int idx = _items.IndexOf(display);
-			if (idx < 0 && !display.StartsWith(CardPrefix, StringComparison.Ordinal))
+			if (idx < 0 && !display.StartsWith("启动卡 · ", StringComparison.Ordinal))
 			{
-				// 兼容直接传启动卡名（不带前缀）
-				idx = _items.IndexOf(CardPrefix + display);
+				idx = _items.IndexOf("启动卡 · " + display);
 			}
 			if (idx < 0)
 			{
 				Refresh();
 				idx = _items.IndexOf(display);
-				if (idx < 0 && !display.StartsWith(CardPrefix, StringComparison.Ordinal))
+				if (idx < 0 && !display.StartsWith("启动卡 · ", StringComparison.Ordinal))
 				{
-					idx = _items.IndexOf(CardPrefix + display);
+					idx = _items.IndexOf("启动卡 · " + display);
 				}
 			}
-			if (idx < 0)
+			if (idx >= 0)
 			{
-				return;
+				_syncing = true;
+				_entryBox.SelectedIndex = idx;
+				_syncing = false;
+				_selected = _items[idx];
+				_lastValidIndex = idx;
+				LoadCurrentToUi();
 			}
-			_syncing = true;
-			_entryBox.SelectedIndex = idx;
-			_syncing = false;
-			_selected = _items[idx];
-			_lastValidIndex = idx;
-			LoadCurrentToUi();
 		}
 		catch (Exception ex)
 		{
@@ -1715,29 +1719,30 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>
-	/// 按启动卡保存的配置静默拉起客户端（供程序启动时的「自启动客户端」调用）。
-	/// </summary>
 	public static OfficialClientLaunchResult LaunchCardSilent(ClientLaunchCard card)
 	{
 		if (card == null)
 		{
-			return new OfficialClientLaunchResult { Message = "启动卡为空" };
+			return new OfficialClientLaunchResult
+			{
+				Message = "启动卡为空"
+			};
 		}
 		return LaunchEntrySilent(ServerPresets.Find(card.PresetName), card);
 	}
 
-	/// <summary>按内置服务器预设保存的配置静默拉起客户端（预设卡的自启动）。</summary>
 	public static OfficialClientLaunchResult LaunchPresetSilent(ServerPreset preset)
 	{
 		if (preset == null)
 		{
-			return new OfficialClientLaunchResult { Message = "服务器预设为空" };
+			return new OfficialClientLaunchResult
+			{
+				Message = "服务器预设为空"
+			};
 		}
 		return LaunchEntrySilent(preset, null);
 	}
 
-	/// <summary>预设 / 启动卡共用的静默启动实现（目录、版本、直连、内存、JRE 解析一致）。</summary>
 	private static OfficialClientLaunchResult LaunchEntrySilent(ServerPreset? preset, ClientLaunchCard? card)
 	{
 		OfficialClientLaunchResult result = new OfficialClientLaunchResult();
@@ -1757,22 +1762,20 @@ public sealed class RoleLauncherPanel
 			}
 			else
 			{
-				string presetName = preset!.Name;
-				clientRoot = (settings.OfficialClientRootByPreset != null
-					&& settings.OfficialClientRootByPreset.TryGetValue(presetName, out string? root)) ? (root ?? "") : "";
+				string presetName = preset.Name;
+				clientRoot = ((settings.OfficialClientRootByPreset != null && settings.OfficialClientRootByPreset.TryGetValue(presetName, out var root)) ? (root ?? "") : "");
 				if (clientRoot.Trim().Length == 0)
 				{
 					clientRoot = (settings.OfficialClientRoot ?? "").Trim();
 				}
-				versionName = (settings.OfficialClientVersionByPreset != null
-					&& settings.OfficialClientVersionByPreset.TryGetValue(presetName, out string? version)) ? (version ?? "") : "";
-				direct = (settings.OfficialClientDirectByPreset != null
-					&& settings.OfficialClientDirectByPreset.TryGetValue(presetName, out string? savedDirect)) ? (savedDirect ?? "") : "";
+				versionName = ((settings.OfficialClientVersionByPreset != null && settings.OfficialClientVersionByPreset.TryGetValue(presetName, out var version)) ? (version ?? "") : "");
+				direct = ((settings.OfficialClientDirectByPreset != null && settings.OfficialClientDirectByPreset.TryGetValue(presetName, out var savedDirect)) ? (savedDirect ?? "") : "");
 				javaHome = "";
 			}
 			string launchRoot = ResolveLaunchRoot(clientRoot, versionName);
 			string expandedDirect = ExpandDirect(preset, direct);
-			string memoryArg = "-Xmx" + ResolveMemoryMb() + "M";
+			int accountIndex = ResolveMemoryMb();
+			string memoryArg = "-Xmx" + accountIndex + "M";
 			string extraJvm = ResolveJvmArgs();
 			if (javaHome.Length == 0)
 			{
@@ -1783,51 +1786,42 @@ public sealed class RoleLauncherPanel
 				javaHome = (settings.OfficialClientJreSelected ?? "").Trim();
 			}
 			string role = (settings.OfficialClientRole ?? "").Trim();
-			ResolveAccount(role, out long uid);
+			ResolveAccount(role, out var uid);
 			if (BjdGate.IsBjd(preset))
 			{
 				int proxyPort = ResolveLoopbackPort(expandedDirect);
 				if (proxyPort == 0)
 				{
-					proxyPort = ResolveProxyPort(preset!.Host, includeBjdPort: true);
+					proxyPort = ResolveProxyPort(preset.Host, includeBjdPort: true);
 				}
 				if (proxyPort == 0)
 				{
-					result.Message = "「" + preset!.Name + "」没有运行中的代理（通用角色代理与布吉岛 A/B 会话共享代理均未就绪）";
+					result.Message = "「" + preset.Name + "」没有运行中的代理（通用角色代理与布吉岛 A/B 会话共享代理均未就绪）";
 					return result;
 				}
-				ResolveBindingRole(proxyPort, out string bindingRole, out long bindingUid, out int accountIndex);
-				FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", proxyPort, preset.Name);
-				result = OfficialClientLauncher.Launch(proxyPort,
-					(bindingRole.Length == 0) ? null : bindingRole,
-					accountIndex,
-					(launchRoot.Length == 0) ? null : launchRoot,
-					false, null, 2, fake.Port, bindingUid, null,
-					(javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm);
+				ResolveBindingRole(proxyPort, out var bindingRole, out var bindingUid, out var accountIndex2);
+				FakeLauncherService fake = FakeLauncherService.Start(9876, "127.0.0.1", proxyPort, preset.Name);
+				result = OfficialClientLauncher.Launch(proxyPort, (bindingRole.Length == 0) ? null : bindingRole, accountIndex2, (launchRoot.Length == 0) ? null : launchRoot, consoleJava: false, null, 2, fake.Port, bindingUid, null, (javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm);
 				if (!result.Ok)
 				{
 					FakeLauncherService.StopInstance(fake);
 				}
 				return result;
 			}
-			int anyProxyPort = (preset != null) ? ResolveProxyPort(preset.Host) : 0;
+			int anyProxyPort = ((preset != null) ? ResolveProxyPort(preset.Host) : 0);
 			if (anyProxyPort > 0)
 			{
-				ResolveBindingRole(anyProxyPort, out string bindingRole, out long bindingUid, out _);
-				if (bindingRole.Length > 0)
+				ResolveBindingRole(anyProxyPort, out var bindingRole2, out var bindingUid2, out accountIndex);
+				if (bindingRole2.Length > 0)
 				{
-					role = bindingRole;
+					role = bindingRole2;
 				}
-				if (bindingUid > 0)
+				if (bindingUid2 > 0)
 				{
-					uid = bindingUid;
+					uid = bindingUid2;
 				}
 			}
-			result = OfficialClientLauncher.Launch(0, role.Length == 0 ? null : role, -1,
-				(launchRoot.Length == 0) ? null : launchRoot,
-				false, null, 1, 0, uid, null,
-				(javaHome.Length == 0) ? null : javaHome,
-				(expandedDirect.Length == 0) ? "" : expandedDirect, memoryArg, extraJvm);
+			result = OfficialClientLauncher.Launch(0, (role.Length == 0) ? null : role, -1, (launchRoot.Length == 0) ? null : launchRoot, consoleJava: false, null, 1, 0, uid, null, (javaHome.Length == 0) ? null : javaHome, (expandedDirect.Length == 0) ? "" : expandedDirect, memoryArg, extraJvm);
 			return result;
 		}
 		catch (Exception ex)
@@ -1838,7 +1832,6 @@ public sealed class RoleLauncherPanel
 		}
 	}
 
-	/// <summary>外部入口（快速启动页角色组/启动卡栏目）：按显示名选中条目并立即启动。</summary>
 	public async void LaunchEntryFromOutside(string display)
 	{
 		try
@@ -1848,7 +1841,8 @@ public sealed class RoleLauncherPanel
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "[启动客户端] 条目快捷启动失败");
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "[启动客户端] 条目快捷启动失败");
 		}
 	}
 
@@ -1865,19 +1859,17 @@ public sealed class RoleLauncherPanel
 		}
 		try
 		{
-			if (!TryGetEntry(out ServerPreset? preset, out ClientLaunchCard? card))
+			if (!TryGetEntry(out ServerPreset preset, out ClientLaunchCard card))
 			{
 				_status.Text = "请选择服务器预设或启动卡";
 				return;
 			}
 			SaveCurrentConfig();
 			AppSettings settings = SettingsManager.Instance;
-			string label = (card != null) ? card.Name : preset!.Name;
+			string label = ((card != null) ? card.Name : preset.Name);
 			string clientRoot = (_clientBox.Text ?? "").Trim();
-			// 指定版本目录时直接以 versions\<name> 作为启动根目录，避免自动挑到不含 MythosNexus 的普通版。
 			string launchRoot = ResolveLaunchRoot(clientRoot, SelectedVersionName());
 			string directText = ExpandDirect(preset, (_directBox.Text ?? "").Trim());
-			// JRE 优先级（2026-11-20）：启动卡 JavaHome > 自选路径（OfficialClientJavaHome）> 下拉选择（OfficialClientJreSelected）> 自动
 			string javaHome = ((card?.JavaHome ?? "") ?? "").Trim();
 			if (javaHome.Length == 0)
 			{
@@ -1887,58 +1879,34 @@ public sealed class RoleLauncherPanel
 			{
 				javaHome = (settings.OfficialClientJreSelected ?? "").Trim();
 			}
-			// 内存配置（全局 / 自动 / 自定义）+ 附加 Java 参数
-			int memMb = ResolveMemoryMb();
-			string memoryArg = "-Xmx" + memMb + "M";
+			string memoryArg = "-Xmx" + ResolveMemoryMb() + "M";
 			string extraJvm = ResolveJvmArgs();
-			LogHelper.Log("[启动客户端] 本次启动内存参数: " + memoryArg
-				+ "（模式=" + (settings.OfficialClientMemoryMode ?? "global") + "），附加参数="
-				+ (extraJvm.Length == 0 ? "(无)" : extraJvm));
-
+			LogHelper.Log("[启动客户端] 本次启动内存参数: " + memoryArg + "（模式=" + (settings.OfficialClientMemoryMode ?? "global") + "），附加参数=" + ((extraJvm.Length == 0) ? "(无)" : extraJvm));
 			if (IsBjd(preset))
 			{
-				// 布吉岛：必须用假启动器 + 认证代理进服（多开时各自独立一套）。
-				// 直连地址写的是本机 127.0.0.1:端口时，用它指定走哪个代理端口（多角色多开就靠这个区分）。
+				// 2026-12-13：去掉 A/B 会话共享代理（该方案与作用已被官方修复，不再需要双会话）。
+				// 启动键只启动一次客户端：有角色代理就连，没有就提示。
 				int proxyPort = ResolveLoopbackPort(directText);
-				bool bjdShared = false;
 				if (proxyPort == 0)
 				{
-					proxyPort = ResolveProxyPort(preset!.Host, includeBjdPort: true);
-					bjdShared = proxyPort > 0 && ResolveProxyPort(preset!.Host, includeBjdPort: false) == 0;
+					proxyPort = ResolveProxyPort(preset.Host);
 				}
+				// 2026-12-13：不要求代理先行——无代理也允许启动客户端（进主菜单，
+				// 进服时再由客户端/模组直连或用户手动开代理）。port=0 时 Launch 按主菜单模式启动。
 				if (proxyPort == 0)
 				{
-					string noProxy = "「" + preset!.Name + "」还没有运行中的代理：请先在「代理启动」页启动角色代理，或启动布吉岛 A/B 会话共享代理；也可在直连端口填 127.0.0.1:端口";
-					SetNotice(noProxy, 20);
-					MainWindow.Instance?.ShowToast(noProxy, ok: false);
-					LogHelper.Log("[启动客户端] " + noProxy);
-					return;
+					SetNotice("未检测到角色代理，将以无代理模式启动客户端（仅进主菜单）…", 8);
 				}
-				ResolveBindingRole(proxyPort, out string roleName, out long uid, out int accountIndex);
-				FakeLauncherService fake = FakeLauncherService.Start(0, "127.0.0.1", proxyPort, preset.Name);
-				SetNotice("正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort
-					+ (bjdShared ? " · 布吉岛 A/B 会话共享" : "") + "）…", 8);
-				OfficialClientLaunchResult r = await Task.Run(() => OfficialClientLauncher.Launch(
-					proxyPort,
-					(roleName.Length == 0) ? null : roleName,
-					accountIndex,
-					(launchRoot.Length == 0) ? null : launchRoot,
-					false,
-					null,
-					2,
-					fake.Port,
-					uid,
-					null,
-					(javaHome.Length == 0) ? null : javaHome,
-					null,
-					memoryArg,
-					extraJvm));
+				ResolveBindingRole(proxyPort, out var roleName, out var uid, out var accountIndex);
+				FakeLauncherService fake = FakeLauncherService.Start(9876, "127.0.0.1", proxyPort, preset.Name);
+				SetNotice("正在启动客户端（假启动器 127.0.0.1:" + fake.Port + " → 代理 127.0.0.1:" + proxyPort + "）…", 8);
+				OfficialClientLaunchResult r = await Task.Run(() => OfficialClientLauncher.Launch(proxyPort, (roleName.Length == 0) ? null : roleName, accountIndex, (launchRoot.Length == 0) ? null : launchRoot, consoleJava: false, null, 2, fake.Port, uid, null, (javaHome.Length == 0) ? null : javaHome, null, memoryArg, extraJvm));
 				if (!r.Ok)
 				{
 					FakeLauncherService.StopInstance(fake);
 					string failed = "启动失败：" + r.Message;
 					SetNotice(failed, 25);
-					MainWindow.Instance?.ShowToast(failed, ok: false);
+					MainWindow.Instance?.ShowToast(failed, false);
 				}
 				else
 				{
@@ -1946,15 +1914,13 @@ public sealed class RoleLauncherPanel
 				}
 				return;
 			}
-
-			// 非布吉岛：不用假启动器，只按配置里的客户端直连地址启动对应客户端。
 			long uid2 = 0L;
 			string role2 = (settings.OfficialClientRole ?? "").Trim();
 			ResolveAccount(role2, out uid2);
-			int anyProxyPort = (preset != null) ? ResolveProxyPort(preset.Host) : 0;
+			int anyProxyPort = ((preset != null) ? ResolveProxyPort(preset.Host) : 0);
 			if (anyProxyPort > 0)
 			{
-				ResolveBindingRole(anyProxyPort, out string bindingRole, out long bindingUid, out _);
+				ResolveBindingRole(anyProxyPort, out var bindingRole, out var bindingUid, out var _);
 				if (bindingRole.Length > 0)
 				{
 					role2 = bindingRole;
@@ -1964,29 +1930,13 @@ public sealed class RoleLauncherPanel
 					uid2 = bindingUid;
 				}
 			}
-			SetNotice((directText.Length == 0)
-				? ("正在启动客户端「" + label + "」（未保存直连地址，将停在主菜单）…")
-				: ("正在启动客户端「" + label + "」（直连 " + directText + "）…"), 8);
-			OfficialClientLaunchResult r2 = await Task.Run(() => OfficialClientLauncher.Launch(
-				0,
-					(role2.Length == 0) ? null : role2,
-					-1,
-					(launchRoot.Length == 0) ? null : launchRoot,
-					false,
-				null,
-				1,
-				0,
-				uid2,
-				null,
-				(javaHome.Length == 0) ? null : javaHome,
-				(directText.Length == 0) ? "" : directText,
-				memoryArg,
-				extraJvm));
+			SetNotice((directText.Length == 0) ? ("正在启动客户端「" + label + "」（未保存直连地址，将停在主菜单）…") : ("正在启动客户端「" + label + "」（直连 " + directText + "）…"), 8);
+			OfficialClientLaunchResult r2 = await Task.Run(() => OfficialClientLauncher.Launch(0, (role2.Length == 0) ? null : role2, -1, (launchRoot.Length == 0) ? null : launchRoot, consoleJava: false, null, 1, 0, uid2, null, (javaHome.Length == 0) ? null : javaHome, (directText.Length == 0) ? "" : directText, memoryArg, extraJvm));
 			if (!r2.Ok)
 			{
-				string failed = "启动失败：" + r2.Message;
-				SetNotice(failed, 25);
-				MainWindow.Instance?.ShowToast(failed, ok: false);
+				string failed2 = "启动失败：" + r2.Message;
+				SetNotice(failed2, 25);
+				MainWindow.Instance?.ShowToast(failed2, false);
 			}
 			else
 			{
@@ -1995,10 +1945,11 @@ public sealed class RoleLauncherPanel
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, "[启动客户端] 启动失败");
-			string failed = "启动失败：" + ex.Message;
-			SetNotice(failed, 25);
-			MainWindow.Instance?.ShowToast(failed, ok: false);
+			Exception ex2 = ex;
+			LogHelper.LogError(ex2, "[启动客户端] 启动失败");
+			string failed3 = "启动失败：" + ex2.Message;
+			SetNotice(failed3, 25);
+			MainWindow.Instance?.ShowToast(failed3, false);
 		}
 		finally
 		{

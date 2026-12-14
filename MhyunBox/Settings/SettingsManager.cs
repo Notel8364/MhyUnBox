@@ -11,8 +11,6 @@ public static class SettingsManager
 
 	private static AppSettings? _instance;
 
-	/// <summary>设置保存互斥：UI 线程与后台（机器人自启 / 账号保活 / 游戏监听）会并发保存，
-	/// 共用同一个 .tmp 文件时并发写会互相顶掉，导致其中一次配置丢失。</summary>
 	private static readonly object SaveLock = new object();
 
 	public static AppSettings Instance => _instance ?? (_instance = Load());
@@ -28,7 +26,6 @@ public static class SettingsManager
 				AppSettings appSettings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath));
 				if (appSettings != null)
 				{
-					// 2026-11-20 迁移：「更新后自动清理」改为常开（开关已从设置页移除）；旧默认保留天数 7 → 3
 					if (!appSettings.AutoCleanupEnabled)
 					{
 						appSettings.AutoCleanupEnabled = true;
