@@ -1019,14 +1019,15 @@ public sealed partial class ClientUpdatePage : Page
 
 	private async Task<string?> FetchLatestUrlCoreAsync(CancellationToken ct)
 	{
-		LogHelper.Log("[更新客户端] 开始自动获取资源包地址…");
-		long gameId = Selected()?.GameId ?? 0;
+		LogHelper.Log("[更新客户端] 开始自动获取资源包地址（含会话恢复链）…");
+		(long, string, bool)? sel = Selected();
+		long gameId = sel?.Item1 ?? 0;
 		if (gameId <= 0)
 		{
 			_statusText.Text = "「自定义」没有固定 gameId，无法自动获取；请选具体服务器或手动粘贴 URL";
 			return null;
 		}
-		List<AccountStore.LocalAccount> accounts = AccountStore.All.Where((AccountStore.LocalAccount a) => !string.IsNullOrWhiteSpace(a.CookieJson)).Take(3).ToList();
+		List<AccountStore.LocalAccount> accounts = BuildUpdateAccountCandidates(sel?.Item2);
 		if (accounts.Count == 0)
 		{
 			_statusText.Text = "尚未绑定网易账号，请先到「账号绑定」页完成绑定后再更新资源包";
@@ -1041,24 +1042,32 @@ public sealed partial class ClientUpdatePage : Page
 			{
 				probe = await login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false);
 			}
+			// 2026-12-12：会话「只读校验」失败**不再阻断**取下载地址。
+			// 原因：手机号通道的 uni_sauth 返回
+			//   {"code":400,"subcode":1,"status":"invalid param: client_login_sn"}
+			// 属接口参数差异，会话本身往往仍可用；旧逻辑据此 continue，
+			// 导致「已绑定账号全部试过，均未获取到最新地址」。
+			// 现在：校验失败只记日志，继续用本地保存的 EntityId/Token 请求下载地址，
+			// 真正失效由 /user-item-download-v2 的 code=10/22 判定。
 			if (!probe.Success)
 			{
-				AppendLog("[自动获取] 会话检测失败：" + probe.Message);
-				continue;
+				AppendLog("[自动获取] 会话只读校验未通过（" + probe.Message + "），仍用本地 Token 尝试取地址…");
 			}
 			if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
 			{
-				AppendLog("[自动获取] 会话有效但本机无 EntityId/Token，跳过该账号");
+				AppendLog("[自动获取] 本机无 EntityId/Token，跳过该账号");
 				continue;
 			}
-			string url = await NeteaseItemService.FetchLatestItemUrlAsync(gameId, acc.EntityId, acc.Token, AppendLog, ct);
+			string? url = await FetchUrlWithSessionRecoveryAsync(gameId, acc, AppendLog, ct);
 			if (!string.IsNullOrWhiteSpace(url))
 			{
 				return url;
 			}
-			probe = null;
+			// code=10「请先登录」/ code=22「账号在别处登录」都说明本机保存的 Token 已失效：
+			// 这一页按设计只检测不建会话（建会话会顶掉官方启动器/游戏内会话），所以只能换下一个账号继续试。
+			AppendLog("[自动获取] 该账号未能提供下载地址，继续尝试下一个账号（账号 " + AccountStore.Mask(acc.Account) + "）");
 		}
-		_statusText.Text = "所有已绑定账号均未能获取该服务器的最新地址（详见日志；可改用手动粘贴或「扫描抓包日志」）";
+		_statusText.Text = "已尝试 " + accounts.Count + " 个已绑定账号，均未获取到该服务器的最新地址（详见日志；可改用手动粘贴或「扫描抓包日志」）";
 		return null;
 	}
 
