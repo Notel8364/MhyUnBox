@@ -80,6 +80,7 @@ public sealed partial class ProxyStartDialog : ContentDialog
 
 	private bool _started;
 	private bool _starting;
+	private Button? _fixedCloseBtn;
 
 	private bool _syncing;
 
@@ -166,6 +167,17 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		};
 		stackPanel2.Children.Add(_scroll);
 		stackPanel2.Children.Add(_statusText);
+		// 2026-12-16：关闭按钮固定在弹窗底部（滚动区外），全宽居中，不随角色列表滚动。
+		_fixedCloseBtn = new Button
+		{
+			Content = "关闭",
+			MinHeight = 40.0,
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			HorizontalContentAlignment = HorizontalAlignment.Center,
+			Visibility = Visibility.Collapsed
+		};
+		_fixedCloseBtn.Click += delegate { Hide(); };
+		stackPanel2.Children.Add(_fixedCloseBtn);
 		RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default;
 		Content = stackPanel2;
 		AccountStore.Changed += OnAccountsChanged;
@@ -464,10 +476,16 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		_runRoot.Visibility = Visibility.Visible;
 		BuildRunPanel();
 		PrimaryButtonText = "";
-		// 2026-12-16：原生关闭按钮宽度受 ContentDialog 模板限制无法全宽，
-		// 隐藏它，改用 BuildRunPanel 里 _runRoot 底部的全宽居中按钮。
 		CloseButtonText = "";
 		DefaultButton = ContentDialogButton.None;
+		// 2026-12-16：显示固定在弹窗底部的全宽关闭按钮（滚动区外，无需滚动即可见）。
+		if (_fixedCloseBtn != null)
+		{
+			_fixedCloseBtn.Visibility = Visibility.Visible;
+		}
+		// 祝福提示 + 淡入放大动画效果。
+		SetStatus("祝玩的开心~", ok: true);
+		PlayCheerAnimation();
 		ProxyStarted?.Invoke();
 		AutoCloseAsync();
 	}
@@ -900,17 +918,6 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			stackPanel.Children.Add(BuildRunRow(item.Item1, item.Item2));
 		}
 		_runRoot.Children.Add(stackPanel);
-		// 2026-12-16：全宽居中关闭按钮，独立于角色列表，占满弹窗内容宽度。
-		Button fullClose = new Button
-		{
-			Content = "关闭",
-			MinHeight = 40.0,
-			HorizontalAlignment = HorizontalAlignment.Stretch,
-			HorizontalContentAlignment = HorizontalAlignment.Center,
-			Margin = new Thickness(0.0, 10.0, 0.0, 0.0)
-		};
-		fullClose.Click += delegate { Hide(); };
-		_runRoot.Children.Add(fullClose);
 		return _runRoot;
 	}
 
@@ -1048,4 +1055,33 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			_syncing = false;
 		}
 	}
+	// ===== 2026-12-16：启动成功祝福提示的淡入放大动画 =====
+	private void PlayCheerAnimation()
+	{
+		try
+		{
+			_statusText.Opacity = 0.0;
+			var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+			{
+				From = 0.0,
+				To = 1.0,
+				Duration = new Duration(TimeSpan.FromMilliseconds(600)),
+				EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase
+				{
+					EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
+				}
+			};
+			var storyboard = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, _statusText);
+			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
+			storyboard.Children.Add(fade);
+			storyboard.Begin();
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[代理启动] 祝福动画播放失败");
+			_statusText.Opacity = 1.0;
+		}
+	}
+
 }
