@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 
@@ -142,6 +142,15 @@ public static class LogHelper
 		{
 			Write(message);
 		}
+	}
+
+	/// <summary>
+	/// 致命/未处理异常日志：恒写，不受调试模式开关控制。
+	/// 调试关闭时仍保留错误日志（对应设置页「仅保留错误日志」的承诺）。
+	/// </summary>
+	public static void CriticalError(Exception? ex, string message)
+	{
+		Write($"[ERROR] {message} | {ex}");
 	}
 
 	public static void Salt(string message)
