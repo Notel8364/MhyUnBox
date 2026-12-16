@@ -535,13 +535,6 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		_configRoot.Children.Clear();
 		_configRoot.Spacing = 10.0;
 		_configRoot.MinWidth = 480.0;
-		_configRoot.Children.Add(new TextBlock
-		{
-			Text = "◆ 游戏内添加服务器：127.0.0.1:对应端口（每个账号 / 角色对应一行一个端口）",
-			FontWeight = FontWeights.SemiBold,
-			FontSize = 13.0,
-			TextWrapping = TextWrapping.Wrap
-		});
 		if (_enableAutoPcl)
 		{
 			_autoPclCheck = new CheckBox
@@ -871,13 +864,6 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		_runRoot.Children.Clear();
 		_runRoot.Spacing = 10.0;
 		_runRoot.MinWidth = 480.0;
-		_runRoot.Children.Add(new TextBlock
-		{
-			Text = "代理已启动，以下为各入口的端口信息（只读）：\n在游戏内添加服务器，地址填 127.0.0.1，端口对应下方每一行。",
-			FontWeight = FontWeights.SemiBold,
-			FontSize = 13.0,
-			TextWrapping = TextWrapping.Wrap
-		});
 		IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> source = ProxyCaptureService.ActiveBindingsSnapshot();
 		List<(string, string)> rows = new List<(string, string)>();
 		foreach (AccountPickItem pick in _picks)
