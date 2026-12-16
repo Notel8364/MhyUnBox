@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -296,18 +296,12 @@ public static class NeteaseShopService
 			return fallback;
 		}
 		JsonValueKind valueKind = value.ValueKind;
-		if (1 == 0)
-		{
-		}
 		string result = valueKind switch
 		{
 			JsonValueKind.String => value.GetString() ?? fallback, 
 			JsonValueKind.Number => value.GetRawText(), 
 			_ => fallback, 
 		};
-		if (1 == 0)
-		{
-		}
 		return result;
 	}
 

@@ -1676,9 +1676,6 @@ public sealed partial class ToolsPage : Page, IComponentConnector
 		_killBusy = true;
 		SetKillBusy(busy: true);
 		KillLogBox.Text = string.Empty;
-		if (1 == 0)
-		{
-		}
 		string line;
 		if (mode == "kill")
 		{
@@ -1687,9 +1684,6 @@ public sealed partial class ToolsPage : Page, IComponentConnector
 		else
 		{
 			line = ((!(mode == "restore")) ? "== 开始扫描（仅检测，不修改系统）==" : "== 开始威胁清理还原（读取最近一次备份）==");
-		}
-		if (1 == 0)
-		{
 		}
 		AppendLog(line);
 		Action<string> onLine = (string s) =>

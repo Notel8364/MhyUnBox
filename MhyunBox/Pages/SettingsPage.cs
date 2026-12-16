@@ -1138,10 +1138,6 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		AppSettings appSettings = instance;
 		AppSettings appSettings2 = appSettings;
 		int selectedIndex = ThemeCombo.SelectedIndex;
-		bool flag = false;
-		if (1 == 0)
-		{
-		}
 		string text2 = selectedIndex switch
 		{
 			1 => "dark", 
@@ -1149,11 +1145,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			3 => "black", 
 			_ => "system", 
 		};
-		if (1 == 0)
-		{
-		}
 		string themeMode = text2;
-		bool flag2 = false;
 		appSettings2.ThemeMode = themeMode;
 		instance.BackgroundOpacity = OpacitySlider.Value / 100.0;
 		instance.FontSize = FontSizeSlider.Value;

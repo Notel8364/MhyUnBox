@@ -4012,10 +4012,6 @@ public sealed partial class GroupsQuickPage : Page
 	private static string AccountUidLabel(AccountStore.LocalAccount acc)
 	{
 		string channel = acc.Channel;
-		bool flag = false;
-		if (1 == 0)
-		{
-		}
 		string text = channel switch
 		{
 			"netease" => "网易:", 
@@ -4024,11 +4020,7 @@ public sealed partial class GroupsQuickPage : Page
 			"4399-mobile" => "4399手机:", 
 			_ => "", 
 		};
-		if (1 == 0)
-		{
-		}
 		string text2 = text;
-		bool flag2 = false;
 		string text3 = text2 + (acc.Account ?? "(空账号)");
 		if (!string.IsNullOrWhiteSpace(acc.Nickname) && !string.Equals(acc.Nickname, acc.Account, StringComparison.Ordinal))
 		{

@@ -561,9 +561,6 @@ public sealed partial class ClientUpdatePage : Page
 		try
 		{
 			string tag = ((_serverCombo.SelectedItem as ComboBoxItem)?.Tag as string) ?? "";
-			if (1 == 0)
-			{
-			}
 			string text;
 			if (tag == "ys")
 			{
@@ -572,9 +569,6 @@ public sealed partial class ClientUpdatePage : Page
 			else
 			{
 				text = ((!(tag == "sl")) ? null : ClientUpdater.ResolvePclClientRoot());
-			}
-			if (1 == 0)
-			{
 			}
 			string path = text;
 			_pclPathBox.Text = path ?? "";

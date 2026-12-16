@@ -945,9 +945,6 @@ public sealed class NeteaseLogin : IDisposable
 					foreach (JsonProperty prop in reply.EnumerateObject())
 					{
 						JsonValueKind valueKind = prop.Value.ValueKind;
-						if (1 == 0)
-						{
-						}
 						string text = valueKind switch
 						{
 							JsonValueKind.String => prop.Value.GetString() ?? "", 
@@ -956,9 +953,6 @@ public sealed class NeteaseLogin : IDisposable
 							JsonValueKind.False => "false", 
 							_ => "", 
 						};
-						if (1 == 0)
-						{
-						}
 						string val = text;
 						if (!string.IsNullOrWhiteSpace(val))
 						{
