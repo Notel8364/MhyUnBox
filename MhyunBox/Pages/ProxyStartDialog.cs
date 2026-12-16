@@ -341,27 +341,31 @@ public sealed partial class ProxyStartDialog : ContentDialog
 
 	private async void OnPrimaryClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
 	{
-		if (!_started)
+		// 2026-12-16：必须在 await 之前立即取消默认关闭。ContentDialog 在 async 事件处理器
+		// 遇到第一个 await 时就认为处理完毕，若此刻 args.Cancel 仍为 false，对话框会按
+		// Primary 按钮默认行为关闭——表现为「点了启动没反应」。
+		args.Cancel = true;
+		if (_started)
 		{
-			// 2026-12-13：启动代理的 StopTarget + StartBatch 在 UI 线程同步执行会卡顿，
-			// 移到线程池执行，UI 保持响应。
-			bool ok = false;
-			try
-			{
-				ok = await Task.Run(() => TryStartProxy());
-			}
-			catch (Exception ex)
-			{
-				SetStatus("启动代理异常：" + ex.Message, ok: false);
-			}
-			if (!ok)
-			{
-				args.Cancel = true;
-				return;
-			}
-			SwitchToRunPhase();
-			args.Cancel = true;
+			return;
 		}
+		SetStatus("正在启动代理…", ok: false);
+		// StopTarget + StartBatch 移到线程池，UI 保持响应。
+		bool ok = false;
+		try
+		{
+			ok = await Task.Run(() => TryStartProxy());
+		}
+		catch (Exception ex)
+		{
+			SetStatus("启动代理异常：" + ex.Message, ok: false);
+			return;
+		}
+		if (!ok)
+		{
+			return;
+		}
+		SwitchToRunPhase();
 	}
 
 	private bool TryStartProxy()
@@ -770,7 +774,32 @@ public sealed partial class ProxyStartDialog : ContentDialog
 
 	private void AddPickRow(StackPanel panel, ref int cursor, AccountStore.LocalAccount acc, string label, string? roleName, string? targetHost, int targetPort, IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> activeSnapshot)
 	{
-		int accountIndex = Math.Max(0, _accounts.IndexOf(acc));
+		// 2026-12-16：用实时 AccountStore.All 的引用索引，不用弹窗快照 _accounts 的下标——
+		// 快照在弹窗打开期间可能因角色刷新/自动登录重排而与实时顺序不一致，导致账号索引漂移。
+		IReadOnlyList<AccountStore.LocalAccount> liveAll = AccountStore.All;
+		int liveIdx = -1;
+		for (int ai = 0; ai < liveAll.Count; ai++)
+		{
+			if (ReferenceEquals(liveAll[ai], acc))
+			{
+				liveIdx = ai;
+				break;
+			}
+		}
+		if (liveIdx < 0)
+		{
+			// 引用不同实例时按账号键定位（Channel|Account 是稳定键）
+			for (int ai = 0; ai < liveAll.Count; ai++)
+			{
+				if (string.Equals(liveAll[ai].Channel, acc.Channel, StringComparison.Ordinal)
+					&& string.Equals(liveAll[ai].Account, acc.Account, StringComparison.OrdinalIgnoreCase))
+				{
+					liveIdx = ai;
+					break;
+				}
+			}
+		}
+		int accountIndex = Math.Max(0, liveIdx);
 		string effHost = (string.IsNullOrWhiteSpace(targetHost) ? _targetHost : targetHost);
 		int effPort = ((targetPort > 0) ? targetPort : _targetPort);
 		bool flag = activeSnapshot.Any((ProxyCaptureService.ActiveBindingInfo b) => b.AuthAccountIndex == accountIndex && string.Equals(b.LoginName, roleName, StringComparison.Ordinal) && string.Equals(b.TargetHost ?? "", effHost ?? "", StringComparison.OrdinalIgnoreCase) && b.TargetPort == effPort);
