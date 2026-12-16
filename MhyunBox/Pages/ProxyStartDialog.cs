@@ -350,11 +350,10 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			return;
 		}
 		SetStatus("正在启动代理…", ok: false);
-		// StopTarget + StartBatch 移到线程池，UI 保持响应。
 		bool ok = false;
 		try
 		{
-			ok = await Task.Run(() => TryStartProxy());
+			ok = await TryStartProxy();
 		}
 		catch (Exception ex)
 		{
@@ -368,7 +367,7 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		SwitchToRunPhase();
 	}
 
-	private bool TryStartProxy()
+	private async Task<bool> TryStartProxy()
 	{
 		string text = _targetBox?.Text?.Trim() ?? "";
 		bool flag = text.Length > 0;
@@ -426,12 +425,17 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			SettingsManager.Instance.ProxyTargetOverride = text;
 			SettingsManager.Save(SettingsManager.Instance);
 		}
-		if (_stopOnStart && !string.IsNullOrWhiteSpace(host))
+		// 2026-12-16：只有阻塞的服务调用放线程池；UI 控件读取(_targetBox/_picks)留在 UI 线程，
+		// 避免跨线程访问 UI 抛 RPC_E_WRONG_THREAD 被吞导致「点了没反应」。
+		await Task.Run(() =>
 		{
-			ProxyCaptureService.StopTarget(host);
-		}
-		ProxyCaptureService.TargetFromHandshake = true;
-		ProxyCaptureService.StartBatch(list, host, port);
+			if (_stopOnStart && !string.IsNullOrWhiteSpace(host))
+			{
+				ProxyCaptureService.StopTarget(host);
+			}
+			ProxyCaptureService.TargetFromHandshake = true;
+			ProxyCaptureService.StartBatch(list, host, port);
+		});
 		if (!ProxyCaptureService.IsRunning)
 		{
 			SetStatus("代理启动失败：没有可用的监听绑定（端口可能被占用）", ok: false);
@@ -982,8 +986,13 @@ public sealed partial class ProxyStartDialog : ContentDialog
 
 	private void SetStatus(string message, bool ok)
 	{
-		_statusText.Text = message;
-		_statusText.Foreground = new SolidColorBrush(ok ? Colors.Green : Colors.OrangeRed);
+		// 2026-12-16：TryStartProxy 在 Task.Run 后台线程调用本方法，UI 元素必须在 UI 线程访问，
+		// 否则抛 RPC_E_WRONG_THREAD，被外层 catch 吞掉后表现为「点了启动没反应」。
+		DispatcherQueue.TryEnqueue(() =>
+		{
+			_statusText.Text = message;
+			_statusText.Foreground = new SolidColorBrush(ok ? Colors.Green : Colors.OrangeRed);
+		});
 	}
 
 	private static void CopyToClipboard(string text)
