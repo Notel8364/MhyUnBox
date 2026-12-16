@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -117,18 +117,12 @@ internal static class ReflectivePeLoader
 
 	private static string ArchName(int arch)
 	{
-		if (1 == 0)
-		{
-		}
 		string result = arch switch
 		{
 			2 => "x64", 
 			1 => "x86", 
 			_ => "未知", 
 		};
-		if (1 == 0)
-		{
-		}
 		return result;
 	}
 }

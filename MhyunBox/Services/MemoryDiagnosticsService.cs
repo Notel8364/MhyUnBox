@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -16,6 +16,8 @@ public static class MemoryDiagnosticsService
 
 	public static void Start()
 	{
+		// 注意：不在此处按调试模式跳过启动——用户在设置页中途打开调试时无二次 Start 调用，
+		// 跳过会导致内存诊断永久不启动。门控放在 Run 与 Write 内（见下）。
 		if (_thread == null)
 		{
 			_thread = new Thread(Run)
@@ -81,6 +83,11 @@ public static class MemoryDiagnosticsService
 
 	private static void Write(string line)
 	{
+		// 2026-12-16：恒写日志接入调试模式（防御性双保险，Run 内已有同样门控）。
+		if (!LogHelper.DebugEnabled)
+		{
+			return;
+		}
 		try
 		{
 			lock (Lock)

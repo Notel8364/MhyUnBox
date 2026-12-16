@@ -653,18 +653,12 @@ public sealed partial class SpeedTestPage : Page
 			_verdictText.FontWeight = FontWeights.SemiBold;
 			TextBlock verdictText = _verdictText;
 			char c = text[0];
-			if (1 == 0)
-			{
-			}
 			Color color = c switch
 			{
 				'✅' => Colors.SeaGreen, 
 				'⚠' => Colors.DarkGoldenrod, 
 				_ => Colors.IndianRed, 
 			};
-			if (1 == 0)
-			{
-			}
 			verdictText.Foreground = new SolidColorBrush(color);
 		});
 	}

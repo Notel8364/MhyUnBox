@@ -428,7 +428,7 @@ public partial class App : Application, IXamlMetadataProvider
 		{
 			try
 			{
-				LogHelper.LogError((args.ExceptionObject as Exception) ?? new Exception("非托管异常"), "未处理异常(进程级)");
+				LogHelper.CriticalError((args.ExceptionObject as Exception) ?? new Exception("非托管异常"), "未处理异常(进程级)");
 			}
 			catch
 			{
@@ -439,7 +439,7 @@ public partial class App : Application, IXamlMetadataProvider
 			args.SetObserved();
 			try
 			{
-				LogHelper.LogError(args.Exception, "未处理异常(后台任务)");
+				LogHelper.CriticalError(args.Exception, "未处理异常(后台任务)");
 			}
 			catch
 			{
@@ -976,7 +976,7 @@ public partial class App : Application, IXamlMetadataProvider
 
 	private void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
 	{
-		LogHelper.LogError(e.Exception, "未处理异常(UI线程)");
+		LogHelper.CriticalError(e.Exception, "未处理异常(UI线程)");
 		e.Handled = true;
 		try
 		{

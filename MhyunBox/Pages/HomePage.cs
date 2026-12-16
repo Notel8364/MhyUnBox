@@ -386,9 +386,6 @@ public sealed partial class HomePage : Page, IComponentConnector
 				statusBlock.Text = info.StatusText;
 				TextBlock textBlock = statusBlock;
 				BuildStampStatus status = info.Status;
-				if (1 == 0)
-				{
-				}
 				Brush foreground = status switch
 				{
 					BuildStampStatus.Mixed => new SolidColorBrush(Color.FromArgb(byte.MaxValue, 235, 80, 80)), 
@@ -396,9 +393,6 @@ public sealed partial class HomePage : Page, IComponentConnector
 					BuildStampStatus.Ahead => ThemeHelper.Resolve("TextFillColorSecondaryBrush") ?? new SolidColorBrush(Color.FromArgb(200, 128, 128, 128)), 
 					_ => ThemeHelper.Resolve("TextFillColorSecondaryBrush") ?? new SolidColorBrush(Color.FromArgb(200, 128, 128, 128)), 
 				};
-				if (1 == 0)
-				{
-				}
 				textBlock.Foreground = foreground;
 			}
 		}

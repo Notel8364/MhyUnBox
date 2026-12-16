@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -109,18 +109,12 @@ internal static class BjdInjector
 		{
 			return InjectionResult.Fail(strategy, $"位宽不匹配：目标 pid {processId} 是 {((targetArch == 2) ? "x64" : "x86")}，payload 是 {((payloadArch == 2) ? "x64" : "x86")}（请使用对应位宽的 payload）", clock.Elapsed, 0uL);
 		}
-		if (1 == 0)
-		{
-		}
 		InjectionResult injectionResult = strategy switch
 		{
 			InjectionStrategy.Reflective => ReflectivePeLoader.Inject(process, pe, options, clock), 
 			InjectionStrategy.ManualMap => ManualMapper.Inject(process, pe, options, clock), 
 			_ => LoadFromDisk(process, payloadPath, options, clock), 
 		};
-		if (1 == 0)
-		{
-		}
 		InjectionResult result = injectionResult;
 		if (!result.Success && options.FallbackToLoadLibrary && strategy != InjectionStrategy.LoadLibrary)
 		{

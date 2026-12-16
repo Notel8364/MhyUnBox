@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
@@ -56,9 +56,6 @@ internal sealed class PeImage
 		get
 		{
 			ushort machine = Machine;
-			if (1 == 0)
-			{
-			}
 			string result = machine switch
 			{
 				34404 => "x64 (64-bit)", 
@@ -67,9 +64,6 @@ internal sealed class PeImage
 				452 => "arm", 
 				_ => $"unknown(0x{Machine:x4})", 
 			};
-			if (1 == 0)
-			{
-			}
 			return result;
 		}
 	}

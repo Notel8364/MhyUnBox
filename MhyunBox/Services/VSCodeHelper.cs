@@ -1,12 +1,10 @@
-using System;
+﻿using System;
 using System.IO;
 
 namespace MhyunBox.Services;
 
 public static class VSCodeHelper
 {
-	private static string? _cached;
-
 	private static string? ResolveCodeLauncher(string found)
 	{
 		if (found.EndsWith("Code.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(found))

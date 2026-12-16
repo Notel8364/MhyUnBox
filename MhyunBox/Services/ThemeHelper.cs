@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using MhyunBox.Settings;
 using Microsoft.UI.Xaml;
@@ -325,9 +325,6 @@ internal static class ThemeHelper
 
 	private static Color BlackModeColor(string key, Color dark)
 	{
-		if (1 == 0)
-		{
-		}
 		Color result;
 		switch (key)
 		{
@@ -347,9 +344,6 @@ internal static class ThemeHelper
 		default:
 			result = dark;
 			break;
-		}
-		if (1 == 0)
-		{
 		}
 		return result;
 	}

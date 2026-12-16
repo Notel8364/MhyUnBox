@@ -79,6 +79,8 @@ public sealed partial class ProxyStartDialog : ContentDialog
 	private bool _enableAutoPcl;
 
 	private bool _started;
+	private bool _starting;
+	private Button? _fixedCloseBtn;
 
 	private bool _syncing;
 
@@ -165,6 +167,17 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		};
 		stackPanel2.Children.Add(_scroll);
 		stackPanel2.Children.Add(_statusText);
+		// 2026-12-16：关闭按钮固定在弹窗底部（滚动区外），全宽居中，不随角色列表滚动。
+		_fixedCloseBtn = new Button
+		{
+			Content = "关闭",
+			MinHeight = 40.0,
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			HorizontalContentAlignment = HorizontalAlignment.Center,
+			Visibility = Visibility.Collapsed
+		};
+		_fixedCloseBtn.Click += delegate { Hide(); };
+		stackPanel2.Children.Add(_fixedCloseBtn);
 		RequestedTheme = MainWindow.Instance?.AppElementTheme ?? ElementTheme.Default;
 		Content = stackPanel2;
 		AccountStore.Changed += OnAccountsChanged;
@@ -341,30 +354,38 @@ public sealed partial class ProxyStartDialog : ContentDialog
 
 	private async void OnPrimaryClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
 	{
-		if (!_started)
+		// 2026-12-16：必须在 await 之前立即取消默认关闭。ContentDialog 在 async 事件处理器
+		// 遇到第一个 await 时就认为处理完毕，若此刻 args.Cancel 仍为 false，对话框会按
+		// Primary 按钮默认行为关闭——表现为「点了启动没反应」。
+		args.Cancel = true;
+		// 防重入：必须在 await 之前置位。之前只在 SwitchToRunPhase（await 之后）设 _started，
+		// async 期间连点会放行多次 TryStartProxy，多次 StopTarget+StartBatch 串行叠加导致
+		// 整个程序未响应。
+		if (_started || _starting)
 		{
-			// 2026-12-13：启动代理的 StopTarget + StartBatch 在 UI 线程同步执行会卡顿，
-			// 移到线程池执行，UI 保持响应。
-			bool ok = false;
-			try
-			{
-				ok = await Task.Run(() => TryStartProxy());
-			}
-			catch (Exception ex)
-			{
-				SetStatus("启动代理异常：" + ex.Message, ok: false);
-			}
-			if (!ok)
-			{
-				args.Cancel = true;
-				return;
-			}
-			SwitchToRunPhase();
-			args.Cancel = true;
+			return;
 		}
+		_starting = true;
+		bool ok = false;
+		try
+		{
+			ok = await TryStartProxy();
+		}
+		catch (Exception ex)
+		{
+			SetStatus("启动代理异常：" + ex.Message, ok: false);
+			_starting = false;
+			return;
+		}
+		if (!ok)
+		{
+			_starting = false;
+			return;
+		}
+		SwitchToRunPhase();
 	}
 
-	private bool TryStartProxy()
+	private async Task<bool> TryStartProxy()
 	{
 		string text = _targetBox?.Text?.Trim() ?? "";
 		bool flag = text.Length > 0;
@@ -422,12 +443,17 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			SettingsManager.Instance.ProxyTargetOverride = text;
 			SettingsManager.Save(SettingsManager.Instance);
 		}
-		if (_stopOnStart && !string.IsNullOrWhiteSpace(host))
+		// 2026-12-16：只有阻塞的服务调用放线程池；UI 控件读取(_targetBox/_picks)留在 UI 线程，
+		// 避免跨线程访问 UI 抛 RPC_E_WRONG_THREAD 被吞导致「点了没反应」。
+		await Task.Run(() =>
 		{
-			ProxyCaptureService.StopTarget(host);
-		}
-		ProxyCaptureService.TargetFromHandshake = true;
-		ProxyCaptureService.StartBatch(list, host, port);
+			if (_stopOnStart && !string.IsNullOrWhiteSpace(host))
+			{
+				ProxyCaptureService.StopTarget(host);
+			}
+			ProxyCaptureService.TargetFromHandshake = true;
+			ProxyCaptureService.StartBatch(list, host, port);
+		});
 		if (!ProxyCaptureService.IsRunning)
 		{
 			SetStatus("代理启动失败：没有可用的监听绑定（端口可能被占用）", ok: false);
@@ -445,13 +471,21 @@ public sealed partial class ProxyStartDialog : ContentDialog
 	private void SwitchToRunPhase()
 	{
 		_started = true;
+		_starting = false;
 		_configRoot.Visibility = Visibility.Collapsed;
 		_runRoot.Visibility = Visibility.Visible;
 		BuildRunPanel();
 		PrimaryButtonText = "";
 		CloseButtonText = "";
 		DefaultButton = ContentDialogButton.None;
-		SetStatus("代理已启动。", ok: true);
+		// 2026-12-16：显示固定在弹窗底部的全宽关闭按钮（滚动区外，无需滚动即可见）。
+		if (_fixedCloseBtn != null)
+		{
+			_fixedCloseBtn.Visibility = Visibility.Visible;
+		}
+		// 祝福提示 + 淡入放大动画效果。
+		SetStatus("祝玩的开心~", ok: true);
+		PlayCheerAnimation();
 		ProxyStarted?.Invoke();
 		AutoCloseAsync();
 	}
@@ -527,13 +561,6 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		_configRoot.Children.Clear();
 		_configRoot.Spacing = 10.0;
 		_configRoot.MinWidth = 480.0;
-		_configRoot.Children.Add(new TextBlock
-		{
-			Text = "◆ 游戏内添加服务器：127.0.0.1:对应端口（每个账号 / 角色对应一行一个端口）",
-			FontWeight = FontWeights.SemiBold,
-			FontSize = 13.0,
-			TextWrapping = TextWrapping.Wrap
-		});
 		if (_enableAutoPcl)
 		{
 			_autoPclCheck = new CheckBox
@@ -770,7 +797,32 @@ public sealed partial class ProxyStartDialog : ContentDialog
 
 	private void AddPickRow(StackPanel panel, ref int cursor, AccountStore.LocalAccount acc, string label, string? roleName, string? targetHost, int targetPort, IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> activeSnapshot)
 	{
-		int accountIndex = Math.Max(0, _accounts.IndexOf(acc));
+		// 2026-12-16：用实时 AccountStore.All 的引用索引，不用弹窗快照 _accounts 的下标——
+		// 快照在弹窗打开期间可能因角色刷新/自动登录重排而与实时顺序不一致，导致账号索引漂移。
+		IReadOnlyList<AccountStore.LocalAccount> liveAll = AccountStore.All;
+		int liveIdx = -1;
+		for (int ai = 0; ai < liveAll.Count; ai++)
+		{
+			if (ReferenceEquals(liveAll[ai], acc))
+			{
+				liveIdx = ai;
+				break;
+			}
+		}
+		if (liveIdx < 0)
+		{
+			// 引用不同实例时按账号键定位（Channel|Account 是稳定键）
+			for (int ai = 0; ai < liveAll.Count; ai++)
+			{
+				if (string.Equals(liveAll[ai].Channel, acc.Channel, StringComparison.Ordinal)
+					&& string.Equals(liveAll[ai].Account, acc.Account, StringComparison.OrdinalIgnoreCase))
+				{
+					liveIdx = ai;
+					break;
+				}
+			}
+		}
+		int accountIndex = Math.Max(0, liveIdx);
 		string effHost = (string.IsNullOrWhiteSpace(targetHost) ? _targetHost : targetHost);
 		int effPort = ((targetPort > 0) ? targetPort : _targetPort);
 		bool flag = activeSnapshot.Any((ProxyCaptureService.ActiveBindingInfo b) => b.AuthAccountIndex == accountIndex && string.Equals(b.LoginName, roleName, StringComparison.Ordinal) && string.Equals(b.TargetHost ?? "", effHost ?? "", StringComparison.OrdinalIgnoreCase) && b.TargetPort == effPort);
@@ -838,13 +890,6 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		_runRoot.Children.Clear();
 		_runRoot.Spacing = 10.0;
 		_runRoot.MinWidth = 480.0;
-		_runRoot.Children.Add(new TextBlock
-		{
-			Text = "代理已启动，以下为各入口的端口信息（只读）：\n在游戏内添加服务器，地址填 127.0.0.1，端口对应下方每一行。",
-			FontWeight = FontWeights.SemiBold,
-			FontSize = 13.0,
-			TextWrapping = TextWrapping.Wrap
-		});
 		IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> source = ProxyCaptureService.ActiveBindingsSnapshot();
 		List<(string, string)> rows = new List<(string, string)>();
 		foreach (AccountPickItem pick in _picks)
@@ -872,18 +917,6 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		{
 			stackPanel.Children.Add(BuildRunRow(item.Item1, item.Item2));
 		}
-		Button closeBtn = new Button
-		{
-			Content = "关闭",
-			MinHeight = 36.0,
-			HorizontalAlignment = HorizontalAlignment.Stretch,
-			Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
-		};
-		closeBtn.Click += delegate
-		{
-			Hide();
-		};
-		stackPanel.Children.Add(closeBtn);
 		_runRoot.Children.Add(stackPanel);
 		return _runRoot;
 	}
@@ -953,8 +986,13 @@ public sealed partial class ProxyStartDialog : ContentDialog
 
 	private void SetStatus(string message, bool ok)
 	{
-		_statusText.Text = message;
-		_statusText.Foreground = new SolidColorBrush(ok ? Colors.Green : Colors.OrangeRed);
+		// 2026-12-16：TryStartProxy 在 Task.Run 后台线程调用本方法，UI 元素必须在 UI 线程访问，
+		// 否则抛 RPC_E_WRONG_THREAD，被外层 catch 吞掉后表现为「点了启动没反应」。
+		DispatcherQueue.TryEnqueue(() =>
+		{
+			_statusText.Text = message;
+			_statusText.Foreground = new SolidColorBrush(ok ? Colors.Green : Colors.OrangeRed);
+		});
 	}
 
 	private static void CopyToClipboard(string text)
@@ -1017,4 +1055,33 @@ public sealed partial class ProxyStartDialog : ContentDialog
 			_syncing = false;
 		}
 	}
+	// ===== 2026-12-16：启动成功祝福提示的淡入放大动画 =====
+	private void PlayCheerAnimation()
+	{
+		try
+		{
+			_statusText.Opacity = 0.0;
+			var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+			{
+				From = 0.0,
+				To = 1.0,
+				Duration = new Duration(TimeSpan.FromMilliseconds(600)),
+				EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase
+				{
+					EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut
+				}
+			};
+			var storyboard = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, _statusText);
+			Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
+			storyboard.Children.Add(fade);
+			storyboard.Begin();
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[代理启动] 祝福动画播放失败");
+			_statusText.Opacity = 1.0;
+		}
+	}
+
 }

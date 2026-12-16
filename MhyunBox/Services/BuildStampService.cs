@@ -206,9 +206,6 @@ public static class BuildStampService
 		string local = (info.HasLocal ? (FormatSize(info.LocalSize) + " / " + ShortHash(info.LocalSha256)) : "读取失败");
 		string remote = (info.RemoteSize.HasValue ? (FormatSize(info.RemoteSize.Value) + " / " + ShortHash(info.RemoteSha256 ?? "")) : (info.RemoteError ?? "获取失败"));
 		BuildStampStatus status = info.Status;
-		if (1 == 0)
-		{
-		}
 		string text = status switch
 		{
 			BuildStampStatus.Mixed => "本地 MhyunBox.dll 读不到（文件缺失、被占用或损坏），请加群下载完整包后整体替换。", 
@@ -217,9 +214,6 @@ public static class BuildStampService
 			BuildStampStatus.Unknown => "暂时拿不到仓库的 DLL 校验清单，无法判断一致性；可稍后点「重新检测」。", 
 			_ => "当前本地 DLL 与仓库清单完全一致；这条提示用于预览提醒样式。", 
 		};
-		if (1 == 0)
-		{
-		}
 		string advice = text;
 		string head = (preview ? "（预览）真实使用时只会在 DLL 与仓库不一致或读取失败时弹出。\n\n" : "");
 		return head + "本地 DLL：" + local + "\n仓库 DLL：" + remote + "\n\n" + advice + "\n\nQQ 群：1124833900（更新 DLL / 反馈问题 / 崩溃日志）";

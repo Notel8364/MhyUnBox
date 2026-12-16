@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -294,9 +294,6 @@ public static class SilverFoxTool
 		{
 			throw new FileNotFoundException("未找到应急响应脚本: " + EmergencyScriptPath);
 		}
-		if (1 == 0)
-		{
-		}
 		string text = mode switch
 		{
 			"stop" => "应急止血", 
@@ -305,9 +302,6 @@ public static class SilverFoxTool
 			"restore" => "应急恢复", 
 			_ => "应急响应", 
 		};
-		if (1 == 0)
-		{
-		}
 		string tag = text;
 		string text2 = Path.Combine(Path.GetTempPath(), "MhyunBox_" + tag + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
 		if (IsAdministrator())
