@@ -79,6 +79,7 @@ public sealed partial class ProxyStartDialog : ContentDialog
 	private bool _enableAutoPcl;
 
 	private bool _started;
+	private bool _starting;
 
 	private bool _syncing;
 
@@ -345,11 +346,14 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		// 遇到第一个 await 时就认为处理完毕，若此刻 args.Cancel 仍为 false，对话框会按
 		// Primary 按钮默认行为关闭——表现为「点了启动没反应」。
 		args.Cancel = true;
-		if (_started)
+		// 防重入：必须在 await 之前置位。之前只在 SwitchToRunPhase（await 之后）设 _started，
+		// async 期间连点会放行多次 TryStartProxy，多次 StopTarget+StartBatch 串行叠加导致
+		// 整个程序未响应。
+		if (_started || _starting)
 		{
 			return;
 		}
-		SetStatus("正在启动代理…", ok: false);
+		_starting = true;
 		bool ok = false;
 		try
 		{
@@ -358,10 +362,12 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		catch (Exception ex)
 		{
 			SetStatus("启动代理异常：" + ex.Message, ok: false);
+			_starting = false;
 			return;
 		}
 		if (!ok)
 		{
+			_starting = false;
 			return;
 		}
 		SwitchToRunPhase();
@@ -453,13 +459,15 @@ public sealed partial class ProxyStartDialog : ContentDialog
 	private void SwitchToRunPhase()
 	{
 		_started = true;
+		_starting = false;
 		_configRoot.Visibility = Visibility.Collapsed;
 		_runRoot.Visibility = Visibility.Visible;
 		BuildRunPanel();
 		PrimaryButtonText = "";
+		// 2026-12-16：原生关闭按钮宽度受 ContentDialog 模板限制无法全宽，
+		// 隐藏它，改用 BuildRunPanel 里 _runRoot 底部的全宽居中按钮。
 		CloseButtonText = "";
 		DefaultButton = ContentDialogButton.None;
-		SetStatus("代理已启动。", ok: true);
 		ProxyStarted?.Invoke();
 		AutoCloseAsync();
 	}
@@ -891,19 +899,18 @@ public sealed partial class ProxyStartDialog : ContentDialog
 		{
 			stackPanel.Children.Add(BuildRunRow(item.Item1, item.Item2));
 		}
-		Button closeBtn = new Button
+		_runRoot.Children.Add(stackPanel);
+		// 2026-12-16：全宽居中关闭按钮，独立于角色列表，占满弹窗内容宽度。
+		Button fullClose = new Button
 		{
 			Content = "关闭",
-			MinHeight = 36.0,
+			MinHeight = 40.0,
 			HorizontalAlignment = HorizontalAlignment.Stretch,
-			Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
+			HorizontalContentAlignment = HorizontalAlignment.Center,
+			Margin = new Thickness(0.0, 10.0, 0.0, 0.0)
 		};
-		closeBtn.Click += delegate
-		{
-			Hide();
-		};
-		stackPanel.Children.Add(closeBtn);
-		_runRoot.Children.Add(stackPanel);
+		fullClose.Click += delegate { Hide(); };
+		_runRoot.Children.Add(fullClose);
 		return _runRoot;
 	}
 
