@@ -30,6 +30,13 @@ public static class ServerPresets
 				Port = 25565,
 				GameId = 4624172676215685077L,
 				IpPool = new string[3] { "1.95.232.232", "1.95.232.233", "1.95.232.231" }
+			},
+			new ServerPreset
+			{
+				Name = BjdProxy.BjdGate.PresetName,
+				Host = BjdProxy.BjdGate.Host,
+				Port = BjdProxy.BjdGate.Port,
+				GameId = BjdProxy.BjdGate.GameId
 			}
 		};
 		LoadDiscovered();
@@ -102,7 +109,7 @@ public static class ServerPresets
 
 	public static bool IsBuiltin(ServerPreset preset)
 	{
-		return preset != null && (preset.GameId == 4658261307332877912L || preset.GameId == 4624172676215685077L);
+		return preset != null && (preset.GameId == 4658261307332877912L || preset.GameId == 4624172676215685077L || BjdProxy.BjdGate.IsBjd(preset));
 	}
 
 	public static bool Remove(ServerPreset preset)

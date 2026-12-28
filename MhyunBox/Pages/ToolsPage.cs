@@ -137,9 +137,12 @@ public sealed partial class ToolsPage : Page, IComponentConnector
 
 	private bool _scanSectionExpanded;
 
+	private bool _toolLabelsHintApplied;
+
 	public ToolsPage()
 	{
 		InitializeComponent();
+		ApplyToolLabelsAndHint();
 		AddOnlineScannerCard();
 		AddOnlineSandboxCard();
 		AddOpenSourceToolCard();
@@ -167,6 +170,57 @@ public sealed partial class ToolsPage : Page, IComponentConnector
 	private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
 	{
 		RelayoutTools(e.NewSize.Width);
+	}
+
+	private void ApplyToolLabelsAndHint()
+	{
+		if (_toolLabelsHintApplied)
+		{
+			return;
+		}
+		_toolLabelsHintApplied = true;
+		try
+		{
+			if (SilverFoxKillButton != null)
+			{
+				SilverFoxKillButton.Content = "威胁清理（扫描+清理）—— 确认中毒后推荐";
+			}
+			if (SilverFoxScanButton != null)
+			{
+				SilverFoxScanButton.Content = "仅扫描检测 —— 不确定情况 / 刚发现可疑情况时推荐";
+			}
+			if (!(SilverFoxScanButton?.Parent is StackPanel panel))
+			{
+				return;
+			}
+			TextBlock hint = new TextBlock
+			{
+				Text = "提示：如果上方相关工具选项点击后没有反应（不弹出授权框、不出日志、也不开始扫描），说明对应的内置工具/脚本已被木马或杀毒软件拦截、删除，请先用主流杀毒软件全盘查杀，或重新安装本程序后再试。",
+				FontSize = 12.0,
+				Opacity = 0.9,
+				TextWrapping = TextWrapping.Wrap,
+				Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(byte.MaxValue, byte.MaxValue, 183, 77))
+			};
+			int insertAt = -1;
+			for (int i = 0; i < panel.Children.Count; i++)
+			{
+				if (panel.Children[i] is TextBlock tb && (tb.Text ?? "").StartsWith("静默运行说明", StringComparison.Ordinal))
+				{
+					insertAt = i + 1;
+					break;
+				}
+			}
+			if (insertAt < 0)
+			{
+				int scanIndex = panel.Children.IndexOf(SilverFoxScanButton);
+				insertAt = ((scanIndex >= 0) ? (scanIndex + 1) : panel.Children.Count);
+			}
+			panel.Children.Insert(insertAt, hint);
+		}
+		catch (Exception ex)
+		{
+			LogHelper.LogError(ex, "初始化工具页推荐标注与提示失败");
+		}
 	}
 
 	private void AddAntivirusButtons()

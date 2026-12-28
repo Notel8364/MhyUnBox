@@ -142,7 +142,7 @@ public static class LogExporter
 	private static string BuildSummary()
 	{
 		StringBuilder sb = new StringBuilder();
-		sb.AppendLine("程序版本: v11.0.7");
+		sb.AppendLine("程序版本: v11.1.3");
 		sb.AppendLine("导出时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
 		sb.AppendLine("系统: " + Environment.OSVersion.VersionString + " (" + (Environment.Is64BitProcess ? "x64" : "x86") + ")");
 		sb.AppendLine("进程: pid " + Environment.ProcessId + "，程序目录 " + AppContext.BaseDirectory);

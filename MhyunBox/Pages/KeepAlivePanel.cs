@@ -153,10 +153,6 @@ public sealed partial class KeepAlivePanel : StackPanel
 			AppSettings settings = SettingsManager.Instance;
 			settings.CompatNeteaseLauncher = _compatSwitch.IsOn;
 			SettingsManager.Save(settings);
-			if (_compatSwitch.IsOn)
-			{
-				NeteaseAuthBridge.ResetCompatCode10Relog();
-			}
 			LogHelper.Log("[登录环境] 兼容网易启动器 => " + (_compatSwitch.IsOn ? "开（让出会话优先级）" : "关（脱盒自主模式）"));
 			Toast(_compatSwitch.IsOn ? "已开启兼容模式：不再自动重建会话，官方启动器不会被顶" : "已关闭兼容模式：脱盒自主模式，会话被顶时自动重登抢回", true, "兼容网易");
 		}

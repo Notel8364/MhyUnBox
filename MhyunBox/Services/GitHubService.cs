@@ -74,7 +74,7 @@ public static class GitHubService
 		{
 			Timeout = TimeSpan.FromSeconds(20.0)
 		};
-		client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("MhyUnBox", TrimVersion("v11.0.7")));
+		client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("MhyUnBox", TrimVersion("v11.1.3")));
 		client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 		client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
 		return client;
@@ -113,7 +113,7 @@ public static class GitHubService
 	{
 		UpdateInfo info = new UpdateInfo
 		{
-			CurrentVersion = "v11.0.7"
+			CurrentVersion = "v11.1.3"
 		};
 		try
 		{
@@ -401,7 +401,7 @@ public static class GitHubService
 		sb.AppendLine();
 		sb.AppendLine("---");
 		sb.AppendLine();
-		sb.AppendLine("> 本请求由 MhyUnBox v11.0.7 提交");
+		sb.AppendLine("> 本请求由 MhyUnBox v11.1.3 提交");
 		sb.AppendLine("> ");
 		sb.AppendLine("> - 系统：" + Environment.OSVersion.VersionString);
 		sb.AppendLine("> - 运行时：.NET " + Environment.Version);

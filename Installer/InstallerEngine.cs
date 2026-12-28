@@ -39,7 +39,7 @@ internal static class SetupInfo
 
 	public const string AppExe = "MhyunBox.exe";
 
-	public const string Version = "11.0.5";
+	public const string Version = "11.1.3";
 
 	public const string Publisher = "Notel";
 

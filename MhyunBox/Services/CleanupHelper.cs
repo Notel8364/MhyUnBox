@@ -74,6 +74,21 @@ public static class CleanupHelper
 			log?.Invoke("[自动清理] 已保留" + what + "（如需自动清理，请在设置里开启「更新后自动清理」）；路径：" + path);
 			return false;
 		}
+		return Recycle(path, log, what);
+	}
+
+	public static bool RecycleAfterInstall(string path, Action<string>? log)
+	{
+		if (!SettingsManager.Instance.AutoDeleteResPkgAfterInstall)
+		{
+			log?.Invoke("[自动清理] 已保留已安装的资源包（未勾选「安装完成后自动删除下载的资源包」）；路径：" + path);
+			return false;
+		}
+		return Recycle(path, log, "已安装的资源包");
+	}
+
+	private static bool Recycle(string path, Action<string>? log, string what)
+	{
 		if (!ToRecycleBin(path))
 		{
 			log?.Invoke("[自动清理] 移入回收站失败，已保留" + what + "：" + path);

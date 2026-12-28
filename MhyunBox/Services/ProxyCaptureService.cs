@@ -356,18 +356,6 @@ public static class ProxyCaptureService
 
 	private static volatile int LastClientProtocol;
 
-	private static readonly ConcurrentDictionary<string, DateTime> TargetAuthFailAt = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-
-	private static readonly ConcurrentDictionary<string, DateTime[]> TargetConnectTimes = new ConcurrentDictionary<string, DateTime[]>(StringComparer.OrdinalIgnoreCase);
-
-	private static readonly object ConnectThrottleSync = new object();
-
-	private const int MaxActivePerTarget = 6;
-
-	private const int ConnectRateWindowSeconds = 8;
-
-	private const int MaxConnectsPerWindow = 8;
-
 	private static int _normalIpPoolCursor;
 
 	private static readonly string[] CredentialKickPhrases = new string[25]
@@ -386,14 +374,6 @@ public static class ProxyCaptureService
 	private static readonly int MaxDumpBytes = Math.Max(4096, ParseEnvInt("MHYUNBOX_CAPTURE_MAX_DUMP", 65536));
 
 	private const int MaxChatLines = 12;
-
-	private const int GlobalConnectionLimit = 256;
-
-	private static readonly SemaphoreSlim GlobalConnections = new SemaphoreSlim(256, 256);
-
-	private const int PerIpConnectionLimit = 32;
-
-	private static readonly ConcurrentDictionary<string, int> PerIpConnections = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
 	private const int MaxDecompressedPacketBytes = 4194304;
 
@@ -465,8 +445,6 @@ public static class ProxyCaptureService
 	public static bool CaptureLogEnabled => LogHelper.DebugEnabled;
 
 	public static int ActiveSessionCount => Active.Count;
-
-	public static int CurrentConnectionCount => 256 - GlobalConnections.CurrentCount;
 
 	public static event Action<SessionInfo>? SessionOpened;
 
@@ -1613,44 +1591,15 @@ public static class ProxyCaptureService
 				{
 					break;
 				}
-				if (!GlobalConnections.Wait(TimeSpan.Zero))
-				{
-					try
-					{
-						string remote = client.Client.RemoteEndPoint?.ToString() ?? "?";
-						LogHelper.Log($"[代理抓取] 拒绝连接：达到全局连接上限 {256}，远端={remote}");
-					}
-					catch
-					{
-					}
-					client.Dispose();
-					continue;
-				}
-				string remoteIp = GetRemoteIp(client);
-				if (!TryAcquirePerIp(remoteIp))
-				{
-					try
-					{
-						string remote2 = client.Client.RemoteEndPoint?.ToString() ?? "?";
-						LogHelper.Log($"[代理抓取] 拒绝连接：单 IP 并发超过 {32}，远端={remote2}");
-					}
-					catch
-					{
-					}
-					client.Dispose();
-					GlobalConnections.Release();
-					continue;
-				}
 				Task.Run(async () =>
 				{
 					try
 					{
 						await HandleClientAsync(client, binding, ct);
 					}
-					finally
+					catch (Exception ex)
 					{
-						GlobalConnections.Release();
-						ReleasePerIp(remoteIp);
+						LogHelper.LogError(ex, "[代理抓取] 连接处理异常");
 					}
 				});
 			}
@@ -1659,65 +1608,6 @@ public static class ProxyCaptureService
 		{
 			Exception ex3 = ex2;
 			LogHelper.LogError(ex3, "[代理抓取] 接受循环退出");
-		}
-	}
-
-	private static string? GetRemoteIp(TcpClient client)
-	{
-		try
-		{
-			IPAddress address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
-			if (address == null)
-			{
-				return null;
-			}
-			if (address.IsIPv4MappedToIPv6)
-			{
-				address = address.MapToIPv4();
-			}
-			return address.ToString();
-		}
-		catch
-		{
-			return null;
-		}
-	}
-
-	private static bool TryAcquirePerIp(string? remoteIp)
-	{
-		if (string.IsNullOrWhiteSpace(remoteIp))
-		{
-			return true;
-		}
-		int count = PerIpConnections.AddOrUpdate(remoteIp, 1, (string _, int current) => current + 1);
-		if (count <= 32)
-		{
-			return true;
-		}
-		ReleasePerIp(remoteIp);
-		return false;
-	}
-
-	private static void ReleasePerIp(string? remoteIp)
-	{
-		if (string.IsNullOrWhiteSpace(remoteIp))
-		{
-			return;
-		}
-		int current;
-		while (PerIpConnections.TryGetValue(remoteIp, out current))
-		{
-			if (current <= 1)
-			{
-				if (PerIpConnections.TryRemove(remoteIp, out var _))
-				{
-					break;
-				}
-			}
-			else if (PerIpConnections.TryUpdate(remoteIp, current - 1, current))
-			{
-				break;
-			}
 		}
 	}
 
@@ -1823,62 +1713,6 @@ public static class ProxyCaptureService
 				return;
 			}
 			string targetKey = targetHost + ":" + targetPort;
-			if (!IsNormalMode)
-			{
-				DateTime nowUtc = DateTime.UtcNow;
-				if (TargetAuthFailAt.TryGetValue(targetKey, out var lastFailAt) && nowUtc - lastFailAt < TimeSpan.FromSeconds(8.0))
-				{
-					LogHelper.Log($"[代理抓取] {sessionLabel} 目标 {targetKey} 认证刚失败（{(int)(nowUtc - lastFailAt).TotalSeconds} 秒前），冷却 8 秒规避风控踢包");
-					try
-					{
-						await Task.Delay(8000, acceptCt).ConfigureAwait(continueOnCapturedContext: false);
-					}
-					catch (OperationCanceledException)
-					{
-						client.Dispose();
-						return;
-					}
-				}
-				for (int w = 0; w < 25; w++)
-				{
-					int activeForTarget = Active.Values.Count((ActiveSession s) => !s.Closed && string.Equals(s.TargetHostUsed, targetHost, StringComparison.OrdinalIgnoreCase) && s.TargetPortUsed == targetPort);
-					if (activeForTarget < 6)
-					{
-						break;
-					}
-					try
-					{
-						await Task.Delay(200, acceptCt).ConfigureAwait(continueOnCapturedContext: false);
-					}
-					catch (OperationCanceledException)
-					{
-						client.Dispose();
-						return;
-					}
-				}
-				bool needSlowDown = false;
-				lock (ConnectThrottleSync)
-				{
-					DateTime[] recent = (from t in TargetConnectTimes.GetOrAdd(targetKey, (string _) => Array.Empty<DateTime>())
-						where DateTime.UtcNow - t < TimeSpan.FromSeconds(8.0)
-						select t).ToArray();
-					needSlowDown = recent.Length >= 8;
-					TargetConnectTimes[targetKey] = recent.Append(DateTime.UtcNow).ToArray();
-				}
-				if (needSlowDown)
-				{
-					LogHelper.Log($"[代理抓取] {sessionLabel} 目标 {targetKey} 8 秒内连接过于频繁，延迟 2.5 秒规避风控踢包");
-					try
-					{
-						await Task.Delay(2500, acceptCt).ConfigureAwait(continueOnCapturedContext: false);
-					}
-					catch (OperationCanceledException)
-					{
-						client.Dispose();
-						return;
-					}
-				}
-			}
 			TcpClient upstream;
 			using (CancellationTokenSource peekCts2 = CancellationTokenSource.CreateLinkedTokenSource(acceptCt))
 			{
@@ -2028,10 +1862,6 @@ public static class ProxyCaptureService
 					var (flag, text2) = await UpgradeEncryptionAuthAsync(session, bridge, binding, peekCts4.Token, authCts.Token);
 					if (!flag)
 					{
-						if (!IsNormalMode)
-						{
-							TargetAuthFailAt[targetKey] = DateTime.UtcNow;
-						}
 						string text3 = (string.IsNullOrWhiteSpace(text2) ? "网易云认证失败" : text2);
 						SetTrafficError(session, "认证未完成: " + text3);
 						LogHelper.Log("[代理抓取] " + sessionLabel + " 网易云认证未完成（" + text3 + "）");
@@ -2203,7 +2033,7 @@ public static class ProxyCaptureService
 			}
 			if (IsLinePenalized(targetHost, targetPort, null))
 			{
-				LogHelper.Log($"[节点轮换] {label} 直连节点 {targetHost}:{targetPort} 处于认证失败冷却期（连接入口已按 8 秒冷却等待），IP 池节点排序中已降权");
+				LogHelper.Log($"[节点轮换] {label} 直连节点 {targetHost}:{targetPort} 处于认证失败降权期（不再等待/跳过，照常直连；仅 IP 池排序后置）");
 			}
 			try
 			{
@@ -2254,7 +2084,7 @@ public static class ProxyCaptureService
 				{
 					session.UpstreamRoute = "预设IP池 " + ip + ":" + targetPort;
 				}
-				LogHelper.Log($"[防DDoS] {label} 改用预设 IP 池直连 {ip}:{targetPort}（主目标不可用）{(IsLinePenalized(targetHost, targetPort, ip) ? "（该节点处于认证失败冷却期，仅作兜底）" : "")}");
+				LogHelper.Log($"[防DDoS] {label} 改用预设 IP 池直连 {ip}:{targetPort}（主目标不可用）{(IsLinePenalized(targetHost, targetPort, ip) ? "（该节点处于认证失败降权期，仅排序后置）" : "")}");
 				return tcpClient2;
 			}
 			catch (Exception ex4)

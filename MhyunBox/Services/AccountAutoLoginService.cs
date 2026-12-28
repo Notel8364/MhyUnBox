@@ -69,6 +69,9 @@ public static class AccountAutoLoginService
 		lock (InFlightSync)
 		{
 			ManualLoginUntil.Remove(key);
+			// 手动登录结束后，刚写入/校验过的 Cookie 不应再被当作“已失效”，
+			// 否则后续自动链路会跳过 Cookie 校验直接走账密重登。
+			CookieExpired.Remove(key);
 		}
 	}
 
@@ -236,6 +239,21 @@ public static class AccountAutoLoginService
 			SetStatus("会话拉取完成：成功 " + ok + " 个" + ((fail > 0) ? ("，失败 " + fail + " 个") : "") + ((skip > 0) ? ("，跳过 " + skip + " 个") : ""));
 			LogHelper.Log("[自动登录] 会话拉取结束：成功 " + ok + "，失败 " + fail + "，跳过 " + skip);
 		}
+	}
+
+	public static async Task<bool> ManualReloginAsync(AccountStore.LocalAccount acc, CancellationToken token = default(CancellationToken))
+	{
+		if (acc == null)
+		{
+			return false;
+		}
+		if (acc.HasCredentials)
+		{
+			return acc.Is4399
+				? await ReloginVia4399Async(acc, token).ConfigureAwait(continueOnCapturedContext: false)
+				: await ReloginViaNeteasePasswordAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false);
+		}
+		return await ReloginViaCookieAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false);
 	}
 
 	public static async Task<bool> ReloginAsync(AccountStore.LocalAccount acc, CancellationToken token = default(CancellationToken))
@@ -519,7 +537,7 @@ public static class AccountAutoLoginService
 		}
 	}
 
-	public static Task<bool> EnsureLoginForAsync(string channel, string account, CancellationToken token = default(CancellationToken))
+	public static Task<bool> EnsureLoginForAsync(string channel, string account, CancellationToken token = default(CancellationToken), bool allowInCompatMode = false)
 	{
 		string key = channel + "|" + (account ?? "").Trim();
 		if (IsManualLoginInProgress(key))
@@ -527,12 +545,12 @@ public static class AccountAutoLoginService
 			LogHelper.Log("[自动登录] " + Mask(account) + " 手动登录进行中，跳过本次自动重登");
 			return Task.FromResult(result: false);
 		}
-		if (SettingsManager.Instance.CompatNeteaseLauncher)
+		if (SettingsManager.Instance.CompatNeteaseLauncher && !allowInCompatMode)
 		{
 			LogHelper.Log("[自动登录] 兼容网易发烧启动器已开启，跳过自动重登：" + Mask(account));
 			return Task.FromResult(result: false);
 		}
-		if (GameProcessDetector.IsOfficialLauncherRunning())
+		if (GameProcessDetector.IsOfficialLauncherRunning() && !allowInCompatMode)
 		{
 			LogHelper.Log("[自动登录] 检测到官方启动器正在运行，跳过自动重登以避免顶号：" + Mask(account));
 			return Task.FromResult(result: false);
@@ -595,19 +613,35 @@ public static class AccountAutoLoginService
 		value++;
 		RetryCounts[key] = value;
 		SetStatus("会话检测中（不建会话，第 " + value + " 次）：" + Mask(acc.Account));
-		if (string.IsNullOrWhiteSpace(acc.CookieJson))
+		if (!string.IsNullOrWhiteSpace(acc.CookieJson))
 		{
-			LastReloginMessage = "无本地会话，无法只检测（请到账号绑定页重新验证绑定；为防顶号不会自动建会话）";
-			LogHelper.Log("[自动登录] " + Mask(acc.Account) + " 无本地会话，跳过自动建会话");
+			bool ok = await ReloginViaCookieAsync(acc, token, allowSessionCreation: false).ConfigureAwait(continueOnCapturedContext: false);
+			if (ok)
+			{
+				ResetRetry(acc);
+				SetStatus("会话检测通过：" + Mask(acc.Account));
+				return true;
+			}
+		}
+		if (!acc.HasCredentials)
+		{
+			if (string.IsNullOrWhiteSpace(acc.CookieJson))
+			{
+				LastReloginMessage = "无本地会话，无法只检测（请到账号绑定页重新验证绑定；为防顶号不会自动建会话）";
+				LogHelper.Log("[自动登录] " + Mask(acc.Account) + " 无本地会话，跳过自动建会话");
+			}
 			return false;
 		}
-		bool ok = await ReloginViaCookieAsync(acc, token, allowSessionCreation: false).ConfigureAwait(continueOnCapturedContext: false);
-		if (ok)
+		SetStatus("会话已失效，正在用保存的账密重登：" + Mask(acc.Account));
+		bool reloggedIn = await (acc.Is4399
+			? ReloginVia4399Async(acc, token)
+			: ReloginViaNeteasePasswordAsync(acc, token)).ConfigureAwait(continueOnCapturedContext: false);
+		if (reloggedIn)
 		{
 			ResetRetry(acc);
-			SetStatus("会话检测通过：" + Mask(acc.Account));
+			SetStatus("账密重登成功：" + Mask(acc.Account));
 		}
-		return ok;
+		return reloggedIn;
 	}
 
 	private static async Task<bool> ReloginViaCookieAsync(AccountStore.LocalAccount acc, CancellationToken token = default(CancellationToken), bool allowSessionCreation = true)

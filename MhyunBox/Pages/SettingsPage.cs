@@ -355,7 +355,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 				SettingsRoot.Children.Add(_exportLogButton);
 				_versionFooterText = new TextBlock
 				{
-					Text = "当前版本 v11.0.7",
+					Text = "当前版本 v11.1.3",
 					FontSize = 12.0,
 					Opacity = 0.75,
 					Margin = new Thickness(0.0, 18.0, 0.0, 0.0)

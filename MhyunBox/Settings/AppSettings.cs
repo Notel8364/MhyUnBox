@@ -130,11 +130,11 @@ public class AppSettings
 
 	public string OfficialClientJvmArgs { get; set; } = "";
 
-	public string QuickCardsLayout { get; set; } = "Both";
+	public string QuickCardsLayout { get; set; } = "Groups";
 
-	public List<string> ClientLauncherHiddenPages { get; set; } = new List<string>();
+	public List<string> ClientLauncherHiddenPages { get; set; } = new List<string> { "HomePage", "GroupsQuickPage" };
 
-	public bool ShowProxySettingsCard { get; set; } = true;
+	public bool ShowProxySettingsCard { get; set; }
 
 	public string OfficialClientRoomOverride { get; set; } = "";
 
@@ -274,8 +274,14 @@ public class AppSettings
 	public string BjdLastRoutedRole { get; set; } = "";
 		/// <summary>上次白端指纹对齐生效的时间戳（ISO8601，诊断用）。</summary>
 	public string BjdLastFingerprintAt { get; set; } = "";
-		/// <summary>客户端更新安装完成后自动删除下载的资源包（默认不删，保留便于重装/复用）。</summary>
+		/// <summary>客户端更新安装完成后自动删除下载的资源包（默认关闭，勾选后才会在安装完成时移入回收站）。</summary>
 	public bool AutoDeleteResPkgAfterInstall { get; set; }
+
+	/// <summary>v11.1.3 新默认值（快速启动默认角色组/隐藏代理设置卡、客户端配置卡默认不在首页与快速启动显示）是否已迁移到旧设置文件。</summary>
+	public bool DefaultsV1113Applied { get; set; }
+
+	/// <summary>v11.1.3「安装完成后自动删除下载的资源包」默认关闭是否已落到旧设置文件（旧设置若勾选过，先统一重置为未勾选一次）。</summary>
+	public bool AutoDeleteResPkgDefaultOffApplied { get; set; }
 
 	/// <summary>旧版 Cookie 级保活间隔（分钟）；保活机制已改为账密重登，此字段不再读取。</summary>
 }

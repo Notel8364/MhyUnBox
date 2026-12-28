@@ -645,10 +645,6 @@ public sealed partial class LoginPage : Page
 				AppSettings instance = SettingsManager.Instance;
 				instance.CompatNeteaseLauncher = compatSwitch.IsOn;
 				SettingsManager.Save(instance);
-				if (compatSwitch.IsOn)
-				{
-					NeteaseAuthBridge.ResetCompatCode10Relog();
-				}
 				LogHelper.Log("[账号绑定] 兼容网易发烧启动器 => " + (compatSwitch.IsOn ? "开（让出会话优先级，不自动重建会话）" : "关（脱盒自主模式，被顶自动抢回）"));
 				MainWindow.Instance?.ShowToast(compatSwitch.IsOn ? "已开启兼容模式：MhyunBox 不再自动重建会话，官方启动器不会被顶" : "已关闭兼容模式：脱盒自主模式，会话被顶时自动重登抢回", true);
 			}
@@ -989,7 +985,10 @@ public sealed partial class LoginPage : Page
 			return;
 		}
 		SetBusy(busy: true);
-		AccountAutoLoginService.BeginManualLogin(selectedChannel, account);
+		// 手机号短信登录实际入账渠道是 "<渠道>-mobile"；挂起键必须与账号渠道一致，
+		// 否则既挂不起自动重登，收尾时也清不掉挂起窗口。
+		string manualChannel = ((IsPhone(account) && _smsCodeSent) ? (selectedChannel + "-mobile") : selectedChannel);
+		AccountAutoLoginService.BeginManualLogin(manualChannel, account);
 		StatusBar.IsOpen = false;
 		try
 		{
@@ -1129,6 +1128,8 @@ public sealed partial class LoginPage : Page
 		}
 		finally
 		{
+			// 本次手动登录已经结束（成功或失败），解除挂起，避免该账号在 3 分钟窗口内被自动链路跳过。
+			AccountAutoLoginService.EndManualLogin(manualChannel, account);
 			SetBusy(busy: false);
 		}
 	}
@@ -1915,37 +1916,25 @@ public sealed partial class LoginPage : Page
 
 	private static async Task<bool> TryReloginAsync(AccountStore.LocalAccount acc)
 	{
-		NeteaseLogin login = new NeteaseLogin();
-		NeteaseLoginResult neteaseLoginResult;
-		try
+		if (!await AccountAutoLoginService.ManualReloginAsync(acc).ConfigureAwait(continueOnCapturedContext: false))
 		{
-			neteaseLoginResult = await Task.Run(() => login.LoginWithCookieAsync(acc.CookieJson, acc.Channel, createSession: false));
-		}
-		finally
-		{
-			if (login != null)
-			{
-				((IDisposable)login).Dispose();
-			}
-		}
-		if (!neteaseLoginResult.Success)
-		{
-			LogHelper.Log("[账号] 会话检测失败（未建会话）: " + acc.Channel + " " + acc.Account + " => " + neteaseLoginResult.Message);
+			LogHelper.Log("[账号] 手动重登失败: " + acc.Channel + " " + acc.Account + " => " + AccountAutoLoginService.LastReloginMessage);
 			return false;
 		}
-		if (string.IsNullOrWhiteSpace(acc.EntityId) || string.IsNullOrWhiteSpace(acc.Token))
+		AccountStore.LocalAccount fresh = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, acc.Channel, StringComparison.Ordinal) && string.Equals(a.Account, acc.Account, StringComparison.OrdinalIgnoreCase));
+		if (fresh == null || string.IsNullOrWhiteSpace(fresh.EntityId) || string.IsNullOrWhiteSpace(fresh.Token))
 		{
-			LogHelper.Log("[账号] 会话有效但本机无 EntityId/Token，跳过自动角色刷新（未建会话）: " + acc.Account);
 			return false;
 		}
-		neteaseLoginResult.CookieJson = acc.CookieJson;
-		if (string.IsNullOrWhiteSpace(neteaseLoginResult.Nickname))
+		await CaptureRolesAsync(fresh.Account, new NeteaseLoginResult
 		{
-			neteaseLoginResult.Nickname = acc.Nickname;
-		}
-		neteaseLoginResult.EntityId = acc.EntityId;
-		neteaseLoginResult.Token = acc.Token;
-		await CaptureRolesAsync(acc.Account, neteaseLoginResult, acc.Channel);
+			Success = true,
+			Channel = fresh.Channel,
+			CookieJson = fresh.CookieJson,
+			EntityId = fresh.EntityId,
+			Token = fresh.Token,
+			Nickname = fresh.Nickname
+		}, fresh.Channel).ConfigureAwait(continueOnCapturedContext: false);
 		return true;
 	}
 }

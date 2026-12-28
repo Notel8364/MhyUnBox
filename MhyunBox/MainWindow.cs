@@ -1409,7 +1409,33 @@ public sealed partial class MainWindow : Window, IComponentConnector
 
 	public void ReloadCachedPages()
 	{
-		RefreshPagesForTheme();
+		// 只丢弃其它页面的缓存（下次进入时按新设置重建），保留当前页面实例不动：
+		// 之前直接重建当前页会把 ScrollViewer 滚回顶部，导致在「启动客户端」页点勾选时界面“跳回”。
+		try
+		{
+			Page current = ContentFrame?.Content as Page;
+			Type currentType = null;
+			if (current != null)
+			{
+				foreach (KeyValuePair<Type, Page> kv in _pageCache)
+				{
+					if (kv.Value == current)
+					{
+						currentType = kv.Key;
+						break;
+					}
+				}
+			}
+			_pageCache.Clear();
+			if (currentType != null && current != null)
+			{
+				_pageCache[currentType] = current;
+			}
+		}
+		catch (Exception ex)
+		{
+			LogHelper.LogError(ex, "刷新页面缓存失败");
+		}
 	}
 
 	private void InitializeMainNavigationIfNeeded()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace MhyunBox.Services;
@@ -49,6 +50,8 @@ public static class AccountInvalidationDetector
 			return;
 		}
 		string key = ch.ToLowerInvariant() + "\u0001" + acc.Trim().ToLowerInvariant();
+		AccountStore.LocalAccount? storedAccount = AccountStore.All.FirstOrDefault((AccountStore.LocalAccount a) => string.Equals(a.Channel, ch, StringComparison.Ordinal) && string.Equals(a.Account, acc, StringComparison.OrdinalIgnoreCase));
+		bool reloginImmediately = storedAccount != null && storedAccount.HasCredentials;
 		DateTime utcNow = DateTime.UtcNow;
 		lock (Sync)
 		{
@@ -59,9 +62,12 @@ public static class AccountInvalidationDetector
 			if (!Failures.TryGetValue(key, out (int, DateTime) f) || utcNow - f.Item2 > Window)
 			{
 				Failures[key] = (1, utcNow);
-				return;
+				if (!reloginImmediately)
+				{
+					return;
+				}
 			}
-			if (f.Item1 + 1 < 3)
+			else if (f.Item1 + 1 < Threshold && !reloginImmediately)
 			{
 				Failures[key] = (f.Item1 + 1, f.Item2);
 				return;
@@ -69,7 +75,8 @@ public static class AccountInvalidationDetector
 			Failures.Remove(key);
 			LastAttempt[key] = utcNow;
 		}
-		LogHelper.Log($"[账号检测] 账号「{nick}」2 分钟内累计 {3} 次进服会话失败，安排一次低频自动兜底重登（{Cooldown.TotalMinutes:F0} 分钟内不重复）{(string.IsNullOrWhiteSpace(reason) ? "" : ("（" + reason + "）"))}");
+		string trigger = reloginImmediately ? "账号会话失效" : ("2 分钟内累计 " + Threshold + " 次进服会话失败");
+		LogHelper.Log($"[账号检测] 账号「{nick}」{trigger}，安排一次低频自动兜底重登（{Cooldown.TotalMinutes:F0} 分钟内不重复）{(string.IsNullOrWhiteSpace(reason) ? "" : ("（" + reason + "）"))}");
 		TryAutoReloginAsync(new Info
 		{
 			Channel = ch,

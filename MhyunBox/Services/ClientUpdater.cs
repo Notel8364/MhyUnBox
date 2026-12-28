@@ -663,7 +663,23 @@ public static class ClientUpdater
 		CleanupHelper.RemoveTempDir(Path.Combine(work, "stage"), log);
 		CleanupHelper.RemoveTempDir(Path.Combine(work, "stage_dragon"), log);
 		CleanupHelper.RemoveTempDir(Path.Combine(work, "stage_rest"), log);
-		CleanupHelper.RecycleIfEnabled(pkg, log, "已安装的资源包");
+		if (CleanupHelper.RecycleAfterInstall(pkg, log))
+		{
+			// 资源包已移入回收站后，它的 .installed 标记已没有对应包体；留着会让
+			// 之后重新下载同名包时被误判为“该包已安装”而拒绝安装，这里一并清掉。
+			try
+			{
+				if (File.Exists(marker))
+				{
+					File.Delete(marker);
+					L(log, "已清理已安装标记：" + Path.GetFileName(marker));
+				}
+			}
+			catch (Exception ex)
+			{
+				L(log, "清理已安装标记失败（可忽略）：" + ex.Message);
+			}
+		}
 		L(log, "DONE. Restart Minecraft so the new resources load.");
 		return "DONE  hash=" + md5;
 	}

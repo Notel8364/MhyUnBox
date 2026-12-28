@@ -414,7 +414,7 @@ public static class PclClientLauncher
 				["game_assets"] = QuoteArg(gameAssets),
 				["game_directory"] = QuoteArg(info.WorkingDir),
 				["launcher_name"] = "MhyunBox",
-				["launcher_version"] = "v11.0.7".TrimStart('v'),
+				["launcher_version"] = "v11.1.3".TrimStart('v'),
 				["native_directory"] = QuoteArg(nativesDir),
 				["classpath"] = string.Join(";", classpath),
 				["classpath_separator"] = ";"

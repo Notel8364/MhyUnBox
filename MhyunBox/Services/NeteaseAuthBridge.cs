@@ -34,8 +34,6 @@ public sealed class NeteaseAuthBridge
 
 	private string _failNickname = "";
 
-	private static bool _compatCode10RelogDone;
-
 	public long GameId { get; set; } = 4658261307332877912L;
 
 	public string? ServerName { get; set; }
@@ -150,11 +148,6 @@ public sealed class NeteaseAuthBridge
 	public static bool IsRiskControlMessage(string msg)
 	{
 		return NeteaseLogin.IsRiskControlText(msg);
-	}
-
-	public static void ResetCompatCode10Relog()
-	{
-		_compatCode10RelogDone = false;
 	}
 
 	public static bool IsCompatCode10Message(string msg)
@@ -347,8 +340,8 @@ public sealed class NeteaseAuthBridge
 				string gsMsg = tuple.Item2 ?? "";
 				if (IsRiskControlMessage(gsMsg))
 				{
-					LastFailReason = "网易返回登录环境异常：游戏会话启动失败，" + gsMsg + "。已进入冷静期，暂停自动重登";
-					LogHelper.Force($"[认证] 账号「{account.Nickname}」GameStart 阶段网易登录环境异常（{gsMsg}），仅记录并进入冷静期");
+					LastFailReason = "网易返回登录环境异常：游戏会话启动失败，" + gsMsg + "（仅记录，不设冷静期）";
+					LogHelper.Force($"[认证] 账号「{account.Nickname}」GameStart 阶段网易登录环境异常（{gsMsg}），仅记录，不设冷静期");
 					AccountAutoLoginService.ReportRiskControl(account.Channel, account.Account, gsMsg);
 					if (AccountAutoLoginService.IsLoginEnvironmentBlockText(gsMsg))
 					{
@@ -362,11 +355,10 @@ public sealed class NeteaseAuthBridge
 				{
 					AccountInvalidationDetector.ReportInGameSessionFailure(_failChannel, _failAccount, _failNickname, gsMsg);
 				}
-				if (SettingsManager.Instance.CompatNeteaseLauncher && IsCompatCode10Message(gsMsg) && !_compatCode10RelogDone)
+				if (SettingsManager.Instance.CompatNeteaseLauncher && IsCompatCode10Message(gsMsg))
 				{
-					_compatCode10RelogDone = true;
 					LogHelper.Force("[会话提醒] 账号「" + account.Nickname + "」兼容模式下 login-start 报 code=10（请先登录），自动重登一次换取新会话并重试…");
-					if (await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct).ConfigureAwait(continueOnCapturedContext: false))
+					if (await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct, allowInCompatMode: true).ConfigureAwait(continueOnCapturedContext: false))
 					{
 						AccountStore.LocalAccount fresh3 = ResolveFreshAccount(_failChannel, _failAccount, accountIndex);
 						if (fresh3 != null)
@@ -400,7 +392,7 @@ public sealed class NeteaseAuthBridge
 					}
 					else
 					{
-						LogHelper.Log("[认证] code=10 兼容模式自动重登未成功（无账密或重试上限），按失败处理");
+						LogHelper.Log("[认证] code=10 兼容模式自动重登未成功（无账密或账号已失效，请到账号绑定页手动重新登录），按失败处理");
 					}
 					return false;
 				}
@@ -452,8 +444,8 @@ public sealed class NeteaseAuthBridge
 								string retryGsMsg = text8 ?? "";
 								if (IsRiskControlMessage(retryGsMsg))
 								{
-									LastFailReason = "网易返回登录环境异常：自动重登后游戏会话启动仍失败，" + retryGsMsg + "。已进入冷静期";
-									LogHelper.Force($"[认证] 账号「{account.Nickname}」重登后 GameStart 阶段网易登录环境异常（{retryGsMsg}），仅记录并进入冷静期");
+									LastFailReason = "网易返回登录环境异常：自动重登后游戏会话启动仍失败，" + retryGsMsg + "（仅记录，不设冷静期）";
+									LogHelper.Force($"[认证] 账号「{account.Nickname}」重登后 GameStart 阶段网易登录环境异常（{retryGsMsg}），仅记录，不设冷静期");
 									AccountAutoLoginService.ReportRiskControl(account.Channel, account.Account, retryGsMsg);
 								}
 								else

@@ -343,10 +343,10 @@ public sealed partial class SaltSourcePanel : StackPanel
 			TextWrapping = TextWrapping.Wrap
 		};
 		root.Children.Add(_officialStatusText);
-		root.Children.Add(SectionHeader("内存扫盐值(需下载网易发烧我的世界启动器启动游戏)"));
+		root.Children.Add(SectionHeader("内存扫盐值（推荐 · 需下载网易发烧我的世界启动器启动游戏）"));
 		root.Children.Add(new TextBlock
 		{
-			Text = "※ 网易启动器普遍会掉线（一般只能存活 2~3 分钟），但这段时间**足够扫到盐值**——只要游戏已经完全进入服务器、角色可以活动，就立刻点「开始扫描」。还在加载/排队阶段扫到的不算。",
+			Text = "※ 推荐优先用内存扫描取盐值：网易启动器普遍会掉线（一般只能存活 2~3 分钟），但这段时间**足够扫到盐值**——只要游戏已经完全进入服务器、角色可以活动，就立刻点「开始扫描」。还在加载/排队阶段扫到的不算。",
 			FontSize = 12.0,
 			Opacity = 0.85,
 			TextWrapping = TextWrapping.Wrap,

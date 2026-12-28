@@ -369,7 +369,7 @@ public sealed partial class GroupsQuickPage : Page
 			Spacing = 4.0,
 			VerticalAlignment = VerticalAlignment.Center
 		};
-		string saved = (SettingsManager.Instance.QuickCardsLayout ?? "Both").Trim();
+		string saved = (SettingsManager.Instance.QuickCardsLayout ?? "Groups").Trim();
 		_layoutGroupsRadio = new RadioButton
 		{
 			Content = "角色组",
@@ -388,21 +388,18 @@ public sealed partial class GroupsQuickPage : Page
 			GroupName = "gqp_shared",
 			FontSize = 13.0
 		};
-		string text = saved;
-		string text2 = text;
-		if (!(text2 == "Groups"))
+		string text2 = saved;
+		if (text2 == "Cards")
 		{
-			if (text2 == "Cards")
-			{
-				_layoutCardsRadio.IsChecked = true;
-			}
-			else
-			{
-				_layoutBothRadio.IsChecked = true;
-			}
+			_layoutCardsRadio.IsChecked = true;
+		}
+		else if (text2 == "Both")
+		{
+			_layoutBothRadio.IsChecked = true;
 		}
 		else
 		{
+			// 默认及其他未知值统一落在「角色组」。
 			_layoutGroupsRadio.IsChecked = true;
 		}
 		_layoutGroupsRadio.Checked += LayoutRadio_Changed;
@@ -597,10 +594,9 @@ public sealed partial class GroupsQuickPage : Page
 		{
 			return;
 		}
-		string mode = (SettingsManager.Instance.QuickCardsLayout ?? "Both").Trim();
-		string text = mode;
-		string text2 = text;
-		if (!(text2 == "Groups"))
+		string mode = (SettingsManager.Instance.QuickCardsLayout ?? "Groups").Trim();
+		string text2 = mode;
+		if (!(text2 == "Both"))
 		{
 			if (text2 == "Cards")
 			{
@@ -610,16 +606,17 @@ public sealed partial class GroupsQuickPage : Page
 			}
 			else
 			{
+				// 默认及其他未知值统一落在「角色组」。
 				_groupsCol.Visibility = Visibility.Visible;
-				_cardsCol.Visibility = Visibility.Visible;
-				SetSharedColumns(-1);
+				_cardsCol.Visibility = Visibility.Collapsed;
+				SetSharedColumns(0);
 			}
 		}
 		else
 		{
 			_groupsCol.Visibility = Visibility.Visible;
-			_cardsCol.Visibility = Visibility.Collapsed;
-			SetSharedColumns(0);
+			_cardsCol.Visibility = Visibility.Visible;
+			SetSharedColumns(-1);
 		}
 		PlaySharedFadeIn();
 	}

@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using MhyunBox.Settings;
 
 namespace MhyunBox.Services;
 
@@ -357,12 +358,6 @@ public sealed class NeteaseLogin : IDisposable
 
 	private static string? _cachedVersion;
 
-	private static readonly SemaphoreSlim SessionGate = new SemaphoreSlim(1, 1);
-
-	private static DateTime _lastSessionRequestUtc = DateTime.MinValue;
-
-	private const int MinSessionIntervalMs = 1200;
-
 	private const int MaxCoreEndpoints = 2;
 
 	private readonly HttpClient _http = new HttpClient(new HttpClientHandler
@@ -416,10 +411,19 @@ public sealed class NeteaseLogin : IDisposable
 			{
 				return _coreEndpoints;
 			}
-			List<string> list = new List<string> { "https://x19obtcore.nie.netease.com:8443" };
+			// 登录环境修复卡「登录节点」自选：选了就只用它一个，不再 DNS 展开其它 IP（否则等于没选）。
+			string selected = NormalizeNode(SettingsManager.Instance?.LoginCoreNode ?? "");
+			if (selected.Length > 0)
+			{
+				_coreEndpoints = new List<string> { "https://" + selected };
+				_coreEndpointsAt = DateTime.UtcNow;
+				LogHelper.Log("[网易登录] 使用自选登录节点：" + selected);
+				return _coreEndpoints;
+			}
+			List<string> list = new List<string> { "https://" + CoreHost + ":8443" };
 			try
 			{
-				IPAddress[] addresses = Dns.GetHostEntry("x19obtcore.nie.netease.com").AddressList;
+				IPAddress[] addresses = Dns.GetHostEntry(CoreHost).AddressList;
 				IPAddress[] array = addresses;
 				foreach (IPAddress ip in array)
 				{
@@ -440,6 +444,30 @@ public sealed class NeteaseLogin : IDisposable
 			}
 			return _coreEndpoints;
 		}
+	}
+
+	/// <summary>去掉用户/设置里可能带的协议与路径，只保留 host[:port]。</summary>
+	private static string NormalizeNode(string? node)
+	{
+		node = (node ?? "").Trim();
+		if (node.Length == 0)
+		{
+			return "";
+		}
+		if (node.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+		{
+			node = node.Substring("https://".Length);
+		}
+		else if (node.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+		{
+			node = node.Substring("http://".Length);
+		}
+		int slash = node.IndexOf('/');
+		if (slash >= 0)
+		{
+			node = node.Substring(0, slash);
+		}
+		return node.Trim();
 	}
 
 	private static bool IsGatewayReject(int code, string? status, string? message)
@@ -1196,38 +1224,14 @@ public sealed class NeteaseLogin : IDisposable
 
 	private async Task<(AuthOtp? Otp, string? Error)> LoginSessionAsync(string cookieJson)
 	{
-		bool entered = false;
 		try
 		{
-			entered = await SessionGate.WaitAsync(TimeSpan.FromSeconds(60.0)).ConfigureAwait(continueOnCapturedContext: false);
-			if (!entered)
-			{
-				return (Otp: null, Error: "login-otp 排队超时（本机登录请求过于频繁）");
-			}
-			double elapsedMs = (DateTime.UtcNow - _lastSessionRequestUtc).TotalMilliseconds;
-			if (elapsedMs < 1200.0)
-			{
-				int waitMs = Math.Max(0, 1200 - (int)elapsedMs);
-				if (waitMs > 0)
-				{
-					await Task.Delay(waitMs).ConfigureAwait(continueOnCapturedContext: false);
-				}
-			}
 			return await LoginSessionCoreAsync(cookieJson).ConfigureAwait(continueOnCapturedContext: false);
 		}
 		catch (Exception ex)
 		{
-			Exception ex2 = ex;
-			LogHelper.Log("[网易登录] login-otp 流程异常: " + ex2.Message);
-			return (Otp: null, Error: "login-otp 流程异常：" + ex2.Message);
-		}
-		finally
-		{
-			if (entered)
-			{
-				_lastSessionRequestUtc = DateTime.UtcNow;
-				SessionGate.Release();
-			}
+			LogHelper.Log("[网易登录] login-otp 流程异常: " + ex.Message);
+			return (Otp: null, Error: "login-otp 流程异常：" + ex.Message);
 		}
 	}
 
@@ -1257,10 +1261,8 @@ public sealed class NeteaseLogin : IDisposable
 					{
 						using HttpRequestMessage req1 = new HttpRequestMessage(HttpMethod.Post, endpoint + "/login-otp");
 						req1.Headers.TryAddWithoutValidation("User-Agent", LauncherUserAgent);
-						if (!endpoint.Contains("x19obtcore.nie.netease.com", StringComparison.OrdinalIgnoreCase))
-						{
-							req1.Headers.Host = "x19obtcore.nie.netease.com";
-						}
+						// 自选节点（灰度/备用域名）用自身 Host；纯 IP 直连回落到官方域名，否则证书与风控都会失败。
+						req1.Headers.Host = HostForEndpoint(endpoint);
 						req1.Content = new StringContent(content, Encoding.UTF8, "application/json");
 						using HttpResponseMessage resp1 = await _http.SendAsync(req1);
 						string text = await resp1.Content.ReadAsStringAsync();
@@ -1298,7 +1300,7 @@ public sealed class NeteaseLogin : IDisposable
 		}
 		if (coreEndpoint == null)
 		{
-			string err = (gatewayRejected ? ("login-otp 登录环境异常（网易按环境拒绝，code=" + code + "）：已进入冷静期，请稍后再试或更换网络环境") : BuildSessionError("login-otp", status, entityWrap?.Message, code));
+			string err = (gatewayRejected ? ("login-otp 登录环境异常（网易按环境拒绝，code=" + code + "）：已停止换点，请稍后再试或更换网络环境") : BuildSessionError("login-otp", status, entityWrap?.Message, code));
 			return (Otp: null, Error: err);
 		}
 		LoginOtp loginOtp = null;
@@ -1337,10 +1339,8 @@ public sealed class NeteaseLogin : IDisposable
 		};
 		byte[] content2 = NeteaseCipher.HttpEncrypt(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value2, Relaxed)));
 		using HttpRequestMessage req2 = new HttpRequestMessage(HttpMethod.Post, coreEndpoint + "/authentication-otp");
-		if (!coreEndpoint.Contains("x19obtcore.nie.netease.com", StringComparison.OrdinalIgnoreCase))
-		{
-			req2.Headers.Host = "x19obtcore.nie.netease.com";
-		}
+		// authentication-otp 沿用 login-otp 成功的同一接入点与 Host（避免跨节点会话状态不一致）。
+		req2.Headers.Host = HostForEndpoint(coreEndpoint);
 		req2.Content = new ByteArrayContent(content2);
 		using HttpResponseMessage resp2 = await _http.SendAsync(req2);
 		byte[] raw2 = await resp2.Content.ReadAsByteArrayAsync();

@@ -30,6 +30,7 @@ public sealed partial class ClientUpdatePage : Page
 
 	private CheckBox _snapCheck;
 	private CheckBox _recycleCheck;
+	private CheckBox _autoDeletePkgCheck;
 
 	private TextBox _pclPathBox;
 
@@ -177,6 +178,14 @@ public sealed partial class ClientUpdatePage : Page
 			IsChecked = true
 		};
 		stackPanel2.Children.Add(_recycleCheck);
+		_autoDeletePkgCheck = new CheckBox
+		{
+			Content = "安装完成后自动删除下载的资源包",
+			IsChecked = SettingsManager.Instance.AutoDeleteResPkgAfterInstall
+		};
+		_autoDeletePkgCheck.Checked += AutoDeletePkgCheck_Changed;
+		_autoDeletePkgCheck.Unchecked += AutoDeletePkgCheck_Changed;
+		stackPanel2.Children.Add(_autoDeletePkgCheck);
 		stackPanel.Children.Add(stackPanel2);
 		stackPanel.Children.Add(new TextBlock
 		{
@@ -762,6 +771,16 @@ public sealed partial class ClientUpdatePage : Page
 			{
 				await ClientUpdater.RunFromPackageAsync(pkg.Path, gameId, InstallRoot(), _snapCheck.IsChecked == true, AppendLog, _cts.Token, extraTarget);
 			});
+			if (!File.Exists(pkg.Path) && selectedIndex < _pkgItems.Count && selectedIndex < _pkgList.Items.Count)
+			{
+				// 安装后已按勾选移入回收站：同步从本地包列表移除，避免列表里还显示一个不存在的包。
+				_pkgItems.RemoveAt(selectedIndex);
+				_pkgList.Items.RemoveAt(selectedIndex);
+				if (_pkgItems.Count == 0)
+				{
+					_pkgList.Visibility = Visibility.Collapsed;
+				}
+			}
 			_statusText.Text = "完成（本地包 " + pkg.PackageName + "）";
 		}
 		catch (OperationCanceledException)
@@ -782,6 +801,23 @@ public sealed partial class ClientUpdatePage : Page
 		}
 	}
 
+	private void AutoDeletePkgCheck_Changed(object sender, RoutedEventArgs e)
+	{
+		try
+		{
+			AppSettings settings = SettingsManager.Instance;
+			settings.AutoDeleteResPkgAfterInstall = _autoDeletePkgCheck.IsChecked == true;
+			SettingsManager.Save(settings);
+			AppendLog(settings.AutoDeleteResPkgAfterInstall
+				? "已开启：安装完成后自动将资源包移入回收站"
+				: "已关闭：安装完成后保留下载的资源包");
+		}
+		catch (Exception ex)
+		{
+			LogHelper.LogError(ex, "[更新客户端] 保存自动删除资源包设置失败");
+		}
+	}
+
 	private void DeleteLocalPkg_Click()
 	{
 		int selectedIndex = _pkgList.SelectedIndex;
@@ -792,8 +828,20 @@ public sealed partial class ClientUpdatePage : Page
 		ClientUpdater.LocalPkgInfo pkg = _pkgItems[selectedIndex];
 		try
 		{
-			if (_recycleCheck?.IsChecked == true) { RecycleFile(pkg.Path); }
-			else { File.Delete(pkg.Path); }
+			bool deleted;
+			if (_recycleCheck?.IsChecked == true)
+			{
+				deleted = CleanupHelper.ToRecycleBin(pkg.Path);
+			}
+			else
+			{
+				File.Delete(pkg.Path);
+				deleted = !File.Exists(pkg.Path);
+			}
+			if (!deleted)
+			{
+				throw new IOException("移入回收站失败，文件已保留：" + pkg.Path);
+			}
 			string marker = pkg.Path + ".installed";
 			if (File.Exists(marker))
 			{
@@ -1296,43 +1344,6 @@ public sealed partial class ClientUpdatePage : Page
 		}
 		catch
 		{
-		}
-	}
-
-	// ===== 2026-12-13：本地包移入回收站（不永久删除）=====
-	[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-	private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
-
-	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-	private struct SHFILEOPSTRUCT
-	{
-		public IntPtr hwnd;
-		public uint wFunc;
-		public string pFrom;
-		public string pTo;
-		public ushort fFlags;
-		public bool fAnyOperationsAborted;
-		public IntPtr hNameMappings;
-		public string lpszProgressTitle;
-	}
-
-	private static void RecycleFile(string path)
-	{
-		try
-		{
-			var fo = new SHFILEOPSTRUCT
-			{
-				hwnd = IntPtr.Zero,
-				wFunc = 3, // FO_DELETE
-				pFrom = path + "\0\0",
-				fFlags = 0x10 | 0x40 // FOF_ALLOWUNDO | FOF_NOCONFIRMATION
-			};
-			SHFileOperation(ref fo);
-		}
-		catch (Exception ex)
-		{
-			LogHelper.Log("[更新客户端] 移入回收站失败，改为直接删除：" + ex.Message);
-			if (File.Exists(path)) { File.Delete(path); }
 		}
 	}
 
