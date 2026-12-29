@@ -29,10 +29,6 @@ public static class AccountAutoLoginService
 
 	private static readonly TimeSpan ManualLoginWindow = TimeSpan.FromMinutes(3.0);
 
-	private static readonly HashSet<string> EnvironmentBlockPlaintextFired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-	private static readonly object EnvironmentBlockSync = new object();
-
 	private static readonly Random DelayRandom = new Random();
 
 	private static CancellationTokenSource? _cts;
@@ -89,15 +85,6 @@ public static class AccountAutoLoginService
 			}
 			ManualLoginUntil.Remove(key);
 			return false;
-		}
-	}
-
-	private static bool TryConsumeEnvironmentBlockTicket(string channel, string account)
-	{
-		string key = channel + "|" + (account ?? "").Trim();
-		lock (EnvironmentBlockSync)
-		{
-			return EnvironmentBlockPlaintextFired.Add(key);
 		}
 	}
 
@@ -279,7 +266,7 @@ public static class AccountAutoLoginService
 				ReportRiskControl(acc.Channel, acc.Account, LastReloginMessage);
 				if (IsLoginEnvironmentBlockText(LastReloginMessage))
 				{
-					bool okOnBlock = await TryPlaintextLoginOnceOnEnvironmentBlockAsync(acc.Channel, acc.Account, LastReloginMessage, token, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
+					bool okOnBlock = await TryPlaintextLoginOnEnvironmentBlockAsync(acc.Channel, acc.Account, LastReloginMessage, token, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
 					if (okOnBlock)
 					{
 						CookieExpired.Remove(cookieKey);
@@ -335,7 +322,7 @@ public static class AccountAutoLoginService
 		return message.Contains("code=32", StringComparison.OrdinalIgnoreCase) || message.Contains("登录环境异常", StringComparison.Ordinal) || message.Contains("login abnormally", StringComparison.OrdinalIgnoreCase);
 	}
 
-	public static async Task<bool> TryPlaintextLoginOnceOnEnvironmentBlockAsync(string channel, string account, string message, CancellationToken token = default(CancellationToken), bool allowSessionCreation = false)
+	public static async Task<bool> TryPlaintextLoginOnEnvironmentBlockAsync(string channel, string account, string message, CancellationToken token = default(CancellationToken), bool allowSessionCreation = false)
 	{
 		if (!IsLoginEnvironmentBlockText(message))
 		{
@@ -377,12 +364,9 @@ public static class AccountAutoLoginService
 			LogHelper.Force("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常（" + message + "），但未保存明文账密，无法发起明文登录");
 			return false;
 		}
-		if (!TryConsumeEnvironmentBlockTicket(channel, account))
-		{
-			LogHelper.Log("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常，但本账号本次启动已触发过兜底，跳过");
-			return false;
-		}
-		LogHelper.Force("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常（" + message + "），自动用明文账密登录一次");
+		// 不再限制“本次启动只能兜底一次”：每次进服遇到登录环境异常都允许用账密兜底换新会话，
+		// 否则首次兜底后再次遇到 code=32 会被直接跳过，调用方只能拿旧 token 继续，最终在 login-start 报 code=10。
+		LogHelper.Force("[自动登录] " + Mask(account) + " 命中 login-otp 登录环境异常（" + message + "），自动用明文账密登录换取新会话");
 		try
 		{
 			bool flag = ((!acc.Is4399) ? (await ReloginViaNeteasePasswordAsync(acc, token).ConfigureAwait(continueOnCapturedContext: false)) : (await ReloginVia4399Async(acc, token).ConfigureAwait(continueOnCapturedContext: false)));

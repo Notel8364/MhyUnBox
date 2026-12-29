@@ -277,15 +277,21 @@ public sealed class NeteaseAuthBridge
 						{
 							goto IL_06a4;
 						}
-						await AccountAutoLoginService.TryPlaintextLoginOnceOnEnvironmentBlockAsync(account.Channel, account.Account, joinMsg, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
-						AccountStore.LocalAccount envFresh = ResolveFreshAccount(_failChannel, _failAccount, accountIndex);
-						if (envFresh == null || string.IsNullOrWhiteSpace(envFresh.EntityId) || string.IsNullOrWhiteSpace(envFresh.Token))
+						// 关键修复（2026-12-29 日志：login-otp code=32 → 旧 token 继续 → login-start code=10）：
+						// 明文兜底失败/没换到新会话时绝不能用旧 EntityId/Token 继续进服，否则 login-start 必然返回
+						// “请先登录 (code=10)”，把真正的登录环境异常(code=32)伪装成 code=10。
+						bool envRecovered = await AccountAutoLoginService.TryPlaintextLoginOnEnvironmentBlockAsync(account.Channel, account.Account, joinMsg, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
+						AccountStore.LocalAccount? envFresh = (envRecovered ? ResolveFreshAccount(_failChannel, _failAccount, accountIndex) : null);
+						if (!envRecovered || envFresh == null || string.IsNullOrWhiteSpace(envFresh.EntityId) || string.IsNullOrWhiteSpace(envFresh.Token))
 						{
+							LastFailReason = "进服时会话建立失败：" + joinMsg;
+							LogHelper.Force("[认证] 会话建立失败且账密兜底未换到新会话（" + joinMsg + "），不再用旧会话继续，避免 login-start 误报 code=10");
 							goto IL_06a4;
 						}
 						entityId = envFresh.EntityId;
 						token = envFresh.Token;
 						account = envFresh;
+						LogHelper.Log("[认证] 登录环境异常经账密兜底已换到新会话，继续进服: entityId已获取(" + entityId.Length + "位) token已获取(" + token.Length + "位)");
 					}
 					else
 					{
@@ -345,7 +351,7 @@ public sealed class NeteaseAuthBridge
 					AccountAutoLoginService.ReportRiskControl(account.Channel, account.Account, gsMsg);
 					if (AccountAutoLoginService.IsLoginEnvironmentBlockText(gsMsg))
 					{
-						await AccountAutoLoginService.TryPlaintextLoginOnceOnEnvironmentBlockAsync(account.Channel, account.Account, gsMsg, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
+						await AccountAutoLoginService.TryPlaintextLoginOnEnvironmentBlockAsync(account.Channel, account.Account, gsMsg, ct, allowSessionCreation: true).ConfigureAwait(continueOnCapturedContext: false);
 					}
 					return false;
 				}
@@ -355,10 +361,14 @@ public sealed class NeteaseAuthBridge
 				{
 					AccountInvalidationDetector.ReportInGameSessionFailure(_failChannel, _failAccount, _failNickname, gsMsg);
 				}
-				if (SettingsManager.Instance.CompatNeteaseLauncher && IsCompatCode10Message(gsMsg))
+				// code=10（请先登录）= 本次使用的 token 已失效/未登录，接入自动重登链：
+				// 脱盒模式与兼容模式都先自动重登换新会话再重试 GameStart + JoinServer；重登失败再交给
+				// AccountInvalidationDetector 的自动兜底重登（每账号 10 分钟冷却）。
+				if (IsCompatCode10Message(gsMsg))
 				{
-					LogHelper.Force("[会话提醒] 账号「" + account.Nickname + "」兼容模式下 login-start 报 code=10（请先登录），自动重登一次换取新会话并重试…");
-					if (await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct, allowInCompatMode: true).ConfigureAwait(continueOnCapturedContext: false))
+					bool compatMode = SettingsManager.Instance.CompatNeteaseLauncher;
+					LogHelper.Force("[会话提醒] 账号「" + account.Nickname + "」" + (compatMode ? "兼容模式下 " : "") + "login-start 报 code=10（请先登录），自动重登换取新会话并重试…");
+					if (await AccountAutoLoginService.EnsureLoginForAsync(account.Channel, account.Account, ct, allowInCompatMode: compatMode).ConfigureAwait(continueOnCapturedContext: false))
 					{
 						AccountStore.LocalAccount fresh3 = ResolveFreshAccount(_failChannel, _failAccount, accountIndex);
 						if (fresh3 != null)
@@ -392,7 +402,8 @@ public sealed class NeteaseAuthBridge
 					}
 					else
 					{
-						LogHelper.Log("[认证] code=10 兼容模式自动重登未成功（无账密或账号已失效，请到账号绑定页手动重新登录），按失败处理");
+						LogHelper.Log("[认证] code=10 自动重登未成功（无账密或账号已失效，请到账号绑定页手动重新登录），按失败处理");
+						AccountInvalidationDetector.ReportInGameSessionFailure(_failChannel, _failAccount, _failNickname, gsMsg);
 					}
 					return false;
 				}

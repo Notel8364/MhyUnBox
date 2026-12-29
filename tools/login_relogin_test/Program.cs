@@ -119,6 +119,17 @@ internal static class Program
             Check(NeteaseLogin.PasswordLoginCount == 1, "恢复后应发起 1 次账密重登");
         });
 
+        await RunAsync("登录环境异常明文兜底不限制每次启动仅一次", async () =>
+        {
+            Reset("4399-env-block-repeat", "4399pc", true, true);
+            string blockMsg = "login-otp 登录环境异常（服务器维护中，code=32）";
+            bool first = await AccountAutoLoginService.TryPlaintextLoginOnEnvironmentBlockAsync("4399pc", AccountStore.All[0].Account, blockMsg, default, allowSessionCreation: true);
+            Check(first, "首次环境异常兜底应成功");
+            bool second = await AccountAutoLoginService.TryPlaintextLoginOnEnvironmentBlockAsync("4399pc", AccountStore.All[0].Account, blockMsg, default, allowSessionCreation: true);
+            Check(second, "再次环境异常仍应允许账密兜底（不得被“本次启动已触发过兜底”拦截）");
+            Check(Login4399Service.CallCount == 2, "两次环境异常兜底应各发起 1 次 4399 明文登录");
+        });
+
         Console.WriteLine(_failures == 0 ? "ALL TESTS PASSED" : $"FAILED: {_failures} assertion(s)");
         return _failures == 0 ? 0 : 1;
     }

@@ -57,8 +57,13 @@ CheckSource("NeteaseLogin.cs", source =>
 }, "登录节点自选必须真正作用于 login-otp 接入点与 Host 头");
 
 CheckSource("NeteaseAuthBridge.cs", source =>
-    source.Contains("allowInCompatMode: true", StringComparison.Ordinal),
-    "兼容模式 code=10 恢复重登应绕过兼容/官方启动器闸门（否则分支为死代码）");
+    source.Contains("if (IsCompatCode10Message(gsMsg))", StringComparison.Ordinal)
+    && !source.Contains("CompatNeteaseLauncher && IsCompatCode10Message(gsMsg)", StringComparison.Ordinal)
+    && source.Contains("allowInCompatMode: compatMode", StringComparison.Ordinal)
+    && source.Contains("bool envRecovered = await AccountAutoLoginService.TryPlaintextLoginOnEnvironmentBlockAsync", StringComparison.Ordinal)
+    && source.Contains("if (!envRecovered || envFresh == null", StringComparison.Ordinal)
+    && source.Contains("不再用旧会话继续，避免 login-start 误报 code=10", StringComparison.Ordinal),
+    "code=10 必须接入自动重登链（兼容/脱盒均重试），且会话建立兜底失败不得拿旧 token 继续进服");
 
 CheckSource("LoginPage.cs", source =>
     source.Contains("EndManualLogin(manualChannel, account)", StringComparison.Ordinal),
@@ -73,8 +78,11 @@ CheckSource("AccountAutoLoginService.cs", source =>
 {
     string endManual = MethodBody(source, "EndManualLogin");
     return endManual.Contains("CookieExpired.Remove(key)", StringComparison.Ordinal)
-        && source.Contains("bool allowInCompatMode = false", StringComparison.Ordinal);
-}, "手动登录结束应清除失效标记，且兼容闸门可被显式恢复绕过");
+        && source.Contains("bool allowInCompatMode = false", StringComparison.Ordinal)
+        && !source.Contains("EnvironmentBlockPlaintextFired", StringComparison.Ordinal)
+        && !source.Contains("TryConsumeEnvironmentBlockTicket", StringComparison.Ordinal)
+        && source.Contains("TryPlaintextLoginOnEnvironmentBlockAsync", StringComparison.Ordinal);
+}, "手动登录结束应清除失效标记，且登录环境异常明文兜底不得限制每次启动仅一次");
 
 CheckSource("AppSettings.cs", source =>
     source.Contains("public string QuickCardsLayout { get; set; } = \"Groups\";", StringComparison.Ordinal)
