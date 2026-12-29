@@ -705,7 +705,8 @@ public partial class App : Application, IXamlMetadataProvider
 			{
 				ListenPort = proxyListenPort,
 				LoginName = CliArgs.LoginNameOverride,
-				AuthAccountIndex = CliArgs.AuthAccountIndex
+				AuthAccountIndex = CliArgs.AuthAccountIndex,
+				AuthAccountKey = ProxyStarter.AuthKeyAt(CliArgs.AuthAccountIndex)
 			}
 		}, serverPreset.Host, serverPreset.Port);
 		string value = ((CliArgs.AuthAccountIndex >= 0) ? $" (账号 {CliArgs.AuthAccountIndex} 认证@{CliArgs.LoginNameOverride ?? "不变名"})" : " (无认证)");

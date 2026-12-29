@@ -1548,7 +1548,8 @@ public sealed partial class ProxyCapturePage : Page, IComponentConnector
 					LoginName = roleStartTag.RoleName,
 					TargetHost = targetHost,
 					TargetPort = targetPort,
-					AuthAccountIndex = roleStartTag.AccountIndex
+					AuthAccountIndex = roleStartTag.AccountIndex,
+					AuthAccountKey = ProxyStarter.AuthKeyAt(roleStartTag.AccountIndex)
 				}
 			};
 			ProxyCaptureService.TargetFromHandshake = true;

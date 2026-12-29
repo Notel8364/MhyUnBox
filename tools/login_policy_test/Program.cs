@@ -127,6 +127,35 @@ CheckSource("AppVersion.cs", source =>
     source.Contains("Display = \"v11.1.3\"", StringComparison.Ordinal),
     "程序显示版本应为 v11.1.3");
 
+CheckSource("AccountStore.cs", source =>
+    source.Contains("private static string ChannelFamily", StringComparison.Ordinal)
+    && source.Contains("ChannelFamily(a.Channel), family, StringComparison.Ordinal", StringComparison.Ordinal)
+    && source.Contains("合并回同一账号原行", StringComparison.Ordinal),
+    "重新登录（4399/4399pc 渠道别名）必须合并回原账号行，保留角色与索引");
+
+CheckSource("ProxyCaptureService.cs", source =>
+    source.Contains("AccountStore.Changed += OnAccountStoreChanged", StringComparison.Ordinal)
+    && source.Contains("FindBestAccountCandidate", StringComparison.Ordinal)
+    && source.Contains("AdoptBinding(binding, all, best)", StringComparison.Ordinal)
+    && source.Contains("并刷新账号绑定到最新会话", StringComparison.Ordinal)
+    && source.Contains("AuthAccountKey = (e.Binding.AuthAccountKey", StringComparison.Ordinal),
+    "代理侧必须按账号名/可用会话重新对准绑定，并在复用监听与账号库变化时刷新账号绑定");
+
+CheckSource("GroupsQuickPage.cs", source =>
+    source.Contains("sameRoleAtPort", StringComparison.Ordinal)
+    && source.Contains("正在刷新账号会话绑定", StringComparison.Ordinal)
+    && source.Contains("b.AuthAccountKey.Split('|', 2)", StringComparison.Ordinal),
+    "快速启动重登后启动同一角色必须刷新已有监听的账号绑定而不是被判占用");
+
+CheckSource("ProxyGroupStarter.cs", source =>
+    source.Contains("sameRoleAtPort", StringComparison.Ordinal)
+    && source.Contains("正在刷新账号会话绑定", StringComparison.Ordinal),
+    "分组启动在账号重新登录后必须能复用监听并刷新账号绑定");
+
+CheckSource("ProxyCapturePage.cs", source =>
+    source.Contains("AuthAccountKey = ProxyStarter.AuthKeyAt(roleStartTag.AccountIndex)", StringComparison.Ordinal),
+    "角色启动建立的代理绑定必须写入账号键");
+
 Console.WriteLine(failures == 0 ? "ALL POLICY TESTS PASSED" : $"FAILED: {failures} policy check(s)");
 return failures == 0 ? 0 : 1;
 

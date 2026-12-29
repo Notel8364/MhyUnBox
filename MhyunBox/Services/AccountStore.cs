@@ -208,6 +208,13 @@ public static class AccountStore
 		}
 	}
 
+	/// <summary>渠道家族：4399 系列（4399 / 4399pc / 4399-mobile）视为同一账号渠道，避免同一 4399 账号在重新登录后分裂成两行；其它渠道保持原样精确区分。</summary>
+	private static string ChannelFamily(string? channel)
+	{
+		string c = (channel ?? "").Trim();
+		return c.StartsWith("4399", StringComparison.OrdinalIgnoreCase) ? "4399" : c.ToLowerInvariant();
+	}
+
 	public static void Save(LocalAccount account)
 	{
 		List<LocalAccount> list = _list ?? (_list = LoadList());
@@ -216,6 +223,13 @@ public static class AccountStore
 		if (num < 0 && !string.IsNullOrWhiteSpace(account.EntityId))
 		{
 			num = list.FindIndex((LocalAccount a) => string.Equals(a.Channel, account.Channel, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(a.EntityId) && string.Equals(a.EntityId, account.EntityId, StringComparison.Ordinal));
+		}
+		if (num < 0)
+		{
+			// 旧渠道别名（如 4399pc 重新登录后按 4399 保存）：合并回同一账号原行，保留角色/备注/账密与列表索引，
+			// 让快速启动角色绑定与已运行代理的 AuthAccountKey 在重新登录后仍能对准到新会话。
+			string family = ChannelFamily(account.Channel);
+			num = list.FindIndex((LocalAccount a) => string.Equals(ChannelFamily(a.Channel), family, StringComparison.Ordinal) && string.Equals(a.Account, account.Account, StringComparison.OrdinalIgnoreCase));
 		}
 		if (num >= 0)
 		{

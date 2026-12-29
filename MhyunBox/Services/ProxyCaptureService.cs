@@ -21,6 +21,18 @@ namespace MhyunBox.Services;
 
 public static class ProxyCaptureService
 {
+	static ProxyCaptureService()
+	{
+		try
+		{
+			// 账号库变化（重新登录 / 绑定新会话 / 账号索引变化）时，主动把运行中监听的账号绑定点刷新到最新会话。
+			AccountStore.Changed += OnAccountStoreChanged;
+		}
+		catch
+		{
+		}
+	}
+
 	public sealed class ProxyBinding
 	{
 		public int ListenPort;
@@ -51,6 +63,8 @@ public static class ProxyCaptureService
 		public string? LoginName;
 
 		public int AuthAccountIndex = -1;
+
+		public string AuthAccountKey = "";
 
 		public string? TargetHost;
 
@@ -648,7 +662,20 @@ public static class ProxyCaptureService
 					{
 						if (string.Equals(existing.Binding.TargetHost, value, StringComparison.OrdinalIgnoreCase) && existing.Binding.TargetPort == targetPort2)
 						{
-							LogHelper.Log($"[代理抓取] 监听 {b.ListenPort} 已在运行（-> {value}:{targetPort2}），复用现有监听");
+							// 复用既有监听时必须把新绑定里的账号索引/账号键刷进旧绑定：
+							// 重新登录账号后旧绑定仍指向旧下标/旧键，不刷新会导致游戏重连一直报「账号索引越界」。
+							bool bindingChanged = existing.Binding.AuthAccountIndex != b.AuthAccountIndex
+								|| !string.Equals(existing.Binding.AuthAccountKey ?? "", b.AuthAccountKey ?? "", StringComparison.OrdinalIgnoreCase);
+							if (bindingChanged)
+							{
+								existing.Binding.AuthAccountIndex = b.AuthAccountIndex;
+								existing.Binding.AuthAccountKey = b.AuthAccountKey;
+							}
+							if (!string.IsNullOrWhiteSpace(b.LoginName))
+							{
+								existing.Binding.LoginName = b.LoginName;
+							}
+							LogHelper.Log($"[代理抓取] 监听 {b.ListenPort} 已在运行（-> {value}:{targetPort2}），复用现有监听" + (bindingChanged ? "，并刷新账号绑定到最新会话" : ""));
 							continue;
 						}
 						LogHelper.Log($"[代理抓取] 监听 {b.ListenPort} 目标变更（{existing.Binding.TargetHost}:{existing.Binding.TargetPort} -> {value}:{targetPort2}），重启该端口");
@@ -722,6 +749,7 @@ public static class ProxyCaptureService
 					ListenPort = e.Binding.ListenPort,
 					LoginName = e.Binding.LoginName,
 					AuthAccountIndex = e.Binding.AuthAccountIndex,
+					AuthAccountKey = (e.Binding.AuthAccountKey ?? ""),
 					TargetHost = e.Binding.TargetHost,
 					TargetPort = e.Binding.TargetPort,
 					Tag = (e.Binding.Tag ?? "")
@@ -1300,37 +1328,155 @@ public static class ProxyCaptureService
 		try
 		{
 			IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
-			int idx = binding.AuthAccountIndex;
-			if (idx >= 0 && idx < all.Count)
+			int resolved = ResolveAuthIndexCore(binding, all, out var note);
+			if (!string.IsNullOrWhiteSpace(note))
 			{
-				string key = all[idx].Channel + "|" + all[idx].Account;
-				if (string.Equals(key, binding.AuthAccountKey ?? "", StringComparison.OrdinalIgnoreCase))
-				{
-					return idx;
-				}
+				LogHelper.Log("[认证] " + sessionLabel + " " + note);
 			}
-			if (!string.IsNullOrWhiteSpace(binding.AuthAccountKey))
-			{
-				string[] parts = binding.AuthAccountKey.Split('|', 2);
-				if (parts.Length == 2)
-				{
-					for (int i = 0; i < all.Count; i++)
-					{
-						if (string.Equals(all[i].Channel ?? "", parts[0], StringComparison.Ordinal) && string.Equals(all[i].Account ?? "", parts[1], StringComparison.OrdinalIgnoreCase))
-						{
-							LogHelper.Log("[认证] " + sessionLabel + " 账号索引漂移 " + binding.AuthAccountIndex + " → " + i + "（" + parts[1] + "），按账号键重新对准");
-							return i;
-						}
-					}
-					LogHelper.Log("[认证] " + sessionLabel + " 账号键 " + binding.AuthAccountKey + " 在账号列表中已不存在，本次认证按无账号处理（不再回退旧索引，避免串用其它账号）");
-					return -1;
-				}
-			}
-			return binding.AuthAccountIndex;
+			return resolved;
 		}
 		catch
 		{
 			return binding.AuthAccountIndex;
+		}
+	}
+
+	private static string ChannelFamily(string? channel)
+	{
+		string c = (channel ?? "").Trim();
+		return c.StartsWith("4399", StringComparison.OrdinalIgnoreCase) ? "4399" : c.ToLowerInvariant();
+	}
+
+	/// <summary>
+	/// 按账号键/账号名在当前账号库里定位绑定对应的账号下标；找到后会把 binding 的 AuthAccountIndex/AuthAccountKey
+	/// 写回为最新值（重新登录 / 账号列表顺序变化 / 4399pc→4399 渠道迁移后，旧监听也能立即用上新会话）。
+	/// </summary>
+	private static int ResolveAuthIndexCore(ProxyBinding binding, IReadOnlyList<AccountStore.LocalAccount> all, out string note)
+	{
+		note = "";
+		int idx = binding.AuthAccountIndex;
+		string key = binding.AuthAccountKey ?? "";
+		string keyChannel = "";
+		string keyAccount = "";
+		if (!string.IsNullOrWhiteSpace(key))
+		{
+			string[] parts = key.Split('|', 2);
+			if (parts.Length == 2)
+			{
+				keyChannel = parts[0];
+				keyAccount = parts[1];
+			}
+		}
+		if (keyAccount.Length > 0)
+		{
+			// 统一按账号名+同渠道家族在账号库里选最佳候选：
+			//  - 优先“有 Cookie+Token 的可用会话”，多条可用时取最近保存的（重新登录后的新会话）；
+			//  - 兼顾索引漂移与渠道别名迁移（如旧绑定 4399pc|xxx，重登后存为 4399|xxx）；
+			//  - 命中后把最新下标与账号键写回 binding，后续连接/监听直接对准新会话。
+			int best = FindBestAccountCandidate(all, keyChannel, keyAccount, idx);
+			if (best >= 0)
+			{
+				string newKey = (all[best].Channel ?? "") + "|" + (all[best].Account ?? "");
+				bool keyChanged = !string.Equals(newKey, key, StringComparison.OrdinalIgnoreCase);
+				bool indexChanged = best != idx;
+				if (keyChanged || indexChanged)
+				{
+					AdoptBinding(binding, all, best);
+					note = keyChanged
+						? ("账号键 " + key + " 已变更/迁移为 " + newKey + "（索引 " + idx + " → " + best + "），按账号名重新对准到可用会话")
+						: ("账号索引漂移 " + idx + " → " + best + "（" + keyAccount + "），按账号键重新对准");
+				}
+				return best;
+			}
+			note = "账号键 " + key + " 在账号列表中已不存在，本次认证按无账号处理（不再回退旧索引，避免串用其它账号）";
+			return -1;
+		}
+		// 3) 没有保存账号键的旧绑定：仅当旧索引仍在范围内时沿用
+		if (idx >= 0 && idx < all.Count)
+		{
+			return idx;
+		}
+		note = "绑定缺少账号键且旧索引 " + idx + " 已越界（当前账号数 " + all.Count + "），本次认证按无账号处理";
+		return -1;
+	}
+
+	private static void AdoptBinding(ProxyBinding binding, IReadOnlyList<AccountStore.LocalAccount> all, int index)
+	{
+		AccountStore.LocalAccount hit = all[index];
+		binding.AuthAccountIndex = index;
+		binding.AuthAccountKey = (hit.Channel ?? "") + "|" + (hit.Account ?? "");
+	}
+
+	private static int FindBestAccountCandidate(IReadOnlyList<AccountStore.LocalAccount> all, string keyChannel, string keyAccount, int oldIndex)
+	{
+		string family = ChannelFamily(keyChannel);
+		int bestUsable = -1;
+		DateTime bestUsableAt = DateTime.MinValue;
+		int bestFallback = -1;
+		int bestFallbackScore = int.MinValue;
+		for (int i = 0; i < all.Count; i++)
+		{
+			AccountStore.LocalAccount a = all[i];
+			if (!string.Equals(a.Account ?? "", keyAccount, StringComparison.OrdinalIgnoreCase))
+			{
+				continue;
+			}
+			if (!string.Equals(ChannelFamily(a.Channel), family, StringComparison.Ordinal))
+			{
+				continue;
+			}
+			bool usable = a.HasCookie && !string.IsNullOrWhiteSpace(a.Token);
+			if (usable && (bestUsable < 0 || a.SavedAtUtc >= bestUsableAt))
+			{
+				bestUsable = i;
+				bestUsableAt = a.SavedAtUtc;
+			}
+			int score = 0;
+			if (a.HasCookie) score += 4;
+			if (a.IsLoggedIn) score += 2;
+			if (string.Equals(a.Channel ?? "", keyChannel, StringComparison.OrdinalIgnoreCase)) score += 2;
+			if (i == oldIndex) score += 1;
+			if (score > bestFallbackScore)
+			{
+				bestFallback = i;
+				bestFallbackScore = score;
+			}
+		}
+		return ((bestUsable >= 0) ? bestUsable : bestFallback);
+	}
+
+	private static void OnAccountStoreChanged()
+	{
+		RebindAllListenersToAccounts();
+	}
+
+	private static void RebindAllListenersToAccounts()
+	{
+		try
+		{
+			IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
+			lock (Sync)
+			{
+				foreach (ListenerEntry listenerEntry in Listeners)
+				{
+					ProxyBinding? binding = listenerEntry.Binding;
+					if (binding == null || (binding.AuthAccountIndex < 0 && string.IsNullOrWhiteSpace(binding.AuthAccountKey)))
+					{
+						continue;
+					}
+					int oldIndex = binding.AuthAccountIndex;
+					string oldKey = binding.AuthAccountKey ?? "";
+					int resolved = ResolveAuthIndexCore(binding, all, out var note);
+					if (resolved >= 0 && (oldIndex != binding.AuthAccountIndex || !string.Equals(oldKey, binding.AuthAccountKey ?? "", StringComparison.OrdinalIgnoreCase)))
+					{
+						LogHelper.Log($"[代理抓取] 监听 {binding.ListenPort}（{binding.LoginName ?? "?"}）账号绑定已随账号库刷新：索引 {oldIndex}→{binding.AuthAccountIndex}，键 {oldKey}→{binding.AuthAccountKey}" + (string.IsNullOrWhiteSpace(note) ? "" : ("（" + note + "）")));
+					}
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			LogHelper.DebugError(ex, "[代理抓取] 账号库变化后刷新监听绑定失败");
 		}
 	}
 
@@ -1843,7 +1989,7 @@ public static class ProxyCaptureService
 			AddHistory(sessionInfo);
 			SessionOpened?.Invoke(sessionInfo);
 			LogHelper.Log($"[代理抓取] {sessionLabel} 新连接 {clientEp} -> {targetHost}:{targetPort} 日志={logPath}");
-			if (binding != null && binding.AuthAccountIndex >= 0)
+			if (binding != null && (binding.AuthAccountIndex >= 0 || !string.IsNullOrWhiteSpace(binding.AuthAccountKey)))
 			{
 				try
 				{
@@ -2476,12 +2622,13 @@ public static class ProxyCaptureService
 	{
 		try
 		{
-			if (binding != null && binding.AuthAccountIndex >= 0)
+			if (binding != null && (binding.AuthAccountIndex >= 0 || !string.IsNullOrWhiteSpace(binding.AuthAccountKey)))
 			{
 				IReadOnlyList<AccountStore.LocalAccount> all = AccountStore.All;
-				if (binding.AuthAccountIndex < all.Count)
+				int index = ResolveAuthIndexForSession(binding, "进服成功");
+				if (index >= 0 && index < all.Count)
 				{
-					AccountStore.LocalAccount localAccount = all[binding.AuthAccountIndex];
+					AccountStore.LocalAccount localAccount = all[index];
 					AccountAutoLoginService.MarkEnterSuccess(localAccount.Channel, localAccount.Account);
 				}
 			}

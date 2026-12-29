@@ -1269,10 +1269,22 @@ public sealed partial class GroupsQuickPage : Page
 		{
 			return false;
 		}
-		if (!string.IsNullOrWhiteSpace(role.Account) && b.AuthAccountIndex >= 0 && accounts != null && b.AuthAccountIndex < accounts.Count)
+		if (!string.IsNullOrWhiteSpace(role.Account))
 		{
-			AccountStore.LocalAccount acc = accounts[b.AuthAccountIndex];
-			return string.Equals(acc?.Channel ?? "", role.Channel ?? "", StringComparison.Ordinal) && string.Equals(acc?.Account ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase);
+			if (!string.IsNullOrWhiteSpace(b.AuthAccountKey))
+			{
+				string[] parts = b.AuthAccountKey.Split('|', 2);
+				if (parts.Length == 2 && string.Equals(parts[1], role.Account, StringComparison.OrdinalIgnoreCase))
+				{
+					return true;
+				}
+			}
+			if (b.AuthAccountIndex >= 0 && accounts != null && b.AuthAccountIndex < accounts.Count)
+			{
+				AccountStore.LocalAccount acc = accounts[b.AuthAccountIndex];
+				return string.Equals(acc?.Channel ?? "", role.Channel ?? "", StringComparison.Ordinal) && string.Equals(acc?.Account ?? "", role.Account ?? "", StringComparison.OrdinalIgnoreCase);
+			}
+			return false;
 		}
 		return role.ListenPort > 0 && b.ListenPort == role.ListenPort;
 	}
@@ -2107,32 +2119,46 @@ public sealed partial class GroupsQuickPage : Page
 			AuthAccountIndex = index,
 			AuthAccountKey = ProxyStarter.AuthKeyAt(index)
 		};
-		List<ProxyCaptureService.ActiveBindingInfo> list2 = (from x in ProxyCaptureService.ActiveBindingsSnapshot()
-			where x.AuthAccountIndex == index && string.Equals(x.LoginName, role.RoleName, StringComparison.Ordinal) && string.Equals(x.TargetHost ?? "", server.Host, StringComparison.OrdinalIgnoreCase) && x.TargetPort == server.Port
-			select x).ToList();
-		if (list2.Any((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == role.ListenPort))
+		IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> snapshot = ProxyCaptureService.ActiveBindingsSnapshot();
+		ProxyCaptureService.ActiveBindingInfo sameRoleAtPort = snapshot.FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == role.ListenPort && string.Equals((x.LoginName ?? "").Trim(), (role.RoleName ?? "").Trim(), StringComparison.OrdinalIgnoreCase) && string.Equals(x.TargetHost ?? "", server.Host, StringComparison.OrdinalIgnoreCase) && x.TargetPort == server.Port);
+		if (sameRoleAtPort != null && sameRoleAtPort.AuthAccountIndex == index && string.Equals(sameRoleAtPort.AuthAccountKey ?? "", proxyBinding.AuthAccountKey ?? "", StringComparison.OrdinalIgnoreCase))
 		{
 			MainWindow.Instance?.ShowToast("该角色代理已在运行");
 			return false;
 		}
-		if (list2.Count > 0)
+		if (sameRoleAtPort != null)
 		{
+			// 同一角色同一端口的监听仍在，但账号会话已变化（重新登录 / 索引漂移）：继续走 StartBatch 复用监听并刷新账号绑定，
+			// 不能当成“已在运行”或“端口被占用”直接拒绝，否则重新登录后永远连不回有效会话代理。
 			if (!silent)
 			{
-				MainWindow.Instance?.ShowToast("「" + role.RoleName + "」在 " + role.ServerName + " 已用端口 " + list2[0].ListenPort + " 在连，本组端口 " + role.ListenPort + " 已跳过", false);
-				AppendTail($"状态: {role.RoleName} 已用端口 {list2[0].ListenPort} 在本服务器在连，本组端口 {role.ListenPort} 去重跳过（同一服务器重复连接会持续连接中止）\n");
+				AppendTail($"状态: 「{role.RoleName}」端口 {role.ListenPort} 监听仍在运行，账号会话已更新，正在刷新账号会话绑定…\n");
 			}
-			return false;
 		}
-		ProxyCaptureService.ActiveBindingInfo activeBindingInfo = ProxyCaptureService.ActiveBindingsSnapshot().FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == role.ListenPort && x.AuthAccountIndex != index);
-		if (activeBindingInfo != null)
+		else
 		{
-			if (!silent)
+			List<ProxyCaptureService.ActiveBindingInfo> list2 = (from x in snapshot
+				where x.AuthAccountIndex == index && string.Equals(x.LoginName, role.RoleName, StringComparison.Ordinal) && string.Equals(x.TargetHost ?? "", server.Host, StringComparison.OrdinalIgnoreCase) && x.TargetPort == server.Port
+				select x).ToList();
+			if (list2.Count > 0)
 			{
-				AppendTail($"状态: 端口 {role.ListenPort} 已被其他代理（{activeBindingInfo.LoginName}）使用，跳过（不覆盖已有代理）\n");
+				if (!silent)
+				{
+					MainWindow.Instance?.ShowToast("「" + role.RoleName + "」在 " + role.ServerName + " 已用端口 " + list2[0].ListenPort + " 在连，本组端口 " + role.ListenPort + " 已跳过", false);
+					AppendTail($"状态: {role.RoleName} 已用端口 {list2[0].ListenPort} 在本服务器在连，本组端口 {role.ListenPort} 去重跳过（同一服务器重复连接会持续连接中止）\n");
+				}
+				return false;
 			}
-			MainWindow.Instance?.ShowToast("端口 " + role.ListenPort + " 已被其他代理占用，未覆盖已有代理", false);
-			return false;
+			ProxyCaptureService.ActiveBindingInfo activeBindingInfo = snapshot.FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == role.ListenPort && x.AuthAccountIndex != index);
+			if (activeBindingInfo != null)
+			{
+				if (!silent)
+				{
+					AppendTail($"状态: 端口 {role.ListenPort} 已被其他代理（{activeBindingInfo.LoginName}）使用，跳过（不覆盖已有代理）\n");
+				}
+				MainWindow.Instance?.ShowToast("端口 " + role.ListenPort + " 已被其他代理占用，未覆盖已有代理", false);
+				return false;
+			}
 		}
 		ProxyCaptureService.TargetFromHandshake = true;
 		ProxyCaptureService.StartBatch(new ProxyCaptureService.ProxyBinding[1] { proxyBinding }, server.Host, server.Port);
@@ -2217,6 +2243,14 @@ public sealed partial class GroupsQuickPage : Page
 			if (otherGroupPorts.Contains(b.ListenPort))
 			{
 				return false;
+			}
+			if (!string.IsNullOrWhiteSpace(b.AuthAccountKey))
+			{
+				string[] parts = b.AuthAccountKey.Split('|', 2);
+				if (parts.Length == 2 && string.Equals(parts[1], role.Account ?? "", StringComparison.OrdinalIgnoreCase))
+				{
+					return true;
+				}
 			}
 			return (accountIndex < 0 || b.AuthAccountIndex < 0 || b.AuthAccountIndex == accountIndex) ? true : false;
 		}).ToList();

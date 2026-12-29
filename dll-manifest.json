@@ -1,8 +1,8 @@
 {
   "file": "MhyunBox.dll",
   "version": "11.1.3",
-  "size": 2326528,
-  "sha256": "1c431adb65007f90f2f29b3c3d2efecdcbfbf876930ea16b0dbe5c79482b0d7a",
-  "updated": "2026-12-29T09:17:00Z",
+  "size": 2330112,
+  "sha256": "8de2fc0e22451e8ecd67a546c811ad7d7637b029f82380a7c9807fc2dee30438",
+  "updated": "2026-12-29T10:58:12Z",
   "note": "仓库根目录 MhyunBox.dll 的大小与 SHA256。每次发布新 DLL 后请同步更新本文件与根目录 DLL。"
 }

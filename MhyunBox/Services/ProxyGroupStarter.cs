@@ -42,37 +42,43 @@ public static class ProxyGroupStarter
 				continue;
 			}
 			string item = b.AuthAccountIndex + "\0" + b.LoginName + "\0" + b.ListenPort;
-			List<ProxyCaptureService.ActiveBindingInfo> list2 = (from x in ProxyCaptureService.ActiveBindingsSnapshot()
-				where x.AuthAccountIndex == b.AuthAccountIndex && string.Equals(x.LoginName, b.LoginName, StringComparison.Ordinal)
-				select x).ToList();
-			if (list2.Any((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == b.ListenPort))
+			IReadOnlyList<ProxyCaptureService.ActiveBindingInfo> snapshot = ProxyCaptureService.ActiveBindingsSnapshot();
+			ProxyCaptureService.ActiveBindingInfo sameRoleAtPort = snapshot.FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == b.ListenPort && string.Equals(x.LoginName, b.LoginName, StringComparison.Ordinal) && string.Equals(x.TargetHost ?? "", b.TargetHost ?? "", StringComparison.OrdinalIgnoreCase) && x.TargetPort == b.TargetPort);
+			if (sameRoleAtPort != null && sameRoleAtPort.AuthAccountIndex == b.AuthAccountIndex && string.Equals(sameRoleAtPort.AuthAccountKey ?? "", b.AuthAccountKey ?? "", StringComparison.OrdinalIgnoreCase))
 			{
 				hashSet.Add(item);
+				continue;
 			}
-			else
+			if (hashSet.Contains(item))
 			{
-				if (hashSet.Contains(item))
-				{
-					continue;
-				}
+				continue;
+			}
+			List<ProxyCaptureService.ActiveBindingInfo> list2 = (from x in snapshot
+				where x.AuthAccountIndex == b.AuthAccountIndex && string.Equals(x.LoginName, b.LoginName, StringComparison.Ordinal)
+				select x).ToList();
+			if (sameRoleAtPort == null)
+			{
 				if (list2.Count > 0)
 				{
 					log?.Invoke("状态: " + b.LoginName + " 已用端口 " + list2[0].ListenPort + " 在连，本组端口 " + b.ListenPort + " 与之一致，去重合并。与服务器重复连接会持续连接中止，请勿同时启动两组相同角色\n");
 					hashSet.Add(item);
 					continue;
 				}
-				ProxyCaptureService.ActiveBindingInfo activeBindingInfo = ProxyCaptureService.ActiveBindingsSnapshot().FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == b.ListenPort && x.AuthAccountIndex != b.AuthAccountIndex);
+				ProxyCaptureService.ActiveBindingInfo activeBindingInfo = snapshot.FirstOrDefault((ProxyCaptureService.ActiveBindingInfo x) => x.ListenPort == b.ListenPort && x.AuthAccountIndex != b.AuthAccountIndex);
 				if (activeBindingInfo != null)
 				{
 					log?.Invoke("状态: " + b.LoginName + " 端口 " + b.ListenPort + " 已被其他代理（" + activeBindingInfo.LoginName + "）使用，跳过（不覆盖已有代理）\n");
-				}
-				else
-				{
-					hashSet.Add(item);
-					ProxyCaptureService.TargetFromHandshake = true;
-					ProxyCaptureService.StartBatch(new ProxyCaptureService.ProxyBinding[1] { b }, b.TargetHost, b.TargetPort);
+					continue;
 				}
 			}
+			else
+			{
+				// 同角色同端口的监听仍在，但账号索引/账号键变化（重新登录或索引漂移）：复用监听并刷新账号绑定。
+				log?.Invoke("状态: " + b.LoginName + " 端口 " + b.ListenPort + " 监听仍在运行，账号会话已更新，正在刷新账号会话绑定…\n");
+			}
+			hashSet.Add(item);
+			ProxyCaptureService.TargetFromHandshake = true;
+			ProxyCaptureService.StartBatch(new ProxyCaptureService.ProxyBinding[1] { b }, b.TargetHost, b.TargetPort);
 		}
 		if (!ProxyCaptureService.IsRunning)
 		{
